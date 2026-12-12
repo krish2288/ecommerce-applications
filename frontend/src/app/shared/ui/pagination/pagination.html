@@ -1,0 +1,58 @@
+@if (isVisible()) {
+  <nav class="ui-pagination" [attr.aria-label]="ariaLabel()">
+    @if (summaryLabel(); as summary) {
+      <p class="ui-pagination__summary tabular-nums text-secondary">{{ summary }}</p>
+    }
+
+    @if (normalizedTotalPages() > 1) {
+      <div class="ui-pagination__controls">
+        <button
+          type="button"
+          class="ui-pagination__btn ui-pagination__btn--nav"
+          [disabled]="isFirstPage()"
+          aria-label="Previous page"
+          (click)="selectPage(safePageIndex() - 1)"
+        >
+          <app-icon name="chevron-left" size="sm" />
+          <span class="ui-pagination__nav-text">Prev</span>
+        </button>
+
+        <ol class="ui-pagination__list">
+          @for (entry of entries(); track entry.key) {
+            <li>
+              @if (entry.kind === 'ellipsis') {
+                <span class="ui-pagination__ellipsis" aria-hidden="true">…</span>
+              } @else {
+                <button
+                  type="button"
+                  class="ui-pagination__btn tabular-nums"
+                  [class.ui-pagination__btn--active]="entry.pageIndex === safePageIndex()"
+                  [attr.aria-label]="'Page ' + entry.label"
+                  [attr.aria-current]="entry.pageIndex === safePageIndex() ? 'page' : null"
+                  (click)="selectPage(entry.pageIndex)"
+                >
+                  {{ entry.label }}
+                </button>
+              }
+            </li>
+          }
+        </ol>
+
+        <span class="ui-pagination__mobile-status tabular-nums">
+          Page {{ safePageIndex() + 1 }} of {{ normalizedTotalPages() }}
+        </span>
+
+        <button
+          type="button"
+          class="ui-pagination__btn ui-pagination__btn--nav"
+          [disabled]="isLastPage()"
+          aria-label="Next page"
+          (click)="selectPage(safePageIndex() + 1)"
+        >
+          <span class="ui-pagination__nav-text">Next</span>
+          <app-icon name="chevron-right" size="sm" />
+        </button>
+      </div>
+    }
+  </nav>
+}

@@ -1,0 +1,33 @@
+@use '../internal/control-styles' as ctrl;
+
+:host {
+  display: block;
+}
+
+.ui-field {
+  @include ctrl.field-shell;
+  @include ctrl.field-messages;
+}
+
+.ui-field__label {
+  @include ctrl.field-label;
+}
+
+.ui-textarea__control {
+  @include ctrl.control-surface;
+  min-height: 96px;
+  resize: vertical;
+}
+
+.ui-textarea__footer {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.ui-textarea__count {
+  margin-inline-start: auto;
+  font-size: var(--fs-label);
+  color: var(--text-muted);
+}

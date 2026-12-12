@@ -1,0 +1,52 @@
+<div class="ui-field">
+  @if (label(); as labelText) {
+    <label class="ui-field__label" [for]="controlId">
+      <span>{{ labelText }}</span>
+      @if (required()) {
+        <span class="ui-field__required" aria-hidden="true">*</span>
+      }
+    </label>
+  }
+
+  <div class="ui-select__wrap">
+    <select
+      class="ui-select__control"
+      [id]="controlId"
+      [name]="name()"
+      [value]="serializedValue()"
+      [required]="required()"
+      [disabled]="isDisabled()"
+      [attr.aria-invalid]="visibleError() ? 'true' : 'false'"
+      [attr.aria-describedby]="describedBy()"
+      (change)="handleChange($event)"
+      (blur)="handleBlur($event)"
+    >
+      @if (placeholder(); as ph) {
+        <option value="" [disabled]="!allowEmpty()">{{ ph }}</option>
+      }
+      @for (opt of options(); track opt.value) {
+        <option
+          [value]="opt.value"
+          [disabled]="!!opt.disabled"
+          [selected]="serializedValue() === '' + opt.value"
+        >
+          {{ opt.label }}
+        </option>
+      }
+    </select>
+    <span class="ui-select__chevron" aria-hidden="true">
+      <app-icon name="chevron-down" size="sm" />
+    </span>
+  </div>
+
+  @if (hint(); as hintText) {
+    <p class="ui-field__hint" [id]="hintId">{{ hintText }}</p>
+  }
+
+  @if (visibleError(); as errorText) {
+    <p class="ui-field__error" [id]="errorId" role="alert">
+      <app-icon name="alert" size="xs" />
+      <span>{{ errorText }}</span>
+    </p>
+  }
+</div>

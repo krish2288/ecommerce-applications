@@ -1,0 +1,32 @@
+:host {
+  display: block;
+}
+
+.ui-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--sp-3);
+  padding: clamp(var(--sp-6), 4vw, var(--sp-12)) var(--sp-5);
+}
+
+.ui-empty-state__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-stone);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+}
+
+.ui-empty-state__description {
+  max-width: 44ch;
+}
+
+.ui-empty-state__actions {
+  margin-top: var(--sp-2);
+}

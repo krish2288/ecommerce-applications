@@ -1,0 +1,62 @@
+@use '../internal/control-styles' as ctrl;
+
+:host {
+  display: block;
+}
+
+.ui-field {
+  @include ctrl.field-shell;
+  @include ctrl.field-messages;
+}
+
+.ui-field__label {
+  @include ctrl.field-label;
+}
+
+.ui-input__wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ui-input__control {
+  @include ctrl.control-surface;
+
+  .ui-input__wrap--has-leading & {
+    padding-inline-start: 38px;
+  }
+
+  .ui-input__wrap--has-trailing & {
+    padding-inline-end: 44px;
+  }
+}
+
+.ui-input__leading {
+  position: absolute;
+  inset-inline-start: 12px;
+  display: inline-flex;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.ui-input__toggle {
+  position: absolute;
+  inset-inline-end: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+
+  &:hover:not(:disabled) {
+    background-color: var(--bg-stone);
+    color: var(--text-primary);
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    color: var(--status-disabled-text);
+  }
+}

@@ -1,0 +1,12 @@
+<div class="ui-skeleton-group" aria-hidden="true">
+  @for (idx of itemIndices(); track idx) {
+    <span
+      class="ui-skeleton"
+      [class.ui-skeleton--circle]="variant() === 'circle'"
+      [class.ui-skeleton--rect]="variant() === 'rect'"
+      [class.ui-skeleton--short]="variant() === 'line' && itemIndices().length > 1 && idx === itemIndices().length - 1"
+      [style.width]="variant() === 'circle' ? resolvedHeight() : width()"
+      [style.height]="resolvedHeight()"
+    ></span>
+  }
+</div>

@@ -1,0 +1,35 @@
+<button
+  class="ui-btn"
+  [class.ui-btn--primary]="variant() === 'primary'"
+  [class.ui-btn--secondary]="variant() === 'secondary'"
+  [class.ui-btn--outline]="variant() === 'outline'"
+  [class.ui-btn--ghost]="variant() === 'ghost'"
+  [class.ui-btn--danger]="variant() === 'danger'"
+  [class.ui-btn--sm]="size() === 'sm'"
+  [class.ui-btn--md]="size() === 'md'"
+  [class.ui-btn--lg]="size() === 'lg'"
+  [class.ui-btn--full]="fullWidth()"
+  [class.ui-btn--loading]="loading()"
+  [attr.type]="type()"
+  [disabled]="disabled()"
+  [attr.aria-disabled]="isBlocked() ? 'true' : null"
+  [attr.aria-busy]="loading() ? 'true' : null"
+  [attr.aria-label]="ariaLabel()"
+  (click)="onNativeClick($event)"
+>
+  <span class="ui-btn__content" [class.ui-btn__content--hidden]="loading()">
+    @if (leadingIcon(); as left) {
+      <app-icon [name]="left" [size]="iconSize()" />
+    }
+    <span class="ui-btn__label"><ng-content /></span>
+    @if (trailingIcon(); as right) {
+      <app-icon [name]="right" [size]="iconSize()" />
+    }
+  </span>
+
+  @if (loading()) {
+    <span class="ui-btn__loader">
+      <app-spinner size="sm" [surface]="spinnerSurface()" [label]="loadingLabel()" [inline]="true" />
+    </span>
+  }
+</button>

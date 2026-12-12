@@ -1,0 +1,39 @@
+@use '../internal/control-styles' as ctrl;
+
+:host {
+  display: block;
+}
+
+.ui-field {
+  @include ctrl.field-shell;
+  @include ctrl.field-messages;
+}
+
+.ui-field__label {
+  @include ctrl.field-label;
+}
+
+.ui-select__wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ui-select__control {
+  @include ctrl.control-surface;
+  appearance: none;
+  padding-inline-end: 38px;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: not-allowed;
+  }
+}
+
+.ui-select__chevron {
+  position: absolute;
+  inset-inline-end: 12px;
+  display: inline-flex;
+  color: var(--text-secondary);
+  pointer-events: none;
+}

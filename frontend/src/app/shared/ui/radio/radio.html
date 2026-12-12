@@ -1,0 +1,73 @@
+<fieldset
+  class="ui-radio-group"
+  role="radiogroup"
+  [attr.aria-labelledby]="label() ? legendId : null"
+  [attr.aria-invalid]="visibleError() ? 'true' : 'false'"
+  [attr.aria-describedby]="describedBy()"
+  [disabled]="isDisabled()"
+>
+  @if (label(); as legendText) {
+    <legend class="ui-field__label" [id]="legendId">
+      <span>{{ legendText }}</span>
+      @if (required()) {
+        <span class="ui-field__required" aria-hidden="true">*</span>
+      }
+    </legend>
+  }
+
+  <div
+    class="ui-radio-group__options"
+    [class.ui-radio-group__options--horizontal]="orientation() === 'horizontal'"
+  >
+    @for (opt of options(); track opt.value; let idx = $index) {
+      @let optionId = groupId + '-opt-' + idx;
+      @let optionDisabled = isDisabled() || !!opt.disabled;
+      <label
+        class="ui-radio"
+        [class.ui-radio--disabled]="optionDisabled"
+        [for]="optionId"
+      >
+        <span class="ui-radio__control-wrap">
+          <input
+            class="ui-radio__native"
+            type="radio"
+            [id]="optionId"
+            [name]="resolvedName()"
+            [value]="opt.value"
+            [checked]="isSelected(opt.value)"
+            [required]="required()"
+            [disabled]="optionDisabled"
+            (change)="handleSelection(opt)"
+            (blur)="handleBlur()"
+          />
+          <span
+            class="ui-radio__circle"
+            [class.ui-radio__circle--checked]="isSelected(opt.value)"
+            [class.ui-radio__circle--invalid]="!!visibleError()"
+            aria-hidden="true"
+          >
+            <span class="ui-radio__dot"></span>
+          </span>
+        </span>
+
+        <span class="ui-radio__text">
+          <span class="ui-radio__label">{{ opt.label }}</span>
+          @if (opt.description; as desc) {
+            <span class="ui-radio__desc text-secondary">{{ desc }}</span>
+          }
+        </span>
+      </label>
+    }
+  </div>
+
+  @if (hint(); as hintText) {
+    <p class="ui-field__hint" [id]="hintId">{{ hintText }}</p>
+  }
+
+  @if (visibleError(); as errorText) {
+    <p class="ui-field__error" [id]="errorId" role="alert">
+      <app-icon name="alert" size="xs" />
+      <span>{{ errorText }}</span>
+    </p>
+  }
+</fieldset>

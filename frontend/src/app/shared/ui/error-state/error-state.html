@@ -1,0 +1,22 @@
+<section class="ui-error-state" role="alert">
+  <div class="ui-error-state__icon">
+    <app-icon name="alert" size="md" />
+  </div>
+  <div class="ui-error-state__body">
+    <h2 class="ui-error-state__title">{{ title() }}</h2>
+    <p class="ui-error-state__message">{{ message() }}</p>
+    @if (retryLabel(); as label) {
+      <div class="ui-error-state__actions">
+        <app-button
+          variant="outline"
+          size="sm"
+          [loading]="retrying()"
+          (pressed)="retry.emit()"
+        >
+          {{ label }}
+        </app-button>
+      </div>
+    }
+    <ng-content />
+  </div>
+</section>

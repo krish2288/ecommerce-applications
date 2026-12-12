@@ -1,0 +1,32 @@
+@if (items().length > 0) {
+  <nav class="ui-breadcrumb" [attr.aria-label]="ariaLabel()">
+    <ol class="ui-breadcrumb__list">
+      @for (item of items(); track $index; let isLast = $last) {
+        <li class="ui-breadcrumb__item" [class.ui-breadcrumb__item--current]="isLast">
+          @if (!isLast && item.route) {
+            <a
+              class="ui-breadcrumb__link"
+              [routerLink]="item.route"
+              [queryParams]="item.queryParams"
+            >
+              {{ item.label }}
+            </a>
+          } @else {
+            <span
+              class="ui-breadcrumb__label"
+              [attr.aria-current]="isLast ? 'page' : null"
+            >
+              {{ item.label }}
+            </span>
+          }
+
+          @if (!isLast) {
+            <span class="ui-breadcrumb__sep" aria-hidden="true">
+              <app-icon name="chevron-right" size="xs" />
+            </span>
+          }
+        </li>
+      }
+    </ol>
+  </nav>
+}

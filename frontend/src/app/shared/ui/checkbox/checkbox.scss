@@ -1,0 +1,92 @@
+@use '../internal/control-styles' as ctrl;
+
+:host {
+  display: block;
+}
+
+.ui-field {
+  @include ctrl.field-shell;
+  @include ctrl.field-messages;
+}
+
+.ui-checkbox {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  min-height: 44px;
+  padding-block: 10px;
+  cursor: pointer;
+
+  &--disabled {
+    cursor: not-allowed;
+    color: var(--status-disabled-text);
+  }
+}
+
+.ui-checkbox__control-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+
+.ui-checkbox__native {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+
+  &:focus-visible + .ui-checkbox__box {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.ui-checkbox__box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  color: var(--cta-primary-text);
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
+
+  &--checked {
+    background-color: var(--cta-primary-bg);
+    border-color: var(--cta-primary-bg);
+  }
+
+  &--invalid {
+    border-color: var(--status-error);
+  }
+}
+
+.ui-checkbox--disabled .ui-checkbox__box {
+  background-color: var(--status-disabled-bg);
+  border-color: var(--status-disabled-border);
+  color: var(--status-disabled-text);
+}
+
+.ui-checkbox__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ui-checkbox__label {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: 1.4;
+}

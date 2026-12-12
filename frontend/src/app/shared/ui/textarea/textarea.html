@@ -1,0 +1,49 @@
+<div class="ui-field">
+  @if (label(); as labelText) {
+    <label class="ui-field__label" [for]="controlId">
+      <span>{{ labelText }}</span>
+      @if (required()) {
+        <span class="ui-field__required" aria-hidden="true">*</span>
+      }
+    </label>
+  }
+
+  <textarea
+    class="ui-textarea__control"
+    [id]="controlId"
+    [name]="name()"
+    [rows]="rows()"
+    [value]="currentValue()"
+    [placeholder]="placeholder()"
+    [attr.maxlength]="maxLength()"
+    [required]="required()"
+    [readOnly]="readonly()"
+    [disabled]="isDisabled()"
+    [attr.aria-invalid]="visibleError() ? 'true' : 'false'"
+    [attr.aria-describedby]="describedBy()"
+    (input)="handleInput($event)"
+    (blur)="handleBlur($event)"
+  ></textarea>
+
+  <div class="ui-textarea__footer">
+    @if (hint(); as hintText) {
+      <p class="ui-field__hint" [id]="hintId">{{ hintText }}</p>
+    }
+    @if (isCounterVisible()) {
+      <span class="ui-textarea__count tabular-nums" [id]="countId">
+        @if (maxLength(); as max) {
+          {{ charCount() }} / {{ max }}
+        } @else {
+          {{ charCount() }} characters
+        }
+      </span>
+    }
+  </div>
+
+  @if (visibleError(); as errorText) {
+    <p class="ui-field__error" [id]="errorId" role="alert">
+      <app-icon name="alert" size="xs" />
+      <span>{{ errorText }}</span>
+    </p>
+  }
+</div>

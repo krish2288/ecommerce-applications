@@ -1,0 +1,64 @@
+<div class="ui-field">
+  @if (label(); as labelText) {
+    <label class="ui-field__label" [for]="controlId">
+      <span>{{ labelText }}</span>
+      @if (required()) {
+        <span class="ui-field__required" aria-hidden="true">*</span>
+      }
+    </label>
+  }
+
+  <div
+    class="ui-input__wrap"
+    [class.ui-input__wrap--has-leading]="leadingIcon() !== null"
+    [class.ui-input__wrap--has-trailing]="supportsPasswordToggle()"
+  >
+    @if (leadingIcon(); as icon) {
+      <span class="ui-input__leading" aria-hidden="true">
+        <app-icon [name]="icon" size="sm" />
+      </span>
+    }
+
+    <input
+      class="ui-input__control"
+      [id]="controlId"
+      [type]="effectiveType()"
+      [name]="name()"
+      [value]="currentValue()"
+      [placeholder]="placeholder()"
+      [attr.autocomplete]="autocomplete()"
+      [attr.inputmode]="inputMode()"
+      [required]="required()"
+      [readOnly]="readonly()"
+      [disabled]="isDisabled()"
+      [attr.aria-invalid]="visibleError() ? 'true' : 'false'"
+      [attr.aria-describedby]="describedBy()"
+      (input)="handleInput($event)"
+      (blur)="handleBlur($event)"
+    />
+
+    @if (supportsPasswordToggle()) {
+      <button
+        type="button"
+        class="ui-input__toggle"
+        [disabled]="isDisabled()"
+        [attr.aria-label]="passwordVisible() ? 'Hide password' : 'Show password'"
+        [attr.aria-pressed]="passwordVisible()"
+        (click)="togglePasswordVisibility()"
+      >
+        <app-icon [name]="passwordVisible() ? 'eye-off' : 'eye'" size="sm" />
+      </button>
+    }
+  </div>
+
+  @if (hint(); as hintText) {
+    <p class="ui-field__hint" [id]="hintId">{{ hintText }}</p>
+  }
+
+  @if (visibleError(); as errorText) {
+    <p class="ui-field__error" [id]="errorId" role="alert">
+      <app-icon name="alert" size="xs" />
+      <span>{{ errorText }}</span>
+    </p>
+  }
+</div>

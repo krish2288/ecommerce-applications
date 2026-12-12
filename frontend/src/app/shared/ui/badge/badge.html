@@ -1,0 +1,19 @@
+<span
+  class="ui-badge"
+  [class.ui-badge--neutral]="variant() === 'neutral'"
+  [class.ui-badge--success]="variant() === 'success'"
+  [class.ui-badge--warning]="variant() === 'warning'"
+  [class.ui-badge--error]="variant() === 'error'"
+  [class.ui-badge--info]="variant() === 'info'"
+  [class.ui-badge--sm]="size() === 'sm'"
+>
+  @if (iconName(); as icon) {
+    <app-icon [name]="icon" size="xs" />
+  } @else if (showIcon() && variant() === 'neutral') {
+    <span class="ui-badge__dot" aria-hidden="true"></span>
+  }
+  @if (prefixLabel(); as prefix) {
+    <span class="sr-only">{{ prefix }}: </span>
+  }
+  <ng-content />
+</span>

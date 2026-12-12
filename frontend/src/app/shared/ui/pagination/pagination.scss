@@ -1,0 +1,107 @@
+@use '../../../../styles/abstracts/mixins' as mx;
+
+:host {
+  display: block;
+}
+
+.ui-pagination {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+
+  @include mx.respond-above('md') {
+    flex-direction: row;
+  }
+}
+
+.ui-pagination__summary {
+  font-size: var(--fs-label);
+}
+
+.ui-pagination__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.ui-pagination__list {
+  display: none;
+  align-items: center;
+  gap: var(--sp-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+
+  @include mx.respond-above('nav') {
+    display: flex;
+  }
+}
+
+.ui-pagination__mobile-status {
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-medium);
+  color: var(--text-secondary);
+
+  @include mx.respond-above('nav') {
+    display: none;
+  }
+}
+
+.ui-pagination__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-medium);
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
+
+  &:hover:not(:disabled):not(.ui-pagination__btn--active) {
+    background-color: var(--bg-stone);
+  }
+
+  &--active {
+    background-color: var(--cta-primary-bg);
+    border-color: var(--cta-primary-bg);
+    color: var(--cta-primary-text);
+    font-weight: var(--fw-semibold);
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    border-color: var(--status-disabled-border);
+    background-color: var(--status-disabled-bg);
+    color: var(--status-disabled-text);
+  }
+}
+
+.ui-pagination__ellipsis {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 40px;
+  color: var(--text-muted);
+  font-size: var(--fs-label);
+}
+
+@media (pointer: coarse) {
+  .ui-pagination__btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

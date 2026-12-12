@@ -1,0 +1,26 @@
+<svg
+  class="ui-icon"
+  [class.ui-icon--spin]="isSpinning()"
+  [attr.width]="pixelSize()"
+  [attr.height]="pixelSize()"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="1.75"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  [attr.role]="accessibleLabel() ? 'img' : null"
+  [attr.aria-label]="accessibleLabel()"
+  [attr.aria-hidden]="accessibleLabel() ? null : 'true'"
+  focusable="false"
+>
+  @for (d of definition().paths; track d) {
+    <path [attr.d]="d" />
+  }
+  @for (c of definition().circles ?? []; track $index) {
+    <circle [attr.cx]="c.cx" [attr.cy]="c.cy" [attr.r]="c.r" />
+  }
+  @for (r of definition().rects ?? []; track $index) {
+    <rect [attr.x]="r.x" [attr.y]="r.y" [attr.width]="r.width" [attr.height]="r.height" [attr.rx]="r.rx ?? 0" />
+  }
+</svg>

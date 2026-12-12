@@ -1,0 +1,50 @@
+:host {
+  display: block;
+}
+
+.ui-skeleton-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.ui-skeleton {
+  display: block;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--bg-stone) 25%,
+    var(--bg-canvas) 50%,
+    var(--bg-stone) 75%
+  );
+  background-size: 200% 100%;
+  animation: ui-skeleton-shimmer 1.4s ease-in-out infinite;
+
+  &--rect {
+    border-radius: var(--radius-md);
+  }
+
+  &--circle {
+    border-radius: var(--radius-pill);
+  }
+
+  &--short {
+    max-width: 72%;
+  }
+}
+
+@keyframes ui-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-skeleton {
+    animation: none;
+    background: var(--bg-stone);
+  }
+}

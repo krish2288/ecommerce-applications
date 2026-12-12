@@ -1,0 +1,55 @@
+<div class="ui-field">
+  <label
+    class="ui-checkbox"
+    [class.ui-checkbox--disabled]="isDisabled()"
+    [for]="controlId"
+  >
+    <span class="ui-checkbox__control-wrap">
+      <input
+        class="ui-checkbox__native"
+        type="checkbox"
+        [id]="controlId"
+        [name]="name()"
+        [checked]="isChecked()"
+        [indeterminate]="indeterminate()"
+        [required]="required()"
+        [disabled]="isDisabled()"
+        [attr.aria-invalid]="visibleError() ? 'true' : 'false'"
+        [attr.aria-describedby]="describedBy()"
+        (change)="handleChange($event)"
+        (blur)="handleBlur()"
+      />
+      <span
+        class="ui-checkbox__box"
+        [class.ui-checkbox__box--checked]="isChecked() || indeterminate()"
+        [class.ui-checkbox__box--invalid]="!!visibleError()"
+        aria-hidden="true"
+      >
+        @if (indeterminate()) {
+          <app-icon name="minus" size="xs" />
+        } @else if (isChecked()) {
+          <app-icon name="check" size="xs" />
+        }
+      </span>
+    </span>
+
+    <span class="ui-checkbox__text">
+      <span class="ui-checkbox__label">
+        {{ label() }}
+        @if (required()) {
+          <span class="ui-field__required" aria-hidden="true">*</span>
+        }
+      </span>
+      @if (hint(); as hintText) {
+        <span class="ui-field__hint" [id]="hintId">{{ hintText }}</span>
+      }
+    </span>
+  </label>
+
+  @if (visibleError(); as errorText) {
+    <p class="ui-field__error" [id]="errorId" role="alert">
+      <app-icon name="alert" size="xs" />
+      <span>{{ errorText }}</span>
+    </p>
+  }
+</div>

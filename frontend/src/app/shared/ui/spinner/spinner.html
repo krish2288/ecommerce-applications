@@ -1,0 +1,16 @@
+<span
+  class="ui-spinner-wrap"
+  [class.ui-spinner-wrap--inline]="inline()"
+  role="status"
+  [attr.aria-label]="resolvedLabel()"
+>
+  <span
+    class="ui-spinner"
+    [class.ui-spinner--sm]="size() === 'sm'"
+    [class.ui-spinner--md]="size() === 'md'"
+    [class.ui-spinner--lg]="size() === 'lg'"
+    [class.ui-spinner--dark]="surface() === 'dark'"
+    aria-hidden="true"
+  ></span>
+  <span class="sr-only">{{ resolvedLabel() }}</span>
+</span>
