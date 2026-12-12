@@ -1,0 +1,41 @@
+// Reconciles Angular CDK overlay stacking and structural rules with BREVIK design tokens
+// without importing Material theme CSS.
+
+.cdk-overlay-container,
+.cdk-global-overlay-wrapper,
+.cdk-overlay-pane,
+.cdk-overlay-backdrop,
+.cdk-overlay-connected-position-bounding-box {
+  z-index: var(--z-modal);
+}
+
+.cdk-overlay-backdrop.brevik-backdrop {
+  background-color: var(--backdrop-scrim);
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.cdk-overlay-backdrop.brevik-backdrop--clear {
+  background-color: transparent;
+}
+
+.cdk-overlay-pane.brevik-dialog-pane {
+  max-width: calc(100vw - 2 * var(--sp-4));
+  max-height: calc(100dvh - 2 * var(--sp-6));
+}
+
+.cdk-overlay-pane.brevik-drawer-pane {
+  height: 100%;
+  max-height: 100dvh;
+}
+
+.cdk-global-scrollblock {
+  position: fixed;
+  width: 100%;
+  overflow-y: scroll;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cdk-overlay-backdrop.brevik-backdrop {
+    transition-duration: 0.01ms !important;
+  }
+}

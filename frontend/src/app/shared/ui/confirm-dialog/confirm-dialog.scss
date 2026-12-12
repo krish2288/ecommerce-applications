@@ -1,0 +1,42 @@
+:host {
+  display: block;
+}
+
+.ui-confirm-dialog {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+
+.ui-confirm-dialog__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--status-error-bg);
+  border: 1px solid var(--status-error-border);
+  color: var(--status-error);
+}
+
+.ui-confirm-dialog__message {
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+
+.ui-confirm-dialog__error {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-medium);
+  color: var(--status-error);
+}
+
+.ui-confirm-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  justify-content: flex-end;
+  width: 100%;
+}

@@ -1,0 +1,60 @@
+<button
+  #triggerBtn
+  type="button"
+  class="ui-dropdown-trigger"
+  [class.ui-dropdown-trigger--primary]="triggerVariant() === 'primary'"
+  [class.ui-dropdown-trigger--secondary]="triggerVariant() === 'secondary'"
+  [class.ui-dropdown-trigger--outline]="triggerVariant() === 'outline'"
+  [class.ui-dropdown-trigger--ghost]="triggerVariant() === 'ghost'"
+  [class.ui-dropdown-trigger--sm]="triggerSize() === 'sm'"
+  [class.ui-dropdown-trigger--md]="triggerSize() === 'md'"
+  [class.ui-dropdown-trigger--lg]="triggerSize() === 'lg'"
+  [disabled]="disabled()"
+  aria-haspopup="menu"
+  [attr.aria-expanded]="isOpen()"
+  [attr.aria-controls]="isOpen() ? menuId : null"
+  [attr.aria-label]="ariaLabel()"
+  (click)="toggleMenu()"
+  (keydown)="handleTriggerKeydown($event)"
+>
+  @if (triggerIcon(); as icon) {
+    <app-icon [name]="icon" size="sm" />
+  }
+  <span>{{ triggerLabel() }}</span>
+  @if (showChevron()) {
+    <app-icon name="chevron-down" size="sm" />
+  }
+</button>
+
+<ng-template cdkPortal>
+  <div
+    class="ui-dropdown-menu"
+    [id]="menuId"
+    role="menu"
+    [attr.aria-label]="ariaLabel() || triggerLabel()"
+    (keydown)="handleMenuKeydown($event)"
+  >
+    @for (item of items(); track item.id) {
+      @if (item.kind === 'separator') {
+        <div class="ui-dropdown-menu__sep" role="separator"></div>
+      } @else {
+        <button
+          type="button"
+          role="menuitem"
+          class="ui-dropdown-menu__item"
+          [class.ui-dropdown-menu__item--destructive]="!!item.destructive"
+          [disabled]="!!item.disabled"
+          [attr.aria-disabled]="item.disabled ? 'true' : null"
+          appDropdownMenuItem
+          [appDropdownMenuItemDisabled]="!!item.disabled"
+          (click)="selectAction(item)"
+        >
+          @if (item.icon; as icon) {
+            <app-icon [name]="icon" size="sm" />
+          }
+          <span class="ui-dropdown-menu__label">{{ item.label }}</span>
+        </button>
+      }
+    }
+  </div>
+</ng-template>

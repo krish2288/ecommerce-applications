@@ -1,0 +1,34 @@
+<section
+  class="ui-dialog"
+  [attr.aria-labelledby]="titleId"
+  [attr.aria-describedby]="description() ? descId : null"
+>
+  <header class="ui-dialog__header">
+    <div class="ui-dialog__headings">
+      <h2 class="ui-dialog__title type-section-title" [id]="titleId">{{ title() }}</h2>
+      @if (description(); as desc) {
+        <p class="ui-dialog__desc text-secondary" [id]="descId">{{ desc }}</p>
+      }
+    </div>
+
+    @if (showClose()) {
+      <button
+        type="button"
+        class="ui-dialog__close"
+        [disabled]="closeDisabled()"
+        [attr.aria-label]="closeLabel()"
+        (click)="handleCloseClick()"
+      >
+        <app-icon name="close" size="md" />
+      </button>
+    }
+  </header>
+
+  <div class="ui-dialog__body">
+    <ng-content />
+  </div>
+
+  <footer class="ui-dialog__footer">
+    <ng-content select="[dialog-actions]" />
+  </footer>
+</section>

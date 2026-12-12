@@ -1,0 +1,40 @@
+@if (toastService.toasts().length > 0) {
+  <!-- Visual toast presentation; screen-reader announcements run via body-mounted CDK LiveAnnouncer -->
+  <aside class="ui-toast-stack" aria-label="Notifications">
+    @for (toast of toastService.toasts(); track toast.id) {
+      <div
+        class="ui-toast"
+        [class.ui-toast--success]="toast.variant === 'success'"
+        [class.ui-toast--warning]="toast.variant === 'warning'"
+        [class.ui-toast--error]="toast.variant === 'error'"
+        [class.ui-toast--info]="toast.variant === 'info'"
+        (mouseenter)="toastService.pauseTimer(toast.id)"
+        (mouseleave)="toastService.resumeTimer(toast.id)"
+        (focusin)="toastService.pauseTimer(toast.id)"
+        (focusout)="toastService.resumeTimer(toast.id)"
+      >
+        <span class="ui-toast__icon">
+          <app-icon [name]="iconFor(toast.variant)" size="sm" />
+        </span>
+
+        <div class="ui-toast__body">
+          <p class="ui-toast__title">{{ toast.title }}</p>
+          @if (toast.message; as msg) {
+            <p class="ui-toast__message">{{ msg }}</p>
+          }
+        </div>
+
+        @if (toast.dismissible) {
+          <button
+            type="button"
+            class="ui-toast__dismiss"
+            [attr.aria-label]="'Dismiss ' + toast.title"
+            (click)="toastService.dismiss(toast.id)"
+          >
+            <app-icon name="close" size="xs" />
+          </button>
+        }
+      </div>
+    }
+  </aside>
+}

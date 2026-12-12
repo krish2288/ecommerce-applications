@@ -1,0 +1,42 @@
+<ng-template cdkPortal>
+  <section
+    class="ui-drawer"
+    [class.ui-drawer--left]="placement() === 'left'"
+    [class.ui-drawer--right]="placement() === 'right'"
+    [style.--drawer-width]="resolvedPanelWidth()"
+    role="dialog"
+    aria-modal="true"
+    [attr.aria-labelledby]="titleId"
+    [attr.aria-describedby]="description() ? descId : null"
+    cdkTrapFocus
+    [cdkTrapFocusAutoCapture]="true"
+  >
+    <header class="ui-drawer__header">
+      <div class="ui-drawer__headings">
+        <h2 class="ui-drawer__title type-section-title" [id]="titleId">{{ title() }}</h2>
+        @if (description(); as desc) {
+          <p class="ui-drawer__desc text-secondary" [id]="descId">{{ desc }}</p>
+        }
+      </div>
+
+      @if (showCloseButton()) {
+        <button
+          type="button"
+          class="ui-drawer__close"
+          [attr.aria-label]="closeLabel()"
+          (click)="requestClose('button')"
+        >
+          <app-icon name="close" size="md" />
+        </button>
+      }
+    </header>
+
+    <div class="ui-drawer__body">
+      <ng-content />
+    </div>
+
+    <footer class="ui-drawer__footer">
+      <ng-content select="[drawer-footer]" />
+    </footer>
+  </section>
+</ng-template>

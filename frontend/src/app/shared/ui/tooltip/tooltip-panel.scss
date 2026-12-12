@@ -1,0 +1,36 @@
+:host {
+  display: block;
+  pointer-events: none;
+}
+
+.ui-tooltip {
+  max-width: min(260px, calc(100vw - 24px));
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-obsidian);
+  background-color: var(--bg-obsidian);
+  color: var(--text-inverse);
+  font-family: var(--font-sans);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-medium);
+  line-height: 1.35;
+  box-shadow: var(--shadow-overlay);
+  animation: ui-tooltip-in var(--dur-micro) var(--ease-standard);
+}
+
+@keyframes ui-tooltip-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-tooltip {
+    animation: none;
+  }
+}

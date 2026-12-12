@@ -1,0 +1,119 @@
+:host {
+  display: inline-flex;
+}
+
+.ui-dropdown-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-standard);
+
+  &--sm {
+    min-height: 36px;
+    padding: 0 var(--sp-3);
+    font-size: var(--fs-label);
+  }
+
+  &--md {
+    min-height: 44px;
+    padding: 0 var(--sp-4);
+    font-size: var(--fs-body);
+  }
+
+  &--lg {
+    min-height: 48px;
+    padding: 0 var(--sp-5);
+    font-size: var(--fs-body-lg);
+  }
+
+  &--primary {
+    background-color: var(--cta-primary-bg);
+    border-color: var(--cta-primary-bg);
+    color: var(--cta-primary-text);
+  }
+
+  &--secondary {
+    background-color: var(--bg-stone);
+  }
+
+  &--ghost {
+    border-color: transparent;
+    background-color: transparent;
+  }
+
+  &:hover:not(:disabled) {
+    background-color: var(--bg-stone);
+  }
+
+  &--primary:hover:not(:disabled) {
+    background-color: var(--cta-primary-bg-hover);
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    background-color: var(--status-disabled-bg);
+    border-color: var(--status-disabled-border);
+    color: var(--status-disabled-text);
+  }
+}
+
+.ui-dropdown-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 196px;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: var(--sp-1);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-overlay);
+}
+
+.ui-dropdown-menu__item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+  text-align: start;
+  color: var(--text-primary);
+  transition: background-color var(--dur-micro) var(--ease-standard);
+
+  &:hover:not(:disabled),
+  &:focus-visible {
+    background-color: var(--bg-stone);
+  }
+
+  &--destructive {
+    color: var(--status-error);
+
+    &:hover:not(:disabled),
+    &:focus-visible {
+      background-color: var(--status-error-bg);
+    }
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    color: var(--status-disabled-text);
+  }
+}
+
+.ui-dropdown-menu__sep {
+  height: 1px;
+  margin: var(--sp-1) 0;
+  background-color: var(--border-default);
+}

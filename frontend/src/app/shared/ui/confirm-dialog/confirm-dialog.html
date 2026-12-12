@@ -1,0 +1,39 @@
+<app-dialog
+  [title]="data.title"
+  [showClose]="true"
+  [closeDisabled]="loading()"
+  (closeRequested)="cancel()"
+>
+  <div class="ui-confirm-dialog">
+    @if (isDestructive()) {
+      <div class="ui-confirm-dialog__badge" aria-hidden="true">
+        <app-icon name="alert" size="md" />
+      </div>
+    }
+    <p class="ui-confirm-dialog__message text-secondary">{{ data.message }}</p>
+  </div>
+
+  @if (actionError(); as err) {
+    <p class="ui-confirm-dialog__error" role="alert">{{ err }}</p>
+  }
+
+  <div dialog-actions class="ui-confirm-dialog__actions">
+    <app-button
+      variant="outline"
+      size="md"
+      [disabled]="loading()"
+      (pressed)="cancel()"
+    >
+      {{ cancelLabel() }}
+    </app-button>
+    <app-button
+      [variant]="isDestructive() ? 'danger' : 'primary'"
+      size="md"
+      [loading]="loading()"
+      loadingLabel="Processing confirmation"
+      (pressed)="confirm()"
+    >
+      {{ confirmLabel() }}
+    </app-button>
+  </div>
+</app-dialog>
