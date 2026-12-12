@@ -15,12 +15,12 @@ Enterprise-style Maven multi-module e-commerce platform built on Java 17, Spring
 - **MapStruct:** `1.5.5.Final`
 - **Build Tool:** Apache Maven (project version `1.0.0`)
 
-### Frontend (Reserved)
-- **Angular Core:** `17.3.12`
-- **Angular CLI:** `17.3.17`
-- **TypeScript:** `5.4.5`
+### Frontend (Angular 22 Foundation)
+- **Angular Core:** `22.3.x` (standalone, zoneless, no `Zone.js`)
+- **Angular CLI:** `22.3.1`
+- **TypeScript:** `6.0.3`
 - **RxJS:** `7.8.2`
-- **Zone.js:** `0.14.10`
+- **Testing:** `Vitest` (`5.1.x`) + `jsdom`
 
 ### Database & Infrastructure (Planned)
 - **MySQL:** `8.0`
@@ -41,7 +41,7 @@ ecommerceApplication/
 │   ├── payment-service/         # com.ecommerce.payment
 │   ├── notification-service/    # com.ecommerce.notification
 │   └── gateway-service/         # com.ecommerce.gateway
-├── frontend/                    # Reserved for Angular 17.3.12 application
+├── frontend/                    # BREVIK Angular 22 frontend workspace (zoneless, standalone)
 ├── infrastructure/
 │   ├── database/                # Database schemas & scripts (planned)
 │   ├── docker/                  # Container definitions (planned)
@@ -59,7 +59,7 @@ ecommerceApplication/
 
 - **Maven:** Requires Maven `3.6.3+` (Maven `3.9.x` recommended) for Spring Boot `3.2.5`.
 - **Java:** Target bytecode and compilation release are pinned to Java `17`.
-- **Node.js (for upcoming Frontend phase):** Angular `17.3.x` officially supports Node.js `^18.13.0 || ^20.9.0`.
+- **Node.js (for Frontend development):** Angular `22.3.x` officially requires Node.js `^22.22.3 || ^24.15.0 || >=26.0.0` (portable `24.24.0` LTS verified).
 
 ## Environment Setup
 

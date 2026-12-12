@@ -1,0 +1,33 @@
+<main class="foundation-shell">
+  <section class="foundation-card" aria-labelledby="brevik-heading">
+    <div class="foundation-brand-row">
+      <svg
+        class="foundation-mark"
+        width="28"
+        height="28"
+        viewBox="0 0 32 32"
+        aria-hidden="true"
+      >
+        <rect width="32" height="32" rx="6" fill="#0B0D10" />
+        <path
+          d="M10 8h7.5a4.5 4.5 0 0 1 0 9H10V8Zm0 9h8.2a4.5 4.5 0 0 1 0 9H10v-9Z"
+          fill="none"
+          stroke="#F7F6F3"
+          stroke-width="2.2"
+          stroke-linejoin="round"
+        />
+        <circle cx="24" cy="9" r="1.75" fill="#D5B17A" />
+      </svg>
+      <span class="foundation-eyebrow">FOUNDATION RELEASE</span>
+    </div>
+
+    <h1 id="brevik-heading" class="foundation-title">{{ brand() }}</h1>
+    <p class="foundation-subtitle">{{ subtitle() }}</p>
+
+    <ul class="foundation-chips" aria-label="Workspace architecture capabilities">
+      @for (item of capabilities(); track item.label) {
+        <li class="foundation-chip">{{ item.label }}</li>
+      }
+    </ul>
+  </section>
+</main>
