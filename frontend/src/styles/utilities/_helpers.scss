@@ -1,0 +1,33 @@
+@use '../abstracts/mixins' as mx;
+
+.text-secondary {
+  color: var(--text-secondary);
+}
+
+.text-muted {
+  color: var(--text-muted);
+}
+
+.text-inverse {
+  color: var(--text-inverse);
+}
+
+.text-inverse-muted {
+  color: var(--text-inverse-muted);
+}
+
+.border-hairline {
+  border: 1px solid var(--border-default);
+}
+
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.align-end-md {
+  @include mx.respond-above('md') {
+    margin-inline-start: auto;
+  }
+}

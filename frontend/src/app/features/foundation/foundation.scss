@@ -2,71 +2,50 @@
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: clamp(20px, 4vw, 48px) 16px;
+  padding: clamp(var(--sp-5), 4vw, var(--sp-12)) var(--sp-4);
   background-color: var(--bg-canvas);
 }
 
 .foundation-card {
   width: 100%;
   max-width: 560px;
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 8px;
-  padding: clamp(24px, 4vw, 44px);
+  padding: clamp(var(--sp-6), 4vw, 44px);
 }
 
 .foundation-brand-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 24px;
-}
-
-.foundation-mark {
-  display: block;
-  flex-shrink: 0;
-}
-
-.foundation-eyebrow {
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  color: var(--accent-bronze);
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-6);
 }
 
 .foundation-title {
-  margin: 0 0 10px;
-  font-family: var(--font-display);
-  font-size: clamp(32px, 5vw, 44px);
-  font-weight: 600;
-  line-height: 1.08;
-  letter-spacing: -0.03em;
+  margin-bottom: var(--sp-3);
   color: var(--text-primary);
 }
 
 .foundation-subtitle {
-  margin: 0 0 28px;
-  font-size: 15px;
-  line-height: 1.5;
-  color: var(--text-secondary);
+  margin-bottom: var(--sp-8);
+  font-size: var(--fs-body-lg);
+  line-height: var(--lh-body);
 }
 
 .foundation-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--sp-2);
   list-style: none;
   margin: 0;
-  padding: 20px 0 0;
+  padding: var(--sp-5) 0 0;
   border-top: 1px solid var(--border-default);
 }
 
 .foundation-chip {
-  padding: 6px 12px;
-  font-size: 12.5px;
-  font-weight: 500;
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-medium);
   color: var(--text-primary);
   background-color: var(--bg-stone);
   border: 1px solid var(--border-default);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }

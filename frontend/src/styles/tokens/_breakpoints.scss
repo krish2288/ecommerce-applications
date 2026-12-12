@@ -1,0 +1,21 @@
+// Compile-time Responsive Breakpoints (required for @media queries)
+
+$bp-xs: 320px;
+$bp-sm: 390px;
+$bp-nav: 640px;
+$bp-md: 768px;
+$bp-admin-drawer: 900px;
+$bp-lg: 1024px;
+$bp-admin-split: 1180px;
+$bp-xl: 1440px;
+
+$breakpoints: (
+  'xs': $bp-xs,
+  'sm': $bp-sm,
+  'nav': $bp-nav,
+  'md': $bp-md,
+  'admin-drawer': $bp-admin-drawer,
+  'lg': $bp-lg,
+  'admin-split': $bp-admin-split,
+  'xl': $bp-xl,
+);

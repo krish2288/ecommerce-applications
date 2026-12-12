@@ -1,0 +1,43 @@
+@use '../abstracts/mixins' as mx;
+
+// Keyboard Focus Indicators
+:focus-visible {
+  @include mx.focus-ring(2px);
+}
+
+// Visually hidden accessible utility
+.sr-only {
+  @include mx.sr-only;
+}
+
+// Skip Link Support
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: var(--sp-3);
+  z-index: var(--z-toast);
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-obsidian);
+  color: var(--text-inverse);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-semibold);
+  text-decoration: none;
+
+  &:focus {
+    left: var(--sp-4);
+    @include mx.focus-ring(2px);
+  }
+}
+
+// Global Reduced-Motion Collapse
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

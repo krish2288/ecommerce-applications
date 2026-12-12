@@ -1,0 +1,17 @@
+// Global Design System Manifest (modern @use architecture)
+
+@use 'tokens/colors';
+@use 'tokens/typography';
+@use 'tokens/spacing';
+@use 'tokens/radius';
+@use 'tokens/shadows';
+@use 'tokens/z-index';
+@use 'tokens/motion';
+
+@use 'base/fonts';
+@use 'base/reset';
+@use 'base/accessibility';
+@use 'base/global';
+
+@use 'utilities/layout';
+@use 'utilities/helpers';

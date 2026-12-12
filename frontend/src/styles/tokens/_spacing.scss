@@ -1,0 +1,20 @@
+// BREVIK 4px-Base Spacing & Container Scale
+
+:root {
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+  --sp-14: 56px;
+  --sp-16: 64px;
+
+  --container-max: 1360px;
+  --container-wide: 1440px;
+  --gutter-inline: clamp(16px, 3vw, 32px);
+  --section-gap: clamp(32px, 5vw, 56px);
+}

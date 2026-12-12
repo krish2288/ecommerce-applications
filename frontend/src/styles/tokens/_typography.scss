@@ -1,0 +1,41 @@
+// BREVIK Typography Tokens
+// Display headings: Plus Jakarta Sans | Body, UI & tabular figures: Inter.
+
+:root {
+  --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-body: var(--font-sans);
+
+  // Weights
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  // Type Scale
+  --fs-hero: clamp(2rem, 4.2vw, 3.25rem);
+  --lh-hero: 1.08;
+  --ls-hero: -0.03em;
+
+  --fs-page-title: clamp(1.375rem, 2.5vw, 1.875rem);
+  --lh-page-title: 1.15;
+  --ls-page-title: -0.025em;
+
+  --fs-admin-title: clamp(1.125rem, 1.5vw, 1.3125rem);
+  --lh-admin-title: 1.2;
+  --ls-admin-title: -0.02em;
+
+  --fs-section-title: clamp(1.0625rem, 1.75vw, 1.5rem);
+  --lh-section-title: 1.25;
+  --ls-section-title: -0.015em;
+
+  --fs-body-lg: 0.9375rem;
+  --fs-body: 0.875rem;
+  --fs-body-sm: 0.84375rem;
+  --lh-body: 1.5;
+
+  --fs-label: 0.75rem;
+  --fs-eyebrow: 0.71875rem;
+  --lh-label: 1.3;
+  --ls-eyebrow: 0.08em;
+}

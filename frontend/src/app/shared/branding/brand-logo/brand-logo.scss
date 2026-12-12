@@ -1,0 +1,83 @@
+:host {
+  display: inline-flex;
+  align-items: center;
+}
+
+.brand-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  line-height: 1;
+  user-select: none;
+
+  &--compact {
+    gap: 0;
+  }
+
+  &--sm {
+    gap: var(--sp-2);
+
+    .brand-logo__wordmark {
+      font-size: 1rem;
+      letter-spacing: 0.14em;
+    }
+  }
+
+  &--md {
+    .brand-logo__wordmark {
+      font-size: 1.125rem;
+      letter-spacing: 0.16em;
+    }
+  }
+
+  &--lg {
+    gap: var(--sp-4);
+
+    .brand-logo__wordmark {
+      font-size: 1.375rem;
+      letter-spacing: 0.18em;
+    }
+  }
+
+  &--light {
+    .brand-logo__frame {
+      fill: var(--bg-obsidian);
+      stroke: var(--bg-obsidian);
+    }
+
+    .brand-logo__wordmark {
+      color: var(--text-primary);
+    }
+  }
+
+  &--dark {
+    .brand-logo__frame {
+      fill: var(--bg-obsidian-elevated);
+      stroke: var(--border-obsidian);
+    }
+
+    .brand-logo__wordmark {
+      color: var(--text-inverse);
+    }
+  }
+}
+
+.brand-logo__mark {
+  display: block;
+  flex-shrink: 0;
+}
+
+.brand-logo__monogram {
+  stroke: var(--text-inverse);
+}
+
+.brand-logo__accent {
+  fill: var(--accent-bronze-light);
+}
+
+.brand-logo__wordmark {
+  font-family: var(--font-display);
+  font-weight: var(--fw-semibold);
+  text-transform: uppercase;
+  white-space: nowrap;
+}

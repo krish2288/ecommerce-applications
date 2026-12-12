@@ -1,0 +1,51 @@
+@use '../abstracts/mixins' as mx;
+
+// Global Type Roles & Architectural Baseline
+.type-hero {
+  font-family: var(--font-display);
+  font-size: var(--fs-hero);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-hero);
+  letter-spacing: var(--ls-hero);
+}
+
+.type-page-title {
+  font-family: var(--font-display);
+  font-size: var(--fs-page-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-page-title);
+  letter-spacing: var(--ls-page-title);
+}
+
+.type-section-title {
+  font-family: var(--font-display);
+  font-size: var(--fs-section-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-section-title);
+  letter-spacing: var(--ls-section-title);
+}
+
+.type-eyebrow {
+  font-family: var(--font-sans);
+  font-size: var(--fs-eyebrow);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-label);
+  letter-spacing: var(--ls-eyebrow);
+  text-transform: uppercase;
+  color: var(--accent-bronze);
+}
+
+.tabular-nums {
+  @include mx.tabular-nums;
+}
+
+.surface-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+}
+
+.surface-obsidian {
+  background-color: var(--bg-obsidian);
+  color: var(--text-inverse);
+}

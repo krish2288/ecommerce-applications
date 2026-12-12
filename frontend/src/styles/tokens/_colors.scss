@@ -1,0 +1,53 @@
+// BREVIK Semantic Color System
+// High-contrast warm alabaster canvas with obsidian dark sections & brushed bronze accent.
+
+:root {
+  // Surfaces & Backgrounds
+  --bg-canvas: #f7f6f3;
+  --bg-surface: #ffffff;
+  --bg-stone: #ece9e2;
+  --bg-obsidian: #0b0d10;
+  --bg-obsidian-elevated: #171a21;
+  --backdrop-scrim: rgba(11, 13, 16, 0.52);
+
+  // Typography Ink
+  --text-primary: #141413;
+  --text-secondary: #4f4d47;
+  --text-muted: #66635b;
+  --text-inverse: #f7f6f3;
+  --text-inverse-muted: #b4bcc8;
+
+  // Borders & Accents
+  --border-default: #dfdcd5;
+  --border-focus: #141413;
+  --border-obsidian: #262b35;
+  --accent-bronze: #8a6326;
+  --accent-bronze-light: #d5b17a;
+  --focus-ring: #8a6326;
+
+  // Primary Interactive CTA
+  --cta-primary-bg: #141413;
+  --cta-primary-bg-hover: #0b0d10;
+  --cta-primary-text: #ffffff;
+
+  // Semantic Statuses (Success, Warning, Error, Info, Disabled)
+  --status-success: #166534;
+  --status-success-bg: #ecfdf5;
+  --status-success-border: #bbf7d0;
+
+  --status-warning: #8a4f00;
+  --status-warning-bg: #fffbeb;
+  --status-warning-border: #fde68a;
+
+  --status-error: #b91c1c;
+  --status-error-bg: #fef2f2;
+  --status-error-border: #fecaca;
+
+  --status-info: #1d4ed8;
+  --status-info-bg: #eff6ff;
+  --status-info-border: #bfdbfe;
+
+  --status-disabled-text: #66635b;
+  --status-disabled-bg: #ece9e2;
+  --status-disabled-border: #dfdcd5;
+}

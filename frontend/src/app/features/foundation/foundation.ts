@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
+import { BrandLogo } from '../../shared/branding/brand-logo/brand-logo';
 
 interface FoundationCapability {
   readonly label: string;
@@ -7,6 +8,7 @@ interface FoundationCapability {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-foundation',
+  imports: [BrandLogo],
   templateUrl: './foundation.html',
   styleUrl: './foundation.scss',
 })

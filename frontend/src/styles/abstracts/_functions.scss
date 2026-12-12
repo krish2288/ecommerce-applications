@@ -1,0 +1,10 @@
+@use 'sass:map';
+@use '../tokens/breakpoints' as bp;
+
+/// Resolves a named breakpoint key to its pixel value.
+@function breakpoint-value($key) {
+  @if not map.has-key(bp.$breakpoints, $key) {
+    @error 'Unknown BREVIK breakpoint "#{$key}".';
+  }
+  @return map.get(bp.$breakpoints, $key);
+}

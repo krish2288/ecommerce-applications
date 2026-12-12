@@ -1,0 +1,12 @@
+// BREVIK Stacking Context Layers
+
+:root {
+  --z-base: 1;
+  --z-sticky-bar: 20;
+  --z-header: 30;
+  --z-sidebar-mobile: 40;
+  --z-backdrop: 50;
+  --z-drawer: 60;
+  --z-modal: 70;
+  --z-toast: 80;
+}
