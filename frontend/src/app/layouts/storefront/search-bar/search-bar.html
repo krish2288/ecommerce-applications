@@ -1,0 +1,27 @@
+<form class="search-bar" role="search" (submit)="onSubmit($event)">
+  <label [for]="inputId" class="sr-only">{{ ariaLabel() }}</label>
+  <input
+    #searchInput
+    [id]="inputId"
+    class="search-bar__input"
+    type="search"
+    name="q"
+    autocomplete="off"
+    [value]="query()"
+    [placeholder]="placeholder()"
+    (input)="onInput($event)"
+  />
+  @if (query().length > 0) {
+    <button
+      type="button"
+      class="search-bar__action search-bar__clear"
+      aria-label="Clear search query"
+      (click)="clearQuery()"
+    >
+      <app-icon name="close" size="xs" />
+    </button>
+  }
+  <button type="submit" class="search-bar__action search-bar__submit" aria-label="Search catalog">
+    <app-icon name="search" size="sm" />
+  </button>
+</form>

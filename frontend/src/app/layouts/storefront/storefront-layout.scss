@@ -1,0 +1,34 @@
+@use '../../../styles/abstracts/mixins' as mx;
+
+.skip-to-content {
+  position: fixed;
+  top: var(--sp-2);
+  left: var(--sp-2);
+  z-index: calc(var(--z-toast) + 1);
+  padding: var(--sp-2) var(--sp-4);
+  background-color: var(--bg-obsidian);
+  color: var(--text-inverse);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  text-decoration: none;
+  border-radius: var(--radius-md);
+  transform: translateY(-200%);
+  transition: transform var(--dur-fast) var(--ease-standard);
+
+  &:focus {
+    transform: translateY(0);
+    @include mx.focus-ring(2px);
+  }
+}
+
+.storefront-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-canvas);
+}
+
+.storefront-main {
+  flex: 1 0 auto;
+  outline: none;
+}

@@ -1,0 +1,61 @@
+<footer class="storefront-footer" aria-label="Storefront footer">
+  <div class="container storefront-footer__grid">
+    <div class="storefront-footer__brand-col">
+      <a class="storefront-footer__logo-link" routerLink="/" aria-label="BREVIK home">
+        <app-brand-logo variant="horizontal" surface="dark" size="md" [decorative]="true" />
+      </a>
+      <p class="storefront-footer__summary">
+        Architectural commerce designed for precision objects, everyday tools, and transparent fulfillment.
+      </p>
+      <p class="storefront-footer__shipping tabular-nums">
+        Shipping policy: Complimentary standard shipping on orders $100+, otherwise $9.99 flat rate.
+      </p>
+    </div>
+
+    <div class="storefront-footer__col">
+      <h2 class="storefront-footer__heading">Categories</h2>
+      <ul class="storefront-footer__list">
+        <li>
+          <a class="storefront-footer__link" routerLink="/catalog">All Categories</a>
+        </li>
+        @for (category of categoryStore.activeCategories(); track category.id) {
+          <li>
+            <a
+              class="storefront-footer__link"
+              routerLink="/catalog"
+              [queryParams]="{ categoryId: category.id }"
+            >
+              {{ category.name }}
+            </a>
+          </li>
+        }
+      </ul>
+    </div>
+
+    <div class="storefront-footer__col">
+      <h2 class="storefront-footer__heading">Storefront</h2>
+      <ul class="storefront-footer__list">
+        <li>
+          <a class="storefront-footer__link" routerLink="/catalog/search">Search Catalog</a>
+        </li>
+        <li>
+          <a class="storefront-footer__link" routerLink="/cart">Shopping Bag</a>
+        </li>
+        <li>
+          <a class="storefront-footer__link" routerLink="/account">Customer Account</a>
+        </li>
+        <li>
+          <a class="storefront-footer__link" routerLink="/account/orders">Order History</a>
+        </li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="storefront-footer__bottom">
+    <div class="container storefront-footer__bottom-inner">
+      <p class="storefront-footer__copyright tabular-nums">
+        © {{ currentYear }} BREVIK Storefront.
+      </p>
+    </div>
+  </div>
+</footer>

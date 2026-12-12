@@ -1,0 +1,220 @@
+@use '../../../../styles/abstracts/mixins' as mx;
+
+:host {
+  display: contents;
+}
+
+.announcement-bar {
+  background-color: var(--bg-obsidian);
+  color: var(--text-inverse);
+  border-bottom: 1px solid var(--border-obsidian);
+}
+
+.announcement-bar__inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding-block: var(--sp-1);
+}
+
+.announcement-bar__text {
+  margin: 0;
+  font-size: var(--fs-label);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.02em;
+  color: var(--text-inverse-muted);
+  text-align: center;
+}
+
+.storefront-header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header);
+  background-color: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.storefront-header__main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: 58px;
+
+  @include mx.respond-above('md') {
+    display: grid;
+    grid-template-columns: auto minmax(220px, 460px) auto;
+    gap: var(--sp-6);
+    min-height: 64px;
+  }
+}
+
+.storefront-header__left {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.storefront-header__brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+
+  &:focus-visible {
+    @include mx.focus-ring(3px);
+  }
+}
+
+.storefront-header__search-desktop {
+  display: none;
+
+  @include mx.respond-above('md') {
+    display: block;
+    min-width: 0;
+  }
+}
+
+.storefront-header__search-mobile {
+  padding: var(--sp-2) 0 var(--sp-3);
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-default);
+
+  @include mx.respond-above('md') {
+    display: none;
+  }
+}
+
+.storefront-header__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+
+  @include mx.respond-above('sm') {
+    gap: var(--sp-2);
+  }
+}
+
+.storefront-header__action {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0 var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
+
+  &:hover {
+    background-color: var(--bg-stone);
+  }
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+}
+
+.storefront-header__menu-btn {
+  @include mx.respond-above('lg') {
+    display: none;
+  }
+}
+
+.storefront-header__account-desktop {
+  display: none;
+
+  @include mx.respond-above('sm') {
+    display: inline-flex;
+  }
+}
+
+.storefront-header__account-mobile {
+  @include mx.respond-above('sm') {
+    display: none;
+  }
+}
+
+.storefront-header__bag-btn {
+  @include mx.respond-above('md') {
+    gap: var(--sp-3);
+    padding-inline: var(--sp-3);
+    border-color: var(--border-default);
+    background-color: var(--bg-surface);
+
+    &:hover {
+      border-color: var(--border-control);
+    }
+  }
+}
+
+.storefront-header__bag-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.storefront-header__action-label {
+  display: none;
+
+  @include mx.respond-above('md') {
+    display: inline;
+  }
+}
+
+.storefront-header__badge {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-bronze);
+  color: var(--cta-primary-text);
+  font-size: 0.6875rem;
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+}
+
+.storefront-header__icon-btn .storefront-header__badge {
+  top: 2px;
+  right: 2px;
+}
+
+.storefront-header__status-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background-color: var(--status-warning);
+}
+
+.storefront-header__categories-desktop {
+  display: none;
+
+  @include mx.respond-above('lg') {
+    display: block;
+  }
+}

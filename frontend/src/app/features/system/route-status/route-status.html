@@ -1,0 +1,44 @@
+<section class="route-status-shell" aria-labelledby="route-status-heading">
+  <article class="route-status-card surface-card">
+    <div class="route-status-top">
+      <div class="route-status-badge-row">
+        <app-badge [variant]="badgeVariant()">{{ badgeLabel() }}</app-badge>
+        <span class="type-eyebrow">{{ eyebrow() }}</span>
+      </div>
+      <span class="route-status-icon" aria-hidden="true">
+        <app-icon [name]="iconName()" size="md" />
+      </span>
+    </div>
+
+    <h1 id="route-status-heading" class="route-status-title">{{ title() }}</h1>
+    <p class="route-status-description text-secondary">{{ description() }}</p>
+
+    @if (searchQuery() || categoryId()) {
+      <dl class="route-status-context" aria-label="Requested navigation context">
+        @if (searchQuery(); as query) {
+          <div class="route-status-context-item">
+            <dt>Search query</dt>
+            <dd>{{ query }}</dd>
+          </div>
+        }
+        @if (categoryId(); as catId) {
+          <div class="route-status-context-item">
+            <dt>Selected category</dt>
+            <dd class="tabular-nums">#{{ catId }}</dd>
+          </div>
+        }
+      </dl>
+    }
+
+    <div class="route-status-actions">
+      <a class="route-status-link route-status-link--primary" [routerLink]="primaryActionRoute()">
+        {{ primaryActionLabel() }}
+      </a>
+      @if (primaryActionRoute() !== '/') {
+        <a class="route-status-link route-status-link--secondary" routerLink="/">
+          Back to Home
+        </a>
+      }
+    </div>
+  </article>
+</section>

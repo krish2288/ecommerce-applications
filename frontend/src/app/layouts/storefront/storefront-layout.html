@@ -1,0 +1,26 @@
+<a class="skip-to-content" href="#main-content">Skip to main content</a>
+
+<div class="storefront-shell">
+  <app-storefront-header
+    [mobileNavOpen]="mobileNavOpen()"
+    [cartDrawerOpen]="cartDrawerOpen()"
+    (mobileNavRequested)="openMobileNav()"
+    (cartDrawerRequested)="openCartDrawer()"
+  />
+
+  <main id="main-content" class="storefront-main" tabindex="-1">
+    <router-outlet />
+  </main>
+
+  <app-storefront-footer />
+</div>
+
+<app-mobile-navigation
+  [open]="mobileNavOpen()"
+  (openChange)="onMobileNavOpenChange($event)"
+/>
+
+<app-cart-drawer
+  [open]="cartDrawerOpen()"
+  (openChange)="onCartDrawerOpenChange($event)"
+/>

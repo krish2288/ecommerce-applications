@@ -1,0 +1,125 @@
+<app-drawer
+  [open]="open()"
+  placement="left"
+  desktopWidth="340px"
+  title="Menu"
+  description="Browse BREVIK categories, catalog search, and account options."
+  closeLabel="Close navigation menu"
+  (openChange)="openChange.emit($event)"
+>
+  <div class="mobile-nav">
+    <div class="mobile-nav__brand">
+      <app-brand-logo variant="horizontal" surface="light" size="sm" [decorative]="true" />
+    </div>
+
+    <div class="mobile-nav__search">
+      <app-search-bar (searched)="closeDrawer()" />
+    </div>
+
+    <section class="mobile-nav__section" aria-labelledby="mobile-nav-categories-title">
+      <h3 id="mobile-nav-categories-title" class="mobile-nav__section-title">Categories</h3>
+
+      @if (categoryStore.isLoading() && categoryStore.activeCategories().length === 0) {
+        <div class="mobile-nav__skeletons" aria-busy="true" aria-label="Loading categories">
+          @for (item of skeletonPlaceholders; track item) {
+            <app-skeleton width="100%" height="36px" />
+          }
+        </div>
+      } @else if (categoryStore.hasError()) {
+        <div class="mobile-nav__error" role="status">
+          <p class="mobile-nav__error-text">Unable to load categories.</p>
+          <app-button variant="outline" size="sm" (pressed)="retryCategories()">Retry</app-button>
+        </div>
+      } @else {
+        <nav class="mobile-nav__links" aria-label="Mobile product categories">
+          <a class="mobile-nav__link" routerLink="/catalog" (click)="closeDrawer()">
+            <span>All Categories</span>
+            <app-icon name="chevron-right" size="xs" />
+          </a>
+          @for (category of categoryStore.activeCategories(); track category.id) {
+            <a
+              class="mobile-nav__link"
+              routerLink="/catalog"
+              [queryParams]="{ categoryId: category.id }"
+              (click)="closeDrawer()"
+            >
+              <span>{{ category.name }}</span>
+              <app-icon name="chevron-right" size="xs" />
+            </a>
+          }
+        </nav>
+      }
+    </section>
+
+    <section class="mobile-nav__section" aria-labelledby="mobile-nav-account-title">
+      <h3 id="mobile-nav-account-title" class="mobile-nav__section-title">Account & Store</h3>
+
+      @if (authStore.isAuthenticated()) {
+        @if (authStore.user(); as currentUser) {
+          <div class="mobile-nav__profile">
+            <span class="mobile-nav__profile-name">
+              {{ currentUser.firstName }} {{ currentUser.lastName }}
+            </span>
+            <span class="mobile-nav__profile-email text-muted">{{ currentUser.email }}</span>
+          </div>
+        }
+
+        <nav class="mobile-nav__links" aria-label="Customer account links">
+          <a class="mobile-nav__link" routerLink="/account" (click)="closeDrawer()">
+            <span>Account Overview</span>
+            <app-icon name="chevron-right" size="xs" />
+          </a>
+          <a class="mobile-nav__link" routerLink="/account/orders" (click)="closeDrawer()">
+            <span>My Orders</span>
+            <app-icon name="chevron-right" size="xs" />
+          </a>
+          <a class="mobile-nav__link" routerLink="/account/notifications" (click)="closeDrawer()">
+            <span>Notifications</span>
+            @if ((notificationStore.unreadCount() ?? 0) > 0) {
+              <app-badge variant="warning">{{ notificationStore.unreadCount() }}</app-badge>
+            } @else {
+              <app-icon name="chevron-right" size="xs" />
+            }
+          </a>
+          <a class="mobile-nav__link" routerLink="/cart" (click)="closeDrawer()">
+            <span>Shopping Bag</span>
+            <app-icon name="chevron-right" size="xs" />
+          </a>
+          @if (authStore.isAdmin()) {
+            <a class="mobile-nav__link" routerLink="/admin" (click)="closeDrawer()">
+              <span>Admin Workspace</span>
+              <app-icon name="chevron-right" size="xs" />
+            </a>
+          }
+        </nav>
+
+        <div class="mobile-nav__signout">
+          <app-button
+            variant="outline"
+            size="md"
+            [fullWidth]="true"
+            leadingIcon="logout"
+            (pressed)="signOut()"
+          >
+            Sign Out
+          </app-button>
+        </div>
+      } @else {
+        <nav class="mobile-nav__links" aria-label="Guest account links">
+          <a class="mobile-nav__link" routerLink="/auth/login" (click)="closeDrawer()">
+            <span>Sign In</span>
+            <app-icon name="chevron-right" size="xs" />
+          </a>
+          <a class="mobile-nav__link" routerLink="/auth/register" (click)="closeDrawer()">
+            <span>Create Account</span>
+            <app-icon name="chevron-right" size="xs" />
+          </a>
+          <a class="mobile-nav__link" routerLink="/catalog" (click)="closeDrawer()">
+            <span>Browse Storefront</span>
+            <app-icon name="chevron-right" size="xs" />
+          </a>
+        </nav>
+      }
+    </section>
+  </div>
+</app-drawer>

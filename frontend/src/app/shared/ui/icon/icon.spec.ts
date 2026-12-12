@@ -30,6 +30,8 @@ describe('Icon', () => {
       'minus',
       'plus',
       'filter',
+      'bell',
+      'logout',
     ];
 
     for (const name of names) {

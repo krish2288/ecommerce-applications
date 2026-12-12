@@ -1,0 +1,48 @@
+<nav class="category-nav" aria-label="Product categories">
+  @if (categoryStore.isLoading() && categoryStore.activeCategories().length === 0) {
+    <div class="category-nav__skeletons" aria-busy="true" aria-label="Loading categories">
+      @for (item of skeletonPlaceholders; track item) {
+        <app-skeleton width="78px" height="18px" />
+      }
+    </div>
+  } @else if (categoryStore.hasError()) {
+    <div class="category-nav__error" role="status">
+      <a
+        class="category-nav__link"
+        routerLink="/catalog"
+        [class.category-nav__link--active]="isAllActive()"
+        [attr.aria-current]="isAllActive() ? 'page' : null"
+      >
+        All Categories
+      </a>
+      <span class="category-nav__error-text">Categories unavailable</span>
+      <app-button variant="ghost" size="sm" (pressed)="retryLoad()">Retry</app-button>
+    </div>
+  } @else {
+    <ul class="category-nav__list">
+      <li>
+        <a
+          class="category-nav__link"
+          routerLink="/catalog"
+          [class.category-nav__link--active]="isAllActive()"
+          [attr.aria-current]="isAllActive() ? 'page' : null"
+        >
+          All
+        </a>
+      </li>
+      @for (category of categoryStore.activeCategories(); track category.id) {
+        <li>
+          <a
+            class="category-nav__link"
+            routerLink="/catalog"
+            [queryParams]="{ categoryId: category.id }"
+            [class.category-nav__link--active]="isCategoryActive(category.id)"
+            [attr.aria-current]="isCategoryActive(category.id) ? 'page' : null"
+          >
+            {{ category.name }}
+          </a>
+        </li>
+      }
+    </ul>
+  }
+</nav>

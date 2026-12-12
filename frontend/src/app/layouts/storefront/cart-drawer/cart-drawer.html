@@ -1,0 +1,123 @@
+<app-drawer
+  [open]="open()"
+  placement="right"
+  desktopWidth="420px"
+  title="Shopping Bag"
+  [description]="drawerDescription()"
+  closeLabel="Close shopping bag"
+  (openChange)="openChange.emit($event)"
+>
+  @if (!authStore.isAuthenticated()) {
+    <div class="cart-drawer__state">
+      <app-empty-state
+        icon="cart"
+        title="Sign in to view your bag"
+        description="Your shopping bag syncs automatically across sessions when you sign in to your BREVIK account."
+      />
+      <div class="cart-drawer__guest-actions">
+        <a
+          class="cart-drawer__cta cart-drawer__cta--primary"
+          routerLink="/auth/login"
+          (click)="closeDrawer()"
+        >
+          Sign In
+        </a>
+        <a
+          class="cart-drawer__cta cart-drawer__cta--secondary"
+          routerLink="/auth/register"
+          (click)="closeDrawer()"
+        >
+          Create Account
+        </a>
+      </div>
+    </div>
+  } @else if (cartStore.isLoading() && !cartStore.cart()) {
+    <div class="cart-drawer__skeletons" aria-busy="true" aria-label="Loading shopping bag">
+      @for (item of skeletonPlaceholders; track item) {
+        <div class="cart-drawer__skeleton-row">
+          <app-skeleton width="64px" height="64px" />
+          <div class="cart-drawer__skeleton-lines">
+            <app-skeleton width="75%" height="16px" />
+            <app-skeleton width="45%" height="14px" />
+            <app-skeleton width="32%" height="14px" />
+          </div>
+        </div>
+      }
+    </div>
+  } @else if (cartStore.hasError()) {
+    <app-error-state
+      title="Bag unavailable"
+      [message]="cartStore.errorMessage() ?? 'Unable to retrieve your shopping bag.'"
+      retryLabel="Retry"
+      (retry)="retryLoad()"
+    />
+  } @else if (cartStore.items().length === 0) {
+    <app-empty-state
+      icon="cart"
+      title="Your bag is empty"
+      description="Browse the BREVIK catalog to add products to your shopping bag."
+      actionLabel="Browse Catalog"
+      (actionClick)="browseCatalog()"
+    />
+  } @else {
+    <ul class="cart-drawer__items" aria-label="Items in shopping bag">
+      @for (item of cartStore.items(); track item.id) {
+        <li class="cart-drawer__item">
+          <div class="cart-drawer__thumb">
+            @if (item.imageUrl) {
+              <img [src]="item.imageUrl" [alt]="item.productName" loading="lazy" />
+            } @else {
+              <span class="cart-drawer__thumb-placeholder" aria-hidden="true">
+                <app-icon name="cart" size="sm" />
+              </span>
+            }
+          </div>
+
+          <div class="cart-drawer__item-body">
+            <p class="cart-drawer__item-name">{{ item.productName }}</p>
+            @if (item.productSku) {
+              <p class="cart-drawer__item-sku text-muted">SKU {{ item.productSku }}</p>
+            }
+            <p class="cart-drawer__item-meta tabular-nums">
+              Qty {{ item.quantity }} × {{ item.unitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+            </p>
+          </div>
+
+          <div class="cart-drawer__item-total tabular-nums">
+            {{ item.subtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+          </div>
+        </li>
+      }
+    </ul>
+  }
+
+  @if (authStore.isAuthenticated() && cartStore.items().length > 0) {
+    <div drawer-footer class="cart-drawer__footer">
+      <div class="cart-drawer__subtotal-row">
+        <span class="cart-drawer__subtotal-label">Subtotal</span>
+        <span class="cart-drawer__subtotal-value tabular-nums">
+          {{ cartStore.subtotal() | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </span>
+      </div>
+      <p class="cart-drawer__shipping-note text-muted tabular-nums">
+        Standard shipping is $9.99 (complimentary on orders $100+). Tax is calculated at checkout.
+      </p>
+      <div class="cart-drawer__footer-actions">
+        <a
+          class="cart-drawer__cta cart-drawer__cta--primary"
+          routerLink="/checkout"
+          (click)="closeDrawer()"
+        >
+          Proceed to Checkout
+        </a>
+        <a
+          class="cart-drawer__cta cart-drawer__cta--secondary"
+          routerLink="/cart"
+          (click)="closeDrawer()"
+        >
+          View Full Bag
+        </a>
+      </div>
+    </div>
+  }
+</app-drawer>

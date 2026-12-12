@@ -1,5 +1,5 @@
 .foundation-shell {
-  min-height: 100dvh;
+  min-height: clamp(320px, 52dvh, 520px);
   display: grid;
   place-items: center;
   padding: clamp(var(--sp-5), 4vw, var(--sp-12)) var(--sp-4);
