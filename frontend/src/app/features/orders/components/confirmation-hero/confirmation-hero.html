@@ -1,0 +1,87 @@
+<section
+  class="conf-hero surface-card"
+  [class]="heroClass()"
+  role="region"
+  aria-labelledby="conf-hero-heading"
+>
+  <div class="conf-hero__top">
+    <div class="conf-hero__identity">
+      <div class="conf-hero__icon" aria-hidden="true">
+        <app-icon [name]="statusIcon()" size="md" />
+      </div>
+      <div class="conf-hero__copy">
+        <p class="conf-hero__eyebrow text-secondary tabular-nums">
+          {{ evaluation().eyebrow }} · ORDER {{ order().orderNumber }}
+          @if (paymentReference(); as ref) {
+            · {{ ref }}
+          }
+        </p>
+        <h1 id="conf-hero-heading" tabindex="-1" class="conf-hero__title">
+          {{ evaluation().headline }}
+        </h1>
+      </div>
+    </div>
+
+    <span class="conf-hero__sim-badge">
+      Simulated Payment · No Real Charge
+    </span>
+  </div>
+
+  <p class="conf-hero__desc" [attr.aria-live]="liveRegionMode()">
+    {{ evaluation().description }}
+  </p>
+
+  @if (pollingActive()) {
+    <p class="conf-hero__sync text-secondary">
+      Checking automatic order and inventory confirmation progress...
+    </p>
+  } @else if (pollingTimedOut()) {
+    <p class="conf-hero__sync text-secondary">
+      Order confirmation is still completing in the background. Select Refresh Status to check again without paying twice.
+    </p>
+  }
+
+  <p class="conf-hero__disclosure text-muted">
+    {{ evaluation().simulationNote }}
+  </p>
+
+  <div class="conf-hero__actions">
+    @if (evaluation().printPermitted) {
+      <app-button
+        variant="primary"
+        size="md"
+        type="button"
+        (pressed)="printRequested.emit()"
+      >
+        Print / Save Receipt as PDF
+      </app-button>
+    } @else if (evaluation().kind === 'unpaid') {
+      <a class="conf-hero__cta-primary" [routerLink]="['/checkout/payment', order().id]">
+        Complete Simulated Payment
+      </a>
+    }
+
+    @if (evaluation().kind === 'sync-pending' || evaluation().kind === 'payment-unavailable' || evaluation().kind === 'unknown-or-processing' || evaluation().kind === 'reconciliation-required') {
+      <app-button
+        variant="outline"
+        size="md"
+        type="button"
+        [loading]="refreshing()"
+        [disabled]="refreshing()"
+        (pressed)="refreshRequested.emit()"
+      >
+        Refresh Status
+      </app-button>
+    }
+
+    <a class="conf-hero__cta-secondary" routerLink="/catalog">Continue Shopping</a>
+
+    <a class="conf-hero__cta-secondary" [routerLink]="['/checkout/payment', order().id]">
+      Return to Payment Status
+    </a>
+
+    <a class="conf-hero__cta-secondary" [routerLink]="['/checkout/order', order().id]">
+      View Order Summary
+    </a>
+  </div>
+</section>

@@ -6,7 +6,7 @@
         <span>Return to Order Status</span>
       </a>
 
-      <app-checkout-progress [activeStep]="3" />
+      <app-checkout-progress [activeStep]="3" [paymentStepStatus]="paymentStepState()" />
     </div>
 
     <header class="payment-page__header">
@@ -125,6 +125,7 @@
               [canPay]="store.canSubmitPayment()"
               [submitting]="store.paymentCoordinator.isBusy()"
               [submissionState]="store.submissionState()"
+              [confirmationReady]="store.confirmationHandoff() !== null"
               (payPressed)="onPayConfirmed()"
             />
           </div>

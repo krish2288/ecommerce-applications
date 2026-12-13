@@ -34,7 +34,7 @@
 
   <dl class="pay-existing__facts tabular-nums">
     <div class="pay-existing__fact">
-      <dt>Payment Service Amount</dt>
+      <dt>{{ amountFactLabel() }}</dt>
       <dd>{{ payment().amount | currency: payment().currency : 'symbol' : '1.2-2' }}</dd>
     </div>
     <div class="pay-existing__fact">
@@ -76,6 +76,12 @@
     </div>
   }
 
+  @if (gateState().kind === 'existing-failed' && !inventoryReleaseConfirmed()) {
+    <p class="pay-existing__sync text-secondary">
+      Inventory release synchronization is still in progress for this failed payment. Same-order replacement charges remain permanently blocked while reserved items release.
+    </p>
+  }
+
   <div class="pay-existing__actions">
     <app-button
       variant="outline"
@@ -88,9 +94,15 @@
       Refresh Payment Status
     </app-button>
 
-    @if (gateState().kind === 'existing-failed' || gateState().kind === 'existing-abandoned') {
+    @if (canStartFreshCheckout()) {
       <a class="pay-existing__link" routerLink="/catalog">Start Fresh Checkout</a>
       <a class="pay-existing__link" routerLink="/cart">View Shopping Bag</a>
+    }
+
+    @if (isFullySynchronized()) {
+      <a class="pay-existing__primary" [routerLink]="['/orders', order().id, 'confirmation']">
+        View Order Confirmation
+      </a>
     }
 
     <a class="pay-existing__link" [routerLink]="['/checkout/order', order().id]">

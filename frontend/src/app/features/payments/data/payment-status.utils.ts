@@ -113,7 +113,40 @@ export function describePaymentMethodLabel(method: string | null | undefined): s
 export function isPaymentAndOrderFullySynchronized(
   order: OrderDto,
   payment: PaymentDto,
+  expectedCustomerId?: number | null,
 ): boolean {
+  if (
+    expectedCustomerId !== undefined &&
+    (expectedCustomerId === null ||
+      !Number.isSafeInteger(expectedCustomerId) ||
+      expectedCustomerId < 1 ||
+      order.customerId !== expectedCustomerId ||
+      payment.customerId !== expectedCustomerId)
+  ) {
+    return false;
+  }
+  if (
+    !Number.isSafeInteger(order.customerId) ||
+    order.customerId < 1 ||
+    payment.customerId !== order.customerId ||
+    payment.orderId !== order.id
+  ) {
+    return false;
+  }
+  if (typeof payment.paymentReference !== 'string' || !payment.paymentReference.trim()) {
+    return false;
+  }
+  if ((payment.currency ?? '').trim().toUpperCase() !== 'USD') {
+    return false;
+  }
+  const paymentCents = toCentsHalfUp(payment.amount);
+  const orderCents = toCentsHalfUp(order.finalAmount);
+  if (paymentCents === null || orderCents === null || paymentCents <= 0 || paymentCents !== orderCents) {
+    return false;
+  }
+  if ((payment.refundedAmount ?? 0) > 0 || (payment.refunds?.length ?? 0) > 0) {
+    return false;
+  }
   if (
     !isKnownOrderStatus(order.orderStatus) ||
     !isKnownOrderPaymentStatus(order.paymentStatus) ||
@@ -213,11 +246,11 @@ export function classifyOrderAndPaymentState(
   if (payment.status === 'UNKNOWN' || order.paymentClaimStatus === 'UNKNOWN') {
     return 'outcome-unknown';
   }
-  if (isAbandonedPreClaimPayment(payment, order.orderStatus)) {
+  if (isAbandonedPreClaimPayment(payment, order)) {
     return 'blocked';
   }
   if (payment.status === 'COMPLETED') {
-    return isPaymentAndOrderFullySynchronized(order, payment)
+    return isPaymentAndOrderFullySynchronized(order, payment, expectedCustomerId)
       ? 'payment-completed'
       : 'synchronization-pending';
   }
@@ -304,7 +337,7 @@ export function deriveCombinedPaymentGateState(
     }
 
     if (payment.status === 'COMPLETED') {
-      const fullySynced = isPaymentAndOrderFullySynchronized(order, payment);
+      const fullySynced = isPaymentAndOrderFullySynchronized(order, payment, expectedCustomerId);
       const syncDetail = fullySynced
         ? 'Your payment, order confirmation, and inventory deduction are completely synchronized.'
         : payment.eventDispatchStatus === 'FAILED' || payment.eventDispatchStatus === 'PENDING'
@@ -332,7 +365,7 @@ export function deriveCombinedPaymentGateState(
       };
     }
 
-    if (isAbandonedPreClaimPayment(payment, order.orderStatus)) {
+    if (isAbandonedPreClaimPayment(payment, order)) {
       return {
         kind: 'existing-abandoned',
         headline: 'Previous Checkout Attempt Cancelled',
@@ -365,11 +398,15 @@ export function deriveCombinedPaymentGateState(
     }
 
     if (payment.status === 'FAILED') {
+      const releaseConfirmed =
+        order.orderStatus === 'FAILED' &&
+        (order.inventoryStatus === 'RELEASED' || order.inventoryStatus === 'FAILED');
       return {
         kind: 'existing-failed',
         headline: 'Payment Did Not Succeed',
-        message:
-          'This order cannot be charged again after a failed payment. Reserved stock releases automatically; start a new checkout order if you still want to purchase.',
+        message: releaseConfirmed
+          ? 'This order cannot be charged again after a failed payment. Reserved stock has been released; start a new checkout order if you still want to purchase.'
+          : 'This order cannot be charged again after a failed payment. Stock release synchronization is still in progress; refresh status shortly before starting a fresh checkout.',
         canInitiateInFuturePhase: false,
         blockingReason:
           'This order payment has failed permanently and cannot accept a replacement charge.',

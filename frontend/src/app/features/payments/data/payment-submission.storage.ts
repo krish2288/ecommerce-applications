@@ -9,6 +9,7 @@ import {
 
 const PAYMENT_SUBMISSION_STORAGE_KEY = 'brevik.payment.submission.v1';
 const PAYMENT_UNRESOLVED_MARKER_KEY = 'brevik.payment.unresolved.v1';
+export const PAYMENT_SUBMISSION_TTL_MS = 30 * 60 * 1000;
 const MAX_IDEMPOTENCY_KEY_LENGTH = 128;
 
 const VALID_PERSISTENCE_STATES = new Set<PaymentAttemptPersistenceState>([
@@ -38,8 +39,15 @@ export class PaymentSubmissionStorage {
     if (!this.isValidAttemptSchema(attempt, attempt.customerId, attempt.orderId)) {
       return false;
     }
+    const normalized: FrozenPaymentAttempt = {
+      ...attempt,
+      expiresAt:
+        typeof attempt.expiresAt === 'number' && Number.isFinite(attempt.expiresAt)
+          ? attempt.expiresAt
+          : Date.now() + PAYMENT_SUBMISSION_TTL_MS,
+    };
     try {
-      return this.storage.setItem(PAYMENT_SUBMISSION_STORAGE_KEY, JSON.stringify(attempt));
+      return this.storage.setItem(PAYMENT_SUBMISSION_STORAGE_KEY, JSON.stringify(normalized));
     } catch {
       return false;
     }
@@ -69,6 +77,12 @@ export class PaymentSubmissionStorage {
     }
 
     if (!parsed || typeof parsed !== 'object') {
+      this.saveUnresolvedMarker({
+        version: 1,
+        customerId: expectedCustomerId,
+        orderId: expectedOrderId,
+        recordedAt: Date.now(),
+      });
       this.clearAttempt();
       return null;
     }
@@ -84,6 +98,17 @@ export class PaymentSubmissionStorage {
     }
 
     if (!this.isValidAttemptSchema(parsed, expectedCustomerId, expectedOrderId)) {
+      this.saveUnresolvedMarker({
+        version: 1,
+        customerId: expectedCustomerId,
+        orderId: expectedOrderId,
+        recordedAt: Date.now(),
+      });
+      this.clearAttempt();
+      return null;
+    }
+
+    if (typeof parsed.expiresAt === 'number' && parsed.expiresAt <= Date.now()) {
       this.saveUnresolvedMarker({
         version: 1,
         customerId: expectedCustomerId,
@@ -200,7 +225,9 @@ export class PaymentSubmissionStorage {
       typeof v.createdAt !== 'number' ||
       !Number.isFinite(v.createdAt) ||
       typeof v.updatedAt !== 'number' ||
-      !Number.isFinite(v.updatedAt)
+      !Number.isFinite(v.updatedAt) ||
+      (v.expiresAt !== undefined &&
+        (typeof v.expiresAt !== 'number' || !Number.isFinite(v.expiresAt)))
     ) {
       return false;
     }

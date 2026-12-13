@@ -48,6 +48,7 @@ import {
   UnresolvedOutcomeMarker,
 } from './order-submission.model';
 import { OrderSubmissionStorage } from './order-submission.storage';
+import { PaymentSubmissionStorage } from '../../payments/data/payment-submission.storage';
 import { ReservationMonitorService, ReservationPollEvent } from './reservation-monitor.service';
 
 interface SessionSnapshot {
@@ -213,6 +214,7 @@ export class OrderSubmissionStore {
   private readonly inventoryApi = inject(InventoryApiService);
   private readonly orderApi = inject(OrderApiService);
   private readonly submissionStorage = inject(OrderSubmissionStorage);
+  private readonly paymentStorage = inject(PaymentSubmissionStorage);
   private readonly draftStorage = inject(CheckoutDraftStorage);
   private readonly monitor = inject(ReservationMonitorService);
   private readonly router = inject(Router);
@@ -288,7 +290,16 @@ export class OrderSubmissionStore {
   readonly canSelfCancelOrder = computed(() => {
     const view = this._orderView();
     const userId = this.authStore.user()?.userId ?? null;
-    return view ? isSelfCancelEligible(view.order, userId) : false;
+    if (!view || userId === null) {
+      return false;
+    }
+    if (
+      this.paymentStorage.loadAttempt(userId, view.order.id) !== null ||
+      this.paymentStorage.loadUnresolvedMarker(userId, view.order.id) !== null
+    ) {
+      return false;
+    }
+    return isSelfCancelEligible(view.order, userId);
   });
 
   constructor() {
@@ -884,6 +895,8 @@ export class OrderSubmissionStore {
       !currentView ||
       currentView.order.id !== orderId ||
       this._isCancelling() ||
+      this.paymentStorage.loadAttempt(session.userId, orderId) !== null ||
+      this.paymentStorage.loadUnresolvedMarker(session.userId, orderId) !== null ||
       !isSelfCancelEligible(currentView.order, session.userId)
     ) {
       return false;

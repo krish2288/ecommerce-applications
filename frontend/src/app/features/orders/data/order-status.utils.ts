@@ -390,11 +390,7 @@ export function isSelfCancelEligible(
   ) {
     return false;
   }
-  if (
-    order.paymentClaimStatus === 'ACTIVE' ||
-    order.paymentClaimStatus === 'UNKNOWN' ||
-    order.paymentClaimStatus === 'COMPLETED'
-  ) {
+  if (order.paymentClaimStatus !== 'NONE') {
     return false;
   }
   if (order.reconciliationStatus !== 'NONE') {

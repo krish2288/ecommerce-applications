@@ -25,11 +25,18 @@ export class PaymentOrderSummary {
   readonly canPay = input<boolean>(false);
   readonly submitting = input<boolean>(false);
   readonly submissionState = input<PaymentSubmissionState>('idle');
+  readonly confirmationReady = input<boolean>(false);
 
   readonly payPressed = output<void>();
 
   protected readonly methodDisplay = computed(() =>
     describePaymentMethodLabel(this.selectedMethod()),
+  );
+
+  protected readonly showConfirmationCta = computed(
+    () =>
+      this.confirmationReady() ||
+      this.submissionState() === 'payment-completed',
   );
 
   protected onPayClick(): void {

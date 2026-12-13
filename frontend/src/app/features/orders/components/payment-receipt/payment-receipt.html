@@ -1,0 +1,169 @@
+<article class="conf-receipt surface-card" aria-labelledby="conf-receipt-heading">
+  <div class="conf-receipt__header">
+    <div class="conf-receipt__brand-col">
+      <app-brand-logo variant="horizontal" surface="light" size="sm" [decorative]="true" />
+      <h2 id="conf-receipt-heading" class="conf-receipt__title">Simulated Payment Receipt</h2>
+      <p class="conf-receipt__sim-line">
+        Simulated Payment Receipt — No real money charged.
+      </p>
+    </div>
+
+    @if (evaluation().printPermitted) {
+      <div class="conf-receipt__print-bar">
+        <app-button
+          variant="outline"
+          size="md"
+          type="button"
+          ariaLabel="Print or save simulated payment receipt as PDF"
+          (pressed)="printRequested.emit()"
+        >
+          Print / Save Receipt as PDF
+        </app-button>
+        <span class="conf-receipt__print-hint text-muted">
+          Opens browser print dialog (choose Save as PDF).
+        </span>
+      </div>
+    }
+  </div>
+
+  @if (receiptStatusBanner(); as statusNote) {
+    <div class="conf-receipt__status-banner" role="note">
+      {{ statusNote }}
+    </div>
+  }
+
+  <dl class="conf-receipt__meta tabular-nums">
+    <div class="conf-receipt__meta-item">
+      <dt>Order Number</dt>
+      <dd>{{ order().orderNumber }}</dd>
+    </div>
+    <div class="conf-receipt__meta-item">
+      <dt>Payment Reference</dt>
+      <dd>{{ payment().paymentReference }}</dd>
+    </div>
+    <div class="conf-receipt__meta-item">
+      <dt>Payment Method</dt>
+      <dd>{{ methodLabel() }}</dd>
+    </div>
+    <div class="conf-receipt__meta-item">
+      <dt>Payment Status</dt>
+      <dd>{{ statusLabel() }}</dd>
+    </div>
+    @if (transactionTimestamp(); as txDate) {
+      <div class="conf-receipt__meta-item">
+        <dt>Payment Transaction Date</dt>
+        <dd>{{ txDate | date: 'medium' }}</dd>
+      </div>
+    } @else {
+      <div class="conf-receipt__meta-item">
+        <dt>Payment Transaction Date</dt>
+        <dd>Unavailable</dd>
+      </div>
+      @if (paymentCreatedTimestamp(); as payCreated) {
+        <div class="conf-receipt__meta-item">
+          <dt>Payment Record Created</dt>
+          <dd>{{ payCreated | date: 'medium' }}</dd>
+        </div>
+      }
+    }
+    <div class="conf-receipt__meta-item">
+      <dt>Currency</dt>
+      <dd>{{ evaluation().monetary.currency }}</dd>
+    </div>
+  </dl>
+
+  <div class="conf-receipt__section">
+    <h3 class="conf-receipt__subhead">Shipping Destination</h3>
+    <p class="conf-receipt__address">
+      {{
+        order().shippingAddress.trim()
+          ? order().shippingAddress
+          : 'Shipping destination unavailable in order record'
+      }}
+    </p>
+  </div>
+
+  <div class="conf-receipt__section">
+    <h3 class="conf-receipt__subhead">Itemized Snapshot</h3>
+    <div class="conf-receipt__table-wrap">
+      <table class="conf-receipt__table tabular-nums">
+        <thead>
+          <tr>
+            <th scope="col">Item</th>
+            <th scope="col">Qty</th>
+            <th scope="col">Unit Price</th>
+            <th scope="col" class="conf-receipt__num">Subtotal</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (item of order().items; track item.id) {
+            <tr>
+              <td class="conf-receipt__item-cell">
+                <span class="conf-receipt__item-name">{{ item.productName }}</span>
+                @if (item.productSku) {
+                  <span class="conf-receipt__sku text-muted">SKU {{ item.productSku }}</span>
+                }
+              </td>
+              <td>{{ item.quantity }}</td>
+              <td>{{ item.unitPrice | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</td>
+              <td class="conf-receipt__num">
+                {{ item.subtotal | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <dl class="conf-receipt__totals tabular-nums">
+    <div class="conf-receipt__total-row">
+      <dt>Items Subtotal</dt>
+      <dd>{{ evaluation().monetary.itemsSubtotal | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+    <div class="conf-receipt__total-row">
+      <dt>Standard Shipping</dt>
+      <dd>{{ evaluation().monetary.shippingAmount | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+    <div class="conf-receipt__total-row">
+      <dt>Tax</dt>
+      <dd>{{ evaluation().monetary.taxAmount | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+    <div class="conf-receipt__total-row conf-receipt__total-row--strong">
+      <dt>Order Total</dt>
+      <dd>{{ evaluation().monetary.orderTotal | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+    <div class="conf-receipt__total-row conf-receipt__total-row--strong">
+      <dt>Recorded Simulated Payment</dt>
+      <dd>{{ payment().amount | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+    @if (hasRefundActivity()) {
+      <div class="conf-receipt__total-row">
+        <dt>Amount Refunded</dt>
+        <dd>{{ payment().refundedAmount | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+      </div>
+      <div class="conf-receipt__total-row">
+        <dt>Remaining Refundable Balance</dt>
+        <dd>{{ payment().refundableBalance | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+      </div>
+    }
+  </dl>
+
+  @if (payment().refunds && payment().refunds.length > 0) {
+    <div class="conf-receipt__section">
+      <h3 class="conf-receipt__subhead">Verified Refund Records</h3>
+      <ul class="conf-receipt__refunds tabular-nums">
+        @for (rfnd of payment().refunds; track rfnd.id) {
+          <li>
+            <span>{{ rfnd.refundReference }} · {{ rfnd.status }} · {{ rfnd.reason }}</span>
+            <strong>{{ rfnd.amount | currency: rfnd.currency : 'symbol' : '1.2-2' }}</strong>
+          </li>
+        }
+      </ul>
+    </div>
+  }
+
+  <p class="conf-receipt__footnote text-muted">
+    Simulated transaction summary generated from BREVIK Order and Payment Services. Not a government tax invoice or VAT/GST document.
+  </p>
+</article>

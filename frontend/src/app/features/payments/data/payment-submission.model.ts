@@ -32,6 +32,7 @@ export interface FrozenPaymentAttempt {
   readonly attemptState: PaymentAttemptPersistenceState;
   readonly createdAt: number;
   readonly updatedAt: number;
+  readonly expiresAt?: number;
   readonly lastErrorCode: string | null;
   readonly lastStatusMessage: string | null;
 }

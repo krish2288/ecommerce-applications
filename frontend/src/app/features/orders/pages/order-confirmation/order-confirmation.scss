@@ -1,0 +1,105 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.conf-page {
+  padding-block: var(--sp-6) var(--sp-10);
+}
+
+.conf-page__topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-5);
+}
+
+.conf-page__back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding-inline: var(--sp-1);
+  color: var(--text-primary);
+  text-decoration: none;
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+}
+
+.conf-page__stack,
+.conf-page__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.conf-page__skel-grid,
+.conf-page__grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-6);
+  align-items: start;
+
+  @include mx.respond-above('lg') {
+    grid-template-columns: minmax(0, 1fr) 360px;
+  }
+}
+
+.conf-page__skel-card {
+  padding: var(--sp-5);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.conf-page__left {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.conf-page__right {
+  min-width: 0;
+}
+
+.conf-page__links {
+  margin-top: var(--sp-3);
+}
+
+.conf-page__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--text-primary);
+  text-decoration: underline;
+  font-size: var(--fs-body-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conf-page * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+@media print {
+  .conf-page {
+    padding: 0 !important;
+  }
+
+  .conf-page__screen-only {
+    display: none !important;
+  }
+
+  .conf-page__receipt-wrap {
+    margin: 0 !important;
+    width: 100% !important;
+  }
+}

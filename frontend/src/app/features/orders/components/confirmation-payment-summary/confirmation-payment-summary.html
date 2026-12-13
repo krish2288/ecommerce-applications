@@ -1,0 +1,83 @@
+<aside class="conf-pay-summary surface-card" aria-labelledby="conf-pay-summary-heading">
+  <div class="conf-pay-summary__top">
+    <h2 id="conf-pay-summary-heading" class="conf-pay-summary__title">Monetary Summary</h2>
+    <span class="conf-pay-summary__currency">{{ evaluation().monetary.currency }}</span>
+  </div>
+
+  <dl class="conf-pay-summary__rows tabular-nums">
+    <div class="conf-pay-summary__row">
+      <dt>Items Subtotal</dt>
+      <dd>{{ evaluation().monetary.itemsSubtotal | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+    <div class="conf-pay-summary__row">
+      <dt>Standard Shipping</dt>
+      <dd>{{ evaluation().monetary.shippingAmount | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+    <div class="conf-pay-summary__row">
+      <dt>Tax</dt>
+      <dd>{{ evaluation().monetary.taxAmount | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+    <div class="conf-pay-summary__row conf-pay-summary__row--total">
+      <dt>Order Total ({{ evaluation().monetary.currency }})</dt>
+      <dd>{{ evaluation().monetary.orderTotal | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+
+    @if (evaluation().monetary.recordedPaymentAmount !== null) {
+      @if (isFailedAttempt()) {
+        <div class="conf-pay-summary__row">
+          <dt>Attempted Payment Amount</dt>
+          <dd>{{ evaluation().monetary.recordedPaymentAmount | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+        </div>
+        <div class="conf-pay-summary__row">
+          <dt>Settled Amount</dt>
+          <dd>{{ 0 | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+        </div>
+      } @else if (isUnconfirmedAttempt()) {
+        <div class="conf-pay-summary__row">
+          <dt>Attempted Payment (Unconfirmed)</dt>
+          <dd>{{ evaluation().monetary.recordedPaymentAmount | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+        </div>
+        <div class="conf-pay-summary__row">
+          <dt>Settled Amount</dt>
+          <dd>Outcome unconfirmed</dd>
+        </div>
+      } @else {
+        <div
+          class="conf-pay-summary__row"
+          [class.conf-pay-summary__row--paid-highlight]="evaluation().isFinalConfirmedReceipt"
+        >
+          <dt>Simulated Payment Recorded</dt>
+          <dd>{{ evaluation().monetary.recordedPaymentAmount | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+        </div>
+      }
+    }
+
+    @if (hasRefundActivity()) {
+      <div class="conf-pay-summary__row conf-pay-summary__row--refund">
+        <dt>Total Refunded</dt>
+        <dd>{{ evaluation().monetary.refundedAmount | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+      </div>
+      @if (evaluation().monetary.refundableBalance !== null) {
+        <div class="conf-pay-summary__row">
+          <dt>Remaining Balance</dt>
+          <dd>{{ evaluation().monetary.refundableBalance | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+        </div>
+      }
+    }
+  </dl>
+
+  @if (payment(); as pay) {
+    <div class="conf-pay-summary__meta">
+      <p class="conf-pay-summary__ref tabular-nums">
+        <span>Reference</span>
+        <strong>{{ pay.paymentReference }}</strong>
+      </p>
+      @if (methodLabel(); as method) {
+        <p class="conf-pay-summary__ref">
+          <span>Method</span>
+          <strong>{{ method }}</strong>
+        </p>
+      }
+    </div>
+  }
+</aside>

@@ -426,4 +426,27 @@ describe('PaymentSubmissionStore', () => {
 
     expect(store.submissionState()).toBe('session-ended');
   });
+
+  it('never interprets a single PAYMENT_NOT_FOUND (404) response as permission to issue a replacement key', async () => {
+    const { store, processPayment, lookupPaymentByOrderId } = setup();
+    processPayment.mockReturnValue(
+      of<PaymentProcessOutcome>({
+        kind: 'rejected',
+        httpStatus: 404,
+        errorCode: 'PAYMENT_NOT_FOUND',
+        message: 'Payment record not found',
+      }),
+    );
+    lookupPaymentByOrderId.mockReturnValue(of<PaymentLookupOutcome>({ kind: 'not-found' }));
+
+    await store.confirmPayment(91, 'CARD');
+    expect(store.submissionState()).toBe('outcome-unconfirmed');
+    expect(store.frozenAttempt()?.idempotencyKey).toBeTruthy();
+
+    const firstKey = store.frozenAttempt()?.idempotencyKey;
+    // Attempting a new confirmPayment must remain blocked and preserve original key
+    await store.confirmPayment(91, 'UPI');
+    expect(processPayment).toHaveBeenCalledTimes(1);
+    expect(store.frozenAttempt()?.idempotencyKey).toBe(firstKey);
+  });
 });

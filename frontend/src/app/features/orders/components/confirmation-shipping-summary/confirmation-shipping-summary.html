@@ -1,0 +1,35 @@
+<section class="conf-ship surface-card" aria-labelledby="conf-ship-heading">
+  <h2 id="conf-ship-heading" class="conf-ship__title">Shipping Destination &amp; Order Details</h2>
+
+  <div class="conf-ship__block">
+    <span class="conf-ship__label text-muted">Submitted Shipping Destination</span>
+    @if (hasAddress()) {
+      <p class="conf-ship__address">{{ order().shippingAddress }}</p>
+    } @else {
+      <p class="conf-ship__missing text-secondary">
+        Shipping destination details were not returned for this order record.
+      </p>
+    }
+  </div>
+
+  <dl class="conf-ship__meta tabular-nums">
+    <div class="conf-ship__row">
+      <dt>Order Status</dt>
+      <dd>{{ orderStatusText() }}</dd>
+    </div>
+    <div class="conf-ship__row">
+      <dt>Payment Status</dt>
+      <dd>{{ paymentStatusText() }}</dd>
+    </div>
+    <div class="conf-ship__row">
+      <dt>Inventory State</dt>
+      <dd>{{ inventoryStatusText() }}</dd>
+    </div>
+    @if (order().createdAt; as created) {
+      <div class="conf-ship__row">
+        <dt>Order Placed</dt>
+        <dd>{{ created | date: 'medium' }}</dd>
+      </div>
+    }
+  </dl>
+</section>

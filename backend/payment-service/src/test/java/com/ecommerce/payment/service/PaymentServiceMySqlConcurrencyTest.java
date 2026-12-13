@@ -333,6 +333,59 @@ class PaymentServiceMySqlConcurrencyTest {
                 .hasMessageContaining("already succeeded");
     }
 
+    @Test
+    void interruptedProcessingAttemptInDatabase_blocksSameAndDifferentKeyWithoutReExecutingGateway() {
+        long orderId = ORDER_ID_SEQ.incrementAndGet();
+        when(orderClient.getOrderById(orderId, "Bearer tok")).thenReturn(eligibleOrder(orderId, 10L, "118.00"));
+
+        Payment crashedPayment = new Payment();
+        crashedPayment.setPaymentReference("PAY-CRASH-" + orderId);
+        crashedPayment.setOrderId(orderId);
+        crashedPayment.setCustomerId(10L);
+        crashedPayment.setAmount(new BigDecimal("118.00"));
+        crashedPayment.setCurrency("USD");
+        crashedPayment.setRefundedAmount(BigDecimal.ZERO.setScale(2));
+        crashedPayment.setPaymentMethod(Payment.PaymentMethod.CARD);
+        crashedPayment.setStatus(Payment.PaymentStatus.PROCESSING);
+        crashedPayment.setClaimAcquired(true);
+        crashedPayment.setActiveAttemptReference("TX-CRASH-" + orderId);
+        crashedPayment.setEventDispatchStatus(Payment.EventDispatchStatus.PENDING);
+        crashedPayment.setSimulated(true);
+        Payment savedPayment = paymentRepository.saveAndFlush(crashedPayment);
+
+        com.ecommerce.payment.entity.PaymentTransaction crashedTx = new com.ecommerce.payment.entity.PaymentTransaction();
+        crashedTx.setPayment(savedPayment);
+        crashedTx.setOrderId(orderId);
+        crashedTx.setCustomerId(10L);
+        crashedTx.setTransactionReference("TX-CRASH-" + orderId);
+        crashedTx.setTransactionType(com.ecommerce.payment.entity.PaymentTransaction.TransactionType.CHARGE);
+        crashedTx.setAttemptNumber(1);
+        crashedTx.setAmount(new BigDecimal("118.00"));
+        crashedTx.setCurrency("USD");
+        crashedTx.setPaymentMethod(Payment.PaymentMethod.CARD);
+        crashedTx.setStatus(com.ecommerce.payment.entity.PaymentTransaction.TransactionStatus.PROCESSING);
+        crashedTx.setIdempotencyKey("crash-key-" + orderId);
+        crashedTx.setSimulated(true);
+        transactionRepository.saveAndFlush(crashedTx);
+
+        PaymentDTO.ProcessPaymentRequest req = new PaymentDTO.ProcessPaymentRequest();
+        req.setOrderId(orderId);
+        req.setAmount(new BigDecimal("118.00"));
+        req.setPaymentMethod("CARD");
+
+        assertThatThrownBy(() ->
+                paymentService.processPayment(req, customerUser, "Bearer tok", "crash-key-" + orderId))
+                .isInstanceOf(PaymentStateException.class)
+                .hasMessageContaining("currently processing");
+
+        assertThatThrownBy(() ->
+                paymentService.processPayment(req, customerUser, "Bearer tok", "new-key-" + orderId))
+                .isInstanceOf(PaymentStateException.class)
+                .hasMessageContaining("already in progress");
+
+        assertThat(transactionRepository.countByPaymentId(savedPayment.getId())).isEqualTo(1L);
+    }
+
     private OrderSummaryResponse eligibleOrder(Long orderId, Long customerId, String finalAmount) {
         OrderSummaryResponse order = new OrderSummaryResponse();
         order.setId(orderId);

@@ -261,6 +261,7 @@ describe('PaymentPage', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('PAY-99887766');
     expect(el.textContent).toContain('Previous Payment Outcome Unconfirmed');
+    expect(el.textContent).toContain('Attempted Payment Amount (Unconfirmed)');
     expect(el.querySelector('input[type="radio"]')).toBeNull();
   });
 
@@ -288,5 +289,45 @@ describe('PaymentPage', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('Payment Service Temporarily Unavailable');
     expect(el.querySelector('input[type="radio"]')).toBeNull();
+  });
+
+  it('replaces Pay button with View Order Confirmation on confirmed payments and preserves safe navigation without looping', async () => {
+    const { fixture } = setup({
+      handoff: {
+        eligible: false,
+        blockingReason: 'Order confirmed',
+        errorStatus: null,
+        view: {
+          order: makeOrder({
+            orderStatus: 'CONFIRMED',
+            paymentStatus: 'COMPLETED',
+            paymentClaimStatus: 'COMPLETED',
+            inventoryStatus: 'CONFIRMED',
+          }),
+          comparison: null,
+          comparisonMissing: false,
+          baselineReviewConfirmed: true,
+          paymentEligibility: { eligible: false, blockingReason: 'Order confirmed' },
+          amountChangeAcknowledged: false,
+          pollingOutcome: 'terminal',
+          reservationStatusMessage: null,
+        },
+      },
+      lookupOutcome: {
+        kind: 'found',
+        payment: makePayment({ status: 'COMPLETED', eventDispatchStatus: 'SENT' }),
+      },
+    });
+    await fixture.whenStable();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const links = Array.from(el.querySelectorAll('a')).map((a) => ({
+      text: a.textContent?.trim(),
+      href: a.getAttribute('href'),
+    }));
+    expect(
+      links.some((l) => l.text === 'View Order Confirmation' && l.href === '/orders/91/confirmation'),
+    ).toBe(true);
+    expect(el.textContent).not.toContain('Pay $159.29 — Simulated Payment');
   });
 });

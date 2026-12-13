@@ -108,3 +108,18 @@
   margin: 0;
   font-size: var(--fs-label);
 }
+
+@media print {
+  .skip-link,
+  .checkout-announcement,
+  .checkout-header,
+  .checkout-footer {
+    display: none !important;
+  }
+
+  .checkout-shell,
+  .checkout-main {
+    background-color: #ffffff !important;
+    min-height: 0 !important;
+  }
+}

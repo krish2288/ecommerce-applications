@@ -66,6 +66,22 @@ export const routes: Routes = [
     ],
   },
   {
+    path: 'orders/:orderId/confirmation',
+    canActivate: [authGuard],
+    loadComponent: () =>
+      import('./layouts/checkout/checkout-layout').then((m) => m.CheckoutLayout),
+    children: [
+      {
+        path: '',
+        loadComponent: () =>
+          import('./features/orders/pages/order-confirmation/order-confirmation').then(
+            (m) => m.OrderConfirmationPage,
+          ),
+        title: 'Order Confirmation — BREVIK',
+      },
+    ],
+  },
+  {
     path: 'admin',
     canActivate: [authGuard, adminRoleGuard],
     loadComponent: loadRouteStatus,

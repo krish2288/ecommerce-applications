@@ -125,6 +125,8 @@ describe('order-status.utils', () => {
     expect(isSelfCancelEligible(makeOrder({ orderStatus: 'PENDING', paymentStatus: 'PENDING' }), 8)).toBe(false);
     expect(isSelfCancelEligible(makeOrder({ paymentClaimStatus: 'ACTIVE' }), 7)).toBe(false);
     expect(isSelfCancelEligible(makeOrder({ paymentClaimStatus: 'UNKNOWN' }), 7)).toBe(false);
+    expect(isSelfCancelEligible(makeOrder({ paymentClaimStatus: 'COMPLETED' }), 7)).toBe(false);
+    expect(isSelfCancelEligible(makeOrder({ paymentClaimStatus: 'FAILED' }), 7)).toBe(false);
     expect(isSelfCancelEligible(makeOrder({ paymentClaimStatus: undefined }), 7)).toBe(false);
     expect(isSelfCancelEligible(makeOrder({ reconciliationStatus: 'INVENTORY_RECONCILIATION_REQUIRED' }), 7)).toBe(false);
     expect(isSelfCancelEligible(makeOrder({ reconciliationStatus: undefined }), 7)).toBe(false);

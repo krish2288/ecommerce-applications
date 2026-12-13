@@ -28,7 +28,10 @@ import {
   PaymentSubmissionState,
   PaymentUnresolvedMarker,
 } from './payment-submission.model';
-import { PaymentSubmissionStorage } from './payment-submission.storage';
+import {
+  PAYMENT_SUBMISSION_TTL_MS,
+  PaymentSubmissionStorage,
+} from './payment-submission.storage';
 
 function generateCryptographicPaymentKey(): string {
   const cryptoObj = globalThis.crypto;
@@ -81,6 +84,7 @@ export class PaymentSubmissionStore {
   private dispatchMutex = false;
   private lastSyncedEpoch: number | null = null;
   private lastSyncedUserId: number | null = null;
+  private readonly autoNavigatedConfirmationOrderIds = new Set<number>();
 
   readonly routeOrderId = this._routeOrderId.asReadonly();
   readonly submissionState = this._submissionState.asReadonly();
@@ -359,6 +363,7 @@ export class PaymentSubmissionStore {
         attemptState: 'submitting',
         createdAt: now,
         updatedAt: now,
+        expiresAt: now + PAYMENT_SUBMISSION_TTL_MS,
         lastErrorCode: null,
         lastStatusMessage: null,
       };
@@ -473,6 +478,14 @@ export class PaymentSubmissionStore {
     await this.performReadOnlyReconciliation(orderId, userId, epoch);
   }
 
+  hasAutoNavigatedConfirmation(orderId: number): boolean {
+    return this.autoNavigatedConfirmationOrderIds.has(orderId);
+  }
+
+  markAutoNavigatedConfirmation(orderId: number): void {
+    this.autoNavigatedConfirmationOrderIds.add(orderId);
+  }
+
   private async dispatchFrozenAttempt(
     attempt: FrozenPaymentAttempt,
     authoritativeOrder: OrderDto,
@@ -550,11 +563,37 @@ export class PaymentSubmissionStore {
     }
 
     if (outcome.kind === 'rejected') {
-      // Pre-claim rejection (400 / 404 before settlement): safe to clear submitting lock only if confirmed rejected
-      this.storage.clearAttempt();
-      this._frozenAttempt.set(null);
-      this._submissionState.set('blocked');
-      this._statusMessage.set(outcome.message);
+      // Never interpret a single PAYMENT_NOT_FOUND (or unverified 400/404) as proof of non-execution;
+      // transition into read-only reconciliation while preserving the original idempotency key.
+      const isConfirmedPreClaimValidationError =
+        outcome.httpStatus === 400 &&
+        (outcome.errorCode === 'AMOUNT_MISMATCH' ||
+          outcome.errorCode === 'INVALID_PAYMENT_METHOD' ||
+          outcome.errorCode === 'UNSUPPORTED_CURRENCY');
+
+      if (isConfirmedPreClaimValidationError) {
+        this.storage.clearAttempt();
+        this._frozenAttempt.set(null);
+        this._submissionState.set('blocked');
+        this._statusMessage.set(outcome.message);
+        await this.performReadOnlyReconciliation(attempt.orderId, sessionUserId, sessionEpoch);
+        return;
+      }
+
+      const preserved: FrozenPaymentAttempt = {
+        ...attempt,
+        attemptState: 'outcome-unconfirmed',
+        updatedAt: Date.now(),
+        lastErrorCode: outcome.errorCode,
+        lastStatusMessage: outcome.message,
+      };
+      this.persistAttemptOrFallback(preserved);
+      this._submissionState.set('outcome-unconfirmed');
+      this._statusMessage.set(
+        outcome.errorCode === 'PAYMENT_NOT_FOUND'
+          ? 'Payment record was not returned yet. Verify live order and payment status before retrying.'
+          : outcome.message,
+      );
       await this.performReadOnlyReconciliation(attempt.orderId, sessionUserId, sessionEpoch);
       return;
     }
@@ -766,7 +805,7 @@ export class PaymentSubmissionStore {
 
     if (lookup.kind === 'found') {
       const payment = lookup.payment;
-      if (isAbandonedPreClaimPayment(payment, order.orderStatus)) {
+      if (isAbandonedPreClaimPayment(payment, order)) {
         this.clearAllRecoveryMarkers();
         this._submissionState.set('blocked');
         this._statusMessage.set(
@@ -998,6 +1037,7 @@ export class PaymentSubmissionStore {
     this._statusMessage.set(
       hadActive ? 'Session ended cleanly. Sign in again to inspect order payment status.' : null,
     );
+    this.autoNavigatedConfirmationOrderIds.clear();
     this.dispatchMutex = false;
   }
 
@@ -1011,6 +1051,7 @@ export class PaymentSubmissionStore {
     this._submissionState.set('idle');
     this._statusMessage.set(null);
     this._storageUnavailableAfterDispatch.set(false);
+    this.autoNavigatedConfirmationOrderIds.clear();
     this.dispatchMutex = false;
   }
 }

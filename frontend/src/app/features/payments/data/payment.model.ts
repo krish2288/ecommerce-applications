@@ -179,30 +179,58 @@ export function isKnownEventDispatchStatus(
 }
 
 /**
- * Identifies a pre-claim `INITIATED` payment attempt that was rejected before reaching
- * any simulated provider settlement (for example when order cancellation won the race).
+ * Identifies a pre-claim `INITIATED` payment attempt that was aborted prior to any
+ * simulated provider execution. Never relies solely on `INITIATED` or
+ * `eventDispatchStatus === 'NOT_REQUIRED'`; requires zero active/succeeded/unknown
+ * transactions AND either a terminated order (`CANCELLED` / `FAILED`) or an
+ * explicit pre-claim failure record with confirmed `NONE` claim status.
  */
 export function isAbandonedPreClaimPayment(
   payment: PaymentDto,
-  orderStatus?: string | null,
+  orderOrStatus?:
+    | string
+    | {
+        readonly orderStatus: string;
+        readonly paymentClaimStatus?: string | null;
+      }
+    | null,
 ): boolean {
   if (payment.status !== 'INITIATED') {
     return false;
   }
+
+  const orderStatus =
+    typeof orderOrStatus === 'string'
+      ? orderOrStatus
+      : orderOrStatus?.orderStatus ?? null;
+  const claimStatus =
+    typeof orderOrStatus === 'object' && orderOrStatus !== null
+      ? orderOrStatus.paymentClaimStatus ?? null
+      : null;
+
+  const hasNonFailedOrUnknownTx = payment.transactions.some(
+    (tx) =>
+      tx.status === 'SUCCEEDED' ||
+      tx.status === 'PROCESSING' ||
+      tx.status === 'INITIATED' ||
+      tx.status === 'UNKNOWN',
+  );
+  if (hasNonFailedOrUnknownTx) {
+    return false;
+  }
+
   if (orderStatus === 'CANCELLED' || orderStatus === 'FAILED') {
     return true;
   }
-  if (payment.eventDispatchStatus === 'NOT_REQUIRED' && Boolean(payment.failureReason)) {
-    return true;
+
+  if (claimStatus !== null && claimStatus !== 'NONE') {
+    return false;
   }
-  if (payment.transactions.length > 0) {
-    const hasActiveOrSettledTx = payment.transactions.some(
-      (tx) => tx.status === 'SUCCEEDED' || tx.status === 'PROCESSING' || tx.status === 'INITIATED',
-    );
-    const allFailedPreClaim = payment.transactions.every((tx) => tx.status === 'FAILED');
-    if (!hasActiveOrSettledTx && allFailedPreClaim) {
-      return true;
-    }
-  }
-  return false;
+
+  return (
+    payment.eventDispatchStatus === 'NOT_REQUIRED' &&
+    Boolean(payment.failureReason?.trim()) &&
+    payment.transactions.length > 0 &&
+    payment.transactions.every((tx) => tx.status === 'FAILED')
+  );
 }

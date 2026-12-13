@@ -1,7 +1,10 @@
 import { AuthoritativeOrderView } from '../../checkout/data/order-submission.model';
 import { OrderDto } from '../../orders/data/order.model';
-import { deriveCombinedPaymentGateState } from './payment-status.utils';
-import { PaymentDto } from './payment.model';
+import {
+  deriveCombinedPaymentGateState,
+  isPaymentAndOrderFullySynchronized,
+} from './payment-status.utils';
+import { isAbandonedPreClaimPayment, PaymentDto } from './payment.model';
 
 function makeOrder(overrides: Partial<OrderDto> = {}): OrderDto {
   return {
@@ -236,5 +239,82 @@ describe('payment-status.utils', () => {
         10,
       ).kind,
     ).toBe('existing-in-progress');
+  });
+
+  it('requires full V3 ownership, amount, currency, claim, inventory, and reconciliation consistency for full sync', () => {
+    const syncedOrder = makeOrder({
+      orderStatus: 'CONFIRMED',
+      paymentStatus: 'COMPLETED',
+      paymentClaimStatus: 'COMPLETED',
+      inventoryStatus: 'CONFIRMED',
+      reconciliationStatus: 'NONE',
+    });
+    const syncedPay = makePayment({ status: 'COMPLETED', eventDispatchStatus: 'SENT' });
+
+    expect(isPaymentAndOrderFullySynchronized(syncedOrder, syncedPay, 10)).toBe(true);
+    expect(isPaymentAndOrderFullySynchronized(syncedOrder, makePayment({ customerId: 99 }), 10)).toBe(false);
+    expect(isPaymentAndOrderFullySynchronized(syncedOrder, makePayment({ orderId: 999 }), 10)).toBe(false);
+    expect(isPaymentAndOrderFullySynchronized(syncedOrder, makePayment({ amount: 50 }), 10)).toBe(false);
+    expect(isPaymentAndOrderFullySynchronized(syncedOrder, makePayment({ currency: 'EUR' }), 10)).toBe(false);
+    expect(
+      isPaymentAndOrderFullySynchronized(
+        makeOrder({
+          orderStatus: 'CONFIRMED',
+          paymentStatus: 'COMPLETED',
+          paymentClaimStatus: 'NONE',
+          inventoryStatus: 'CONFIRMED',
+          reconciliationStatus: 'NONE',
+        }),
+        syncedPay,
+        10,
+      ),
+    ).toBe(false);
+    expect(
+      isPaymentAndOrderFullySynchronized(
+        makeOrder({
+          orderStatus: 'CONFIRMED',
+          paymentStatus: 'COMPLETED',
+          paymentClaimStatus: 'COMPLETED',
+          inventoryStatus: 'RESERVED',
+          reconciliationStatus: 'NONE',
+        }),
+        syncedPay,
+        10,
+      ),
+    ).toBe(false);
+  });
+
+  it('does not infer abandoned attempt from INITIATED or NOT_REQUIRED alone without closed order or failed pre-claim tx', () => {
+    const ambiguousInitiated = makePayment({
+      status: 'INITIATED',
+      eventDispatchStatus: 'NOT_REQUIRED',
+      failureReason: 'Transient failure',
+      transactions: [],
+    });
+    expect(
+      isAbandonedPreClaimPayment(ambiguousInitiated, {
+        orderStatus: 'PENDING',
+        paymentClaimStatus: 'ACTIVE',
+      }),
+    ).toBe(false);
+    expect(
+      isAbandonedPreClaimPayment(ambiguousInitiated, {
+        orderStatus: 'PENDING',
+        paymentClaimStatus: 'NONE',
+      }),
+    ).toBe(false);
+
+    const closedOrderAbandoned = makePayment({
+      status: 'INITIATED',
+      eventDispatchStatus: 'NOT_REQUIRED',
+      failureReason: 'Order cancelled before claim',
+      transactions: [],
+    });
+    expect(
+      isAbandonedPreClaimPayment(closedOrderAbandoned, {
+        orderStatus: 'CANCELLED',
+        paymentClaimStatus: 'NONE',
+      }),
+    ).toBe(true);
   });
 });

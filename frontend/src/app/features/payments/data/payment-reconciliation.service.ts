@@ -102,7 +102,7 @@ export function isTerminalReconciliationState(
   if (payment.status === 'UNKNOWN' || order.paymentClaimStatus === 'UNKNOWN') {
     return true;
   }
-  if (isAbandonedPreClaimPayment(payment, order.orderStatus)) {
+  if (isAbandonedPreClaimPayment(payment, order)) {
     return true;
   }
   if (payment.status === 'COMPLETED') {

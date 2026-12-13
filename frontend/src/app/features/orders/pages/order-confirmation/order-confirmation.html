@@ -1,0 +1,131 @@
+<div class="conf-page">
+  <div class="container">
+    <div class="conf-page__topbar conf-page__screen-only">
+      <a class="conf-page__back" [routerLink]="paymentLink()">
+        <app-icon name="chevron-left" size="xs" />
+        <span>Return to Payment Status</span>
+      </a>
+
+      <app-confirmation-progress
+        [markComplete]="store.evaluation()?.markConfirmationComplete ?? false"
+        [classificationKind]="store.evaluation()?.kind ?? null"
+        [hasRecordedPayment]="store.payment()?.status === 'COMPLETED'"
+      />
+    </div>
+
+    @if (store.loadState() === 'loading' || store.loadState() === 'idle') {
+      <section class="conf-page__skeleton" aria-busy="true" aria-label="Verifying order confirmation">
+        <div class="conf-page__skel-card surface-card">
+          <app-skeleton width="36%" height="26px" />
+          <app-skeleton width="70%" height="20px" />
+          <app-skeleton width="100%" height="72px" />
+        </div>
+        <div class="conf-page__skel-grid">
+          <div class="conf-page__skel-card surface-card">
+            <app-skeleton width="44%" height="24px" />
+            <app-skeleton width="100%" height="120px" />
+          </div>
+          <div class="conf-page__skel-card surface-card">
+            <app-skeleton width="52%" height="24px" />
+            <app-skeleton width="100%" height="140px" />
+          </div>
+        </div>
+      </section>
+    } @else if (store.loadState() === 'invalid-id') {
+      <app-empty-state
+        icon="alert"
+        title="Invalid confirmation link"
+        description="The requested confirmation link does not contain a valid positive order identifier."
+        actionLabel="Browse Catalog"
+        (actionClick)="goToCatalog()"
+      >
+        <div class="conf-page__links">
+          <a class="conf-page__link" routerLink="/cart">View Shopping Bag</a>
+        </div>
+      </app-empty-state>
+    } @else if (store.loadState() === 'error') {
+      @if (store.errorStatus() === 404 || store.errorStatus() === 400) {
+        <app-empty-state
+          icon="alert"
+          title="Order confirmation not found"
+          [description]="store.errorMessage() ?? 'We could not locate that order under your signed-in account.'"
+          actionLabel="Browse Catalog"
+          (actionClick)="goToCatalog()"
+        >
+          <div class="conf-page__links">
+            <a class="conf-page__link" routerLink="/cart">Return to Shopping Bag</a>
+          </div>
+        </app-empty-state>
+      } @else if (store.errorStatus() === 403) {
+        <app-empty-state
+          icon="alert"
+          title="Order confirmation access restricted"
+          description="You are not authorized to view confirmation or receipt details for this order."
+          actionLabel="Browse Catalog"
+          (actionClick)="goToCatalog()"
+        >
+          <div class="conf-page__links">
+            <a class="conf-page__link" routerLink="/cart">Return to Shopping Bag</a>
+          </div>
+        </app-empty-state>
+      } @else {
+        <app-error-state
+          title="Unable to load order confirmation"
+          [message]="store.errorMessage() ?? 'Order Service could not be reached right now. Retry below without placing another order.'"
+          retryLabel="Refresh Confirmation"
+          (retry)="onRefresh()"
+        />
+      }
+    } @else if (store.order(); as order) {
+      @if (store.evaluation(); as evalState) {
+        <div class="conf-page__stack">
+          <div class="conf-page__screen-only">
+            <app-confirmation-hero
+              [order]="order"
+              [evaluation]="evalState"
+              [paymentReference]="store.payment()?.paymentReference ?? null"
+              [refreshing]="store.loadState() === 'loading'"
+              [pollingActive]="store.pollingActive()"
+              [pollingTimedOut]="store.pollingTimedOut()"
+              (printRequested)="onPrintReceipt()"
+              (refreshRequested)="onRefresh()"
+            />
+          </div>
+
+          <div class="conf-page__grid conf-page__screen-only">
+            <div class="conf-page__left">
+              <app-confirmation-order-items
+                [items]="order.items"
+                [currency]="evalState.monetary.currency"
+                [paidConfirmed]="evalState.receiptPermitted"
+              />
+              <app-confirmation-shipping-summary
+                [order]="order"
+                [payment]="store.payment()"
+              />
+            </div>
+
+            <div class="conf-page__right">
+              <app-confirmation-payment-summary
+                [order]="order"
+                [payment]="store.payment()"
+                [evaluation]="evalState"
+              />
+            </div>
+          </div>
+
+          @if (showReceiptSection() && store.payment(); as pay) {
+            <section class="conf-page__receipt-wrap" aria-label="Printable simulated payment receipt">
+              <app-payment-receipt
+                [order]="order"
+                [payment]="pay"
+                [evaluation]="evalState"
+                (printRequested)="onPrintReceipt()"
+              />
+            </section>
+          }
+        </div>
+      }
+    }
+  </div>
+</div>

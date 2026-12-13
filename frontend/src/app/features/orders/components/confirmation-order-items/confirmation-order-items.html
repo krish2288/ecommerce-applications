@@ -1,0 +1,52 @@
+<section class="conf-items surface-card" aria-labelledby="conf-items-heading">
+  <div class="conf-items__top">
+    <h2 id="conf-items-heading" class="conf-items__title">
+      {{ paidConfirmed() ? 'Purchased Items' : 'Order Items' }}
+    </h2>
+    <span class="conf-items__count text-secondary tabular-nums">{{ items().length }} line(s)</span>
+  </div>
+
+  @if (items().length === 0) {
+    <p class="conf-items__empty text-secondary">
+      No item lines were returned in the stored order snapshot.
+    </p>
+  } @else {
+    <ul
+      class="conf-items__list"
+      [attr.aria-label]="paidConfirmed() ? 'Purchased order items snapshot' : 'Order items snapshot'"
+    >
+      @for (item of items(); track item.id) {
+        <li class="conf-item">
+          <div class="conf-item__thumb">
+            <app-product-image
+              [src]="resolveItemImage(item)"
+              [alt]="item.productName"
+              [fallbackSrc]="fallbackImage"
+              aspectRatio="1 / 1"
+            />
+          </div>
+
+          <div class="conf-item__info">
+            <p class="conf-item__name">{{ item.productName }}</p>
+            <p class="conf-item__meta text-secondary tabular-nums">
+              @if (item.productSku) {
+                SKU {{ item.productSku }} ·
+              }
+              Qty {{ item.quantity }} ×
+              {{ item.unitPrice | currency: currency() : 'symbol' : '1.2-2' }}
+            </p>
+          </div>
+
+          <div class="conf-item__right">
+            <span class="conf-item__badge" [class]="itemStatusClass(item.reservationStatus)">
+              {{ itemStatusLabel(item.reservationStatus) }}
+            </span>
+            <span class="conf-item__subtotal tabular-nums">
+              {{ item.subtotal | currency: currency() : 'symbol' : '1.2-2' }}
+            </span>
+          </div>
+        </li>
+      }
+    </ul>
+  }
+</section>

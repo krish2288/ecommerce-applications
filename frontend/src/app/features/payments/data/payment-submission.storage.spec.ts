@@ -72,4 +72,20 @@ describe('PaymentSubmissionStorage', () => {
     expect(storage.loadAttempt(10, 91)).toBeNull();
     expect(storage.loadUnresolvedMarker(10, 91)).toBeNull();
   });
+
+  it('converts expired frozen attempts and non-object corrupted JSON into unresolved markers instead of clearing protection', () => {
+    const expired = makeAttempt({ expiresAt: Date.now() - 5000 });
+    expect(storage.saveAttempt(expired)).toBe(true);
+    expect(storage.loadAttempt(10, 91)).toBeNull();
+    expect(storage.loadUnresolvedMarker(10, 91)).toEqual(
+      expect.objectContaining({ version: 1, customerId: 10, orderId: 91 }),
+    );
+
+    sessionStorage.clear();
+    sessionStorage.setItem('brevik.payment.submission.v1', '"just-a-string"');
+    expect(storage.loadAttempt(10, 91)).toBeNull();
+    expect(storage.loadUnresolvedMarker(10, 91)).toEqual(
+      expect.objectContaining({ version: 1, customerId: 10, orderId: 91 }),
+    );
+  });
 });

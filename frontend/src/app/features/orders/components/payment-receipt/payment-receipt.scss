@@ -1,0 +1,234 @@
+.conf-receipt {
+  padding: var(--sp-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+
+  @media (min-width: 640px) {
+    padding: var(--sp-6);
+  }
+}
+
+.conf-receipt__header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding-bottom: var(--sp-4);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.conf-receipt__brand-col,
+.conf-receipt__section,
+.conf-receipt__totals {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.conf-receipt__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-section-title);
+  font-weight: var(--fw-semibold);
+}
+
+.conf-receipt__sim-line {
+  margin: 0;
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.conf-receipt__print-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+
+  @media (min-width: 640px) {
+    align-items: flex-end;
+  }
+}
+
+.conf-receipt__print-hint,
+.conf-receipt__sku {
+  font-size: var(--fs-xs);
+}
+
+.conf-receipt__status-banner {
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--status-warning-border);
+  background-color: var(--status-warning-bg);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+}
+
+.conf-receipt__meta {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-canvas);
+}
+
+.conf-receipt__meta-item {
+  min-width: 0;
+
+  dt {
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+  }
+
+  dd {
+    margin: 2px 0 0;
+    font-size: var(--fs-body-sm);
+    font-weight: var(--fw-semibold);
+    overflow-wrap: anywhere;
+  }
+}
+
+.conf-receipt__subhead {
+  margin: 0;
+  font-size: var(--fs-label);
+  font-weight: var(--fw-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.conf-receipt__address {
+  margin: 0;
+  font-size: var(--fs-body-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.conf-receipt__table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.conf-receipt__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-body-sm);
+
+  th,
+  td {
+    padding: var(--sp-2) var(--sp-1);
+    border-bottom: 1px solid var(--border-default);
+    text-align: left;
+    vertical-align: top;
+
+    @media (min-width: 480px) {
+      padding: var(--sp-2);
+    }
+  }
+
+  th {
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    font-weight: var(--fw-semibold);
+  }
+
+  @media (max-width: 420px) {
+    font-size: var(--fs-xs);
+  }
+}
+
+.conf-receipt__item-name {
+  display: block;
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
+}
+
+.conf-receipt__num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.conf-receipt__totals {
+  margin: 0 0 0 auto;
+  width: 100%;
+  max-width: 340px;
+}
+
+.conf-receipt__total-row,
+.conf-receipt__refunds li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-body-sm);
+}
+
+.conf-receipt__total-row {
+  dt {
+    color: var(--text-secondary);
+  }
+
+  dd {
+    margin: 0;
+    font-weight: var(--fw-medium);
+  }
+
+  &--strong {
+    padding-top: var(--sp-2);
+    border-top: 1px solid var(--border-default);
+    font-weight: var(--fw-semibold);
+
+    dt {
+      color: var(--text-primary);
+    }
+  }
+}
+
+.conf-receipt__refunds {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.conf-receipt__footnote {
+  margin: 0;
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border-default);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+@media print {
+  .conf-receipt {
+    border: 1px solid #222;
+    box-shadow: none;
+    background: #fff;
+    padding: 16px;
+  }
+
+  .conf-receipt__print-bar {
+    display: none;
+  }
+
+  .conf-receipt__status-banner,
+  .conf-receipt__meta {
+    background: #fff;
+    border-color: #444;
+  }
+
+  .conf-receipt__table tr {
+    break-inside: avoid;
+  }
+}

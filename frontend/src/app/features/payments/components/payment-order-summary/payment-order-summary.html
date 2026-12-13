@@ -70,28 +70,34 @@
   </div>
 
   <div class="pay-summary__actions">
-    <app-button
-      variant="primary"
-      size="md"
-      type="button"
-      [fullWidth]="true"
-      [loading]="submitting()"
-      [disabled]="!canPay() || submitting()"
-      [ariaLabel]="
-        submitting()
-          ? 'Processing simulated payment'
-          : canPay()
-            ? 'Pay ' + (order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2') + ' simulated payment'
-            : 'Payment action unavailable'
-      "
-      (pressed)="onPayClick()"
-    >
-      @if (submitting()) {
-        Processing Simulated Payment...
-      } @else {
-        Pay {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }} — Simulated Payment
-      }
-    </app-button>
+    @if (showConfirmationCta()) {
+      <a class="pay-summary__confirm-cta" [routerLink]="['/orders', order().id, 'confirmation']">
+        View Order Confirmation
+      </a>
+    } @else {
+      <app-button
+        variant="primary"
+        size="md"
+        type="button"
+        [fullWidth]="true"
+        [loading]="submitting()"
+        [disabled]="!canPay() || submitting()"
+        [ariaLabel]="
+          submitting()
+            ? 'Processing simulated payment'
+            : canPay()
+              ? 'Pay ' + (order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2') + ' simulated payment'
+              : 'Payment action unavailable'
+        "
+        (pressed)="onPayClick()"
+      >
+        @if (submitting()) {
+          Processing Simulated Payment...
+        } @else {
+          Pay {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }} — Simulated Payment
+        }
+      </app-button>
+    }
 
     <p class="pay-summary__phase-note text-secondary" id="pay-boundary-disclosure">
       Simulated development payment only: submitting settles one idempotent simulated payment against

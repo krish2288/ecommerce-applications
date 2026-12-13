@@ -296,6 +296,12 @@ describe('App', () => {
     expect(router.url).toBe('/checkout/payment/91');
     expect(compiled.querySelector('app-checkout-layout')).toBeTruthy();
     expect(compiled.querySelector('app-payment-page')).toBeTruthy();
+
+    await router.navigateByUrl('/orders/91/confirmation');
+    await fixture.whenStable();
+    expect(router.url).toBe('/orders/91/confirmation');
+    expect(compiled.querySelector('app-checkout-layout')).toBeTruthy();
+    expect(compiled.querySelector('app-order-confirmation-page')).toBeTruthy();
   });
 
   it('normalizes /catalog/category/:id to /catalog?categoryId=:id and renders lazy CatalogPage & SearchPage inside StorefrontLayout', async () => {
