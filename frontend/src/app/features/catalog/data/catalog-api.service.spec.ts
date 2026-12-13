@@ -88,17 +88,46 @@ describe('CatalogApiService & product media resolution', () => {
   });
 
   it('maps verified local SKU art cleanly and falls back instead of loading placehold.co/Stitch URLs', () => {
-    expect(resolveProductMedia({ sku: 'ELEC-005', imageUrl: 'https://placehold.co/x' })).toEqual({
-      src: '/images/products/elec-005-keyboard.jpg',
+    expect(resolveProductMedia({ sku: 'ELEC-001', imageUrl: null })).toEqual({
+      src: '/images/products/elec-001-headphones.webp',
+      isFallback: false,
+    });
+    expect(resolveProductMedia({ sku: 'ELEC-002', imageUrl: null })).toEqual({
+      src: '/images/products/elec-002-smartwatch.webp',
       isFallback: false,
     });
     expect(resolveProductMedia({ sku: 'ELEC-003', imageUrl: null })).toEqual({
       src: '/images/products/elec-003-usb-hub.jpg',
       isFallback: false,
     });
+    expect(resolveProductMedia({ sku: 'ELEC-004', imageUrl: null })).toEqual({
+      src: '/images/products/elec-004-powerbank.webp',
+      isFallback: false,
+    });
+    expect(resolveProductMedia({ sku: 'ELEC-005', imageUrl: 'https://placehold.co/x' })).toEqual({
+      src: '/images/products/elec-005-keyboard.jpg',
+      isFallback: false,
+    });
+    expect(resolveProductMedia({ sku: 'CLO-005', imageUrl: null })).toEqual({
+      src: '/images/products/clo-005-winter-coat.webp',
+      isFallback: false,
+    });
+    expect(resolveProductMedia({ sku: 'TOY-001', imageUrl: null })).toEqual({
+      src: '/images/products/toy-001-building-blocks.webp',
+      isFallback: false,
+    });
     expect(
       resolveProductMedia({
-        sku: 'CLO-005',
+        sku: 'BK-001',
+        imageUrl: 'https://placehold.co/400x300',
+      }),
+    ).toEqual({
+      src: PRODUCT_FALLBACK_IMAGE,
+      isFallback: true,
+    });
+    expect(
+      resolveProductMedia({
+        sku: 'HK-001',
         imageUrl: 'https://lh3.googleusercontent.com/aida-public/expiring-url',
       }),
     ).toEqual({
@@ -106,6 +135,13 @@ describe('CatalogApiService & product media resolution', () => {
       isFallback: true,
     });
     expect(resolveCategoryImage('Electronics')).toBe('/images/categories/electronics.jpg');
-    expect(resolveCategoryImage('Clothing')).toBeNull();
+    expect(resolveCategoryImage('Clothing')).toBe('/images/categories/clothing.webp');
+    expect(resolveCategoryImage('Home & Kitchen')).toBe('/images/categories/home-kitchen.webp');
+    expect(resolveCategoryImage('Books')).toBe('/images/categories/books.webp');
+    expect(resolveCategoryImage('Sports')).toBe('/images/categories/sports.webp');
+    expect(resolveCategoryImage('Beauty')).toBe('/images/categories/beauty.webp');
+    expect(resolveCategoryImage('Toys')).toBe('/images/categories/toys.webp');
+    expect(resolveCategoryImage('Automotive')).toBe('/images/categories/automotive.webp');
+    expect(resolveCategoryImage('Unlisted')).toBeNull();
   });
 });

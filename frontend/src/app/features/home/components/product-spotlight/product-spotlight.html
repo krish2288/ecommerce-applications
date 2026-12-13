@@ -18,7 +18,7 @@
       @if (spotlight(); as product) {
         <h2 id="spotlight-heading" class="spotlight__title">{{ product.name }}</h2>
         @if (product.brand) {
-          <p class="spotlight__brand">{{ product.brand }} · SKU {{ product.sku }}</p>
+          <p class="spotlight__brand">{{ product.brand }}</p>
         }
         @if (product.description) {
           <p class="spotlight__desc">{{ product.description }}</p>

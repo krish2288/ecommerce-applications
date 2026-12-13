@@ -1,30 +1,44 @@
 <section class="editorial js-editorial-section" aria-labelledby="editorial-heading">
   <div class="container">
     <header class="editorial__header">
-      <p class="type-eyebrow editorial__eyebrow">CURATED ENVIRONMENT</p>
+      <p class="type-eyebrow editorial__eyebrow">EDITORIAL FOCUS</p>
       <h2 id="editorial-heading" class="editorial__title">The Quiet Study</h2>
     </header>
 
     <div class="editorial__grid">
       <article class="editorial__feature js-editorial-card">
-        <div class="editorial__feature-inner">
-          <p class="editorial__feature-label">ARCHITECTURAL ENVIRONMENT</p>
-          <h3 class="editorial__feature-heading">
-            Objects designed for deep focus, reference reading, and calm daily workspaces.
-          </h3>
-          <p class="editorial__feature-copy">
-            Pairing technical engineering literature from our Books department with tactile home living tools.
-          </p>
+        <div class="editorial__feature-media">
+          <img
+            class="editorial__feature-img"
+            src="/images/home/quiet-study-editorial.webp"
+            alt="Minimalist dark walnut desk against travertine stone featuring an anodized mechanical keyboard, stacked clothbound books, and a brushed-bronze desk lamp"
+            width="1200"
+            height="896"
+            loading="lazy"
+            decoding="async"
+          />
         </div>
 
-        <div class="editorial__feature-footer">
-          <a
-            class="editorial__cta"
-            routerLink="/catalog"
-            [queryParams]="studyCategoryQuery()"
-          >
-            Explore Study Catalog
-          </a>
+        <div class="editorial__feature-body">
+          <div class="editorial__feature-inner">
+            <p class="editorial__feature-label">QUIET WORKSPACE</p>
+            <h3 class="editorial__feature-heading">
+              Objects designed for deep focus, reference reading, and calm daily workspaces.
+            </h3>
+            <p class="editorial__feature-copy">
+              Software engineering literature paired with quiet-room air and focused workspace essentials.
+            </p>
+          </div>
+
+          <div class="editorial__feature-footer">
+            <a
+              class="editorial__cta"
+              routerLink="/catalog"
+              [queryParams]="studyCategoryQuery()"
+            >
+              Explore Study Catalog
+            </a>
+          </div>
         </div>
       </article>
 

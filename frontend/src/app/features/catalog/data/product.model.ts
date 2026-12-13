@@ -23,12 +23,24 @@ export interface ProductMediaResolution {
 }
 
 const APPROVED_LOCAL_PRODUCT_IMAGES: Readonly<Record<string, string>> = {
+  'ELEC-001': '/images/products/elec-001-headphones.webp',
+  'ELEC-002': '/images/products/elec-002-smartwatch.webp',
   'ELEC-003': '/images/products/elec-003-usb-hub.jpg',
+  'ELEC-004': '/images/products/elec-004-powerbank.webp',
   'ELEC-005': '/images/products/elec-005-keyboard.jpg',
+  'CLO-005': '/images/products/clo-005-winter-coat.webp',
+  'TOY-001': '/images/products/toy-001-building-blocks.webp',
 };
 
 const APPROVED_LOCAL_CATEGORY_IMAGES: Readonly<Record<string, string>> = {
   electronics: '/images/categories/electronics.jpg',
+  clothing: '/images/categories/clothing.webp',
+  'home & kitchen': '/images/categories/home-kitchen.webp',
+  books: '/images/categories/books.webp',
+  sports: '/images/categories/sports.webp',
+  beauty: '/images/categories/beauty.webp',
+  toys: '/images/categories/toys.webp',
+  automotive: '/images/categories/automotive.webp',
 };
 
 export const PRODUCT_FALLBACK_IMAGE = '/images/placeholders/product-placeholder.svg';

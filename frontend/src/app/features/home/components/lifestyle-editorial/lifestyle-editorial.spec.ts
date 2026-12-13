@@ -74,6 +74,9 @@ describe('LifestyleEditorial', () => {
     expect(el.querySelector('a.editorial__cta')?.getAttribute('href')).toBe(
       '/catalog?categoryId=4',
     );
+    expect(el.querySelector('img.editorial__feature-img')?.getAttribute('src')).toBe(
+      '/images/home/quiet-study-editorial.webp',
+    );
     expect(el.textContent).toContain('Clean Code');
   });
 });

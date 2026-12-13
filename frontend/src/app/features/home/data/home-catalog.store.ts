@@ -57,24 +57,44 @@ export class HomeCatalogStore {
     return all.find((p) => p.sku?.trim().toUpperCase() === 'ELEC-005') ?? null;
   });
 
-  /** Curated Study shortlist favoring Books & Home & Kitchen catalog entries without duplicating Spotlight. */
+  /**
+   * Curated Quiet Study shortlist strictly preferring technical books, quiet room air,
+   * and workspace focus accessories — excluding Spotlight (`ELEC-005`) and kitchen cookware/appliances.
+   */
   readonly studyProducts = computed<readonly ProductDto[]>(() => {
-    const all = [...this._catalogItems(), ...this._topRated()];
-    const seen = new Set<number>();
-    const unique: ProductDto[] = [];
-    for (const item of all) {
-      if (seen.has(item.id)) {
+    const studySkuPriority = [
+      'BK-004',
+      'BK-003',
+      'HK-003',
+      'BK-005',
+      'ELEC-003',
+      'ELEC-001',
+      'BK-001',
+      'BK-002',
+    ] as const;
+
+    const bySku = new Map<string, ProductDto>();
+    for (const item of [...this._catalogItems(), ...this._topRated()]) {
+      if (item.status && item.status.toUpperCase() !== 'ACTIVE') {
         continue;
       }
-      seen.add(item.id);
-      unique.push(item);
+      const sku = item.sku?.trim().toUpperCase();
+      if (sku && !bySku.has(sku)) {
+        bySku.set(sku, item);
+      }
     }
 
-    const studyMatches = unique.filter((p) => {
-      const cat = p.categoryName?.trim().toLowerCase() ?? '';
-      return cat === 'books' || cat === 'home & kitchen';
-    });
-    return (studyMatches.length > 0 ? studyMatches : unique).slice(0, 3);
+    const curated: ProductDto[] = [];
+    for (const sku of studySkuPriority) {
+      const match = bySku.get(sku);
+      if (match) {
+        curated.push(match);
+      }
+      if (curated.length === 3) {
+        break;
+      }
+    }
+    return curated;
   });
 
   constructor() {

@@ -96,6 +96,6 @@ describe('HomeCatalogStore', () => {
       'HK-005',
       'BEA-001',
     ]);
-    expect(store.studyProducts().some((p) => p.categoryName === 'Books' || p.categoryName === 'Home & Kitchen')).toBe(true);
+    expect(store.studyProducts().map((p) => p.sku)).toEqual(['ELEC-003', 'BK-001']);
   });
 });

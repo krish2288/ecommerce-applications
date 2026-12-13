@@ -2,7 +2,7 @@
   <div class="container">
     <header class="bento-header">
       <div>
-        <p class="type-eyebrow bento-eyebrow">CATALOG ARCHITECTURE</p>
+        <p class="type-eyebrow bento-eyebrow">DEPARTMENTS</p>
         <h2 id="categories-heading" class="bento-title">Shop by Category</h2>
       </div>
       @if (departmentCountText(); as countLabel) {
@@ -78,9 +78,23 @@
               routerLink="/catalog"
               [queryParams]="{ categoryId: cat.id }"
             >
-              <span class="bento-compact__icon" aria-hidden="true">
-                <app-icon name="filter" size="sm" />
-              </span>
+              @if (hasCustomImage(cat.name)) {
+                <span class="bento-compact__thumb">
+                  <img
+                    class="bento-compact__img"
+                    [src]="categoryImage(cat.name)"
+                    [alt]="cat.name"
+                    width="360"
+                    height="270"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </span>
+              } @else {
+                <span class="bento-compact__icon" aria-hidden="true">
+                  <app-icon name="filter" size="sm" />
+                </span>
+              }
               <div class="bento-card__text">
                 <h3 class="bento-card__name bento-card__name--compact">{{ cat.name }}</h3>
                 @if (cat.description) {

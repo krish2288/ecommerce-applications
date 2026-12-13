@@ -73,5 +73,8 @@ describe('CategoryBento', () => {
       '/catalog?categoryId=4',
     ]);
     expect(el.textContent).toContain('4 curated departments');
+    expect(el.querySelector('.bento-compact__img')?.getAttribute('src')).toBe(
+      '/images/categories/books.webp',
+    );
   });
 });
