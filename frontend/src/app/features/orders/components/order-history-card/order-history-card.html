@@ -88,8 +88,23 @@
   </div>
 
   <footer class="oh-card__footer">
+    @if (vm().primaryAction.kind !== 'status-only') {
+      <a
+        class="oh-card__cta oh-card__cta--secondary"
+        [routerLink]="['/account/orders', vm().order.id]"
+        [state]="currentQuery() ? { returnOrdersQuery: currentQuery() } : undefined"
+      >
+        View Order Details
+      </a>
+    }
+
     <a
       [routerLink]="vm().primaryAction.route"
+      [state]="
+        vm().primaryAction.kind === 'status-only' && currentQuery()
+          ? { returnOrdersQuery: currentQuery() }
+          : undefined
+      "
       [class]="vm().primaryAction.isPrimary ? 'oh-card__cta oh-card__cta--primary' : 'oh-card__cta oh-card__cta--secondary'"
     >
       {{ vm().primaryAction.label }}

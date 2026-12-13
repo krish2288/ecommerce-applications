@@ -15,6 +15,7 @@ import { ProductDto } from '../../catalog/data/product.model';
 import { InventoryApiService } from '../../inventory/data/inventory-api.service';
 import { OrderApiService } from '../../orders/data/order-api.service';
 import { OrderDto } from '../../orders/data/order.model';
+import { PaymentApiService } from '../../payments/data/payment-api.service';
 import { CheckoutLineItem, CheckoutPricingEstimate } from './checkout.model';
 import { OrderSubmissionStore } from './order-submission.store';
 import { ReservationMonitorService } from './reservation-monitor.service';
@@ -204,6 +205,12 @@ describe('OrderSubmissionStore', () => {
             getOrderById: vi.fn().mockReturnValue(of(makeOrderDto())),
             getMyOrders: vi.fn().mockReturnValue(of({ content: [], totalElements: 0 })),
             cancelOrder: vi.fn().mockReturnValue(of(makeOrderDto({ orderStatus: 'CANCELLED' }))),
+          },
+        },
+        {
+          provide: PaymentApiService,
+          useValue: {
+            lookupPaymentByOrderId: vi.fn().mockReturnValue(of({ kind: 'not-found' })),
           },
         },
         {

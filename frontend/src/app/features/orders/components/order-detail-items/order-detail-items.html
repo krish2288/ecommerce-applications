@@ -1,0 +1,52 @@
+<section class="od-items surface-card" aria-labelledby="od-items-heading">
+  <div class="od-items__head">
+    <h2 id="od-items-heading" class="od-items__title">Order Items Snapshot</h2>
+    <span class="od-items__count text-secondary tabular-nums">
+      {{ items().length }} {{ items().length === 1 ? 'item' : 'items' }}
+    </span>
+  </div>
+
+  @if (items().length === 0) {
+    <p class="od-items__empty text-secondary">
+      Line-item snapshot details were not returned for this order record.
+    </p>
+  } @else {
+    <ul class="od-items__list" role="list">
+      @for (item of items(); track item.id) {
+        <li class="od-items__row">
+          <div class="od-items__thumb">
+            <app-product-image
+              [src]="resolveItemImage(item)"
+              [fallbackSrc]="fallbackImage"
+              [alt]="item.productName"
+              aspectRatio="1 / 1"
+              loading="eager"
+            />
+          </div>
+
+          <div class="od-items__info">
+            <p class="od-items__name">{{ item.productName }}</p>
+            <p class="od-items__meta text-secondary tabular-nums">
+              @if (item.productSku) {
+                SKU {{ item.productSku }} ·
+              }
+              Qty {{ item.quantity }} ×
+              {{ item.unitPrice | currency: currency() : 'symbol' : '1.2-2' }}
+            </p>
+            <span [class]="statusClass(item.reservationStatus)">
+              {{ statusLabel(item.reservationStatus) }}
+            </span>
+          </div>
+
+          <div class="od-items__subtotal tabular-nums">
+            {{ item.subtotal | currency: currency() : 'symbol' : '1.2-2' }}
+          </div>
+        </li>
+      }
+    </ul>
+  }
+
+  <p class="od-items__note text-muted">
+    Prices and quantities reflect the recorded snapshot captured when this order was placed.
+  </p>
+</section>

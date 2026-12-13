@@ -1,0 +1,123 @@
+.od-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: clamp(var(--sp-4), 3vw, var(--sp-6));
+}
+
+.od-items__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.od-items__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-h3);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+}
+
+.od-items__count {
+  font-size: var(--fs-caption);
+}
+
+.od-items__empty,
+.od-items__note {
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+}
+
+.od-items__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.od-items__row {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--sp-3);
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--border-default);
+
+  &:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+}
+
+.od-items__thumb {
+  width: 60px;
+  height: 60px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+}
+
+.od-items__info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+
+  p {
+    margin: 0;
+  }
+}
+
+.od-items__name {
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.od-items__meta {
+  font-size: var(--fs-caption);
+  overflow-wrap: anywhere;
+}
+
+.od-items__badge {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+
+  &--success {
+    background-color: var(--status-success-bg);
+    color: var(--status-success);
+  }
+
+  &--error {
+    background-color: var(--status-error-bg);
+    color: var(--status-error);
+  }
+
+  &--pending {
+    background-color: var(--status-warning-bg);
+    color: var(--status-warning);
+  }
+
+  &--neutral {
+    background-color: var(--bg-stone);
+    color: var(--text-secondary);
+  }
+}
+
+.od-items__subtotal {
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}

@@ -17,6 +17,7 @@ import { CartStore } from '../../cart/data/cart.store';
 import { CatalogApiService } from '../../catalog/data/catalog-api.service';
 import { InventoryApiService } from '../../inventory/data/inventory-api.service';
 import { OrderApiService } from '../../orders/data/order-api.service';
+import { OrderCancellationService } from '../../orders/data/order-cancellation.service';
 import {
   CreateOrderRequestDto,
   isKnownOrderInventoryStatus,
@@ -213,6 +214,7 @@ export class OrderSubmissionStore {
   private readonly catalogApi = inject(CatalogApiService);
   private readonly inventoryApi = inject(InventoryApiService);
   private readonly orderApi = inject(OrderApiService);
+  private readonly cancellationService = inject(OrderCancellationService);
   private readonly submissionStorage = inject(OrderSubmissionStorage);
   private readonly paymentStorage = inject(PaymentSubmissionStorage);
   private readonly draftStorage = inject(CheckoutDraftStorage);
@@ -235,6 +237,7 @@ export class OrderSubmissionStore {
   private readonly _recentOrdersLoading = signal(false);
 
   private dispatchLock = false;
+  private destroyed = false;
   private lastSyncedEpoch: number | null = null;
   private lastSyncedUserId: number | null = null;
   private activeReviewOrderId: number | null = null;
@@ -295,7 +298,8 @@ export class OrderSubmissionStore {
     }
     if (
       this.paymentStorage.loadAttempt(userId, view.order.id) !== null ||
-      this.paymentStorage.loadUnresolvedMarker(userId, view.order.id) !== null
+      this.paymentStorage.loadUnresolvedMarker(userId, view.order.id) !== null ||
+      this.cancellationService.hasUnresolvedCancellation(userId, view.order.id)
     ) {
       return false;
     }
@@ -329,6 +333,7 @@ export class OrderSubmissionStore {
     });
 
     this.destroyRef.onDestroy(() => {
+      this.destroyed = true;
       this.monitor.stop();
     });
   }
@@ -848,6 +853,8 @@ export class OrderSubmissionStore {
         };
       }
 
+      this.cancellationService.reconcileWithAuthoritativeOrder(session.userId, freshOrder);
+
       this.activeReviewOrderId = orderId;
       this.applyAuthoritativeOrder(freshOrder, session);
       this._orderLoadState.set('loaded');
@@ -856,6 +863,19 @@ export class OrderSubmissionStore {
       }
       const updatedView = this._orderView();
       this._proceedingToPayment.set(false);
+
+      if (
+        this.cancellationService.isCancelling(orderId) ||
+        this.cancellationService.hasUnresolvedCancellation(session.userId, orderId)
+      ) {
+        return {
+          eligible: false,
+          blockingReason:
+            'A recent cancellation attempt for this order is active or awaiting confirmation. Refresh order status in Order Details before attempting payment.',
+          view: updatedView,
+          errorStatus: null,
+        };
+      }
 
       if (!updatedView || !updatedView.paymentEligibility.eligible) {
         return {
@@ -897,6 +917,7 @@ export class OrderSubmissionStore {
       this._isCancelling() ||
       this.paymentStorage.loadAttempt(session.userId, orderId) !== null ||
       this.paymentStorage.loadUnresolvedMarker(session.userId, orderId) !== null ||
+      this.cancellationService.hasUnresolvedCancellation(session.userId, orderId) ||
       !isSelfCancelEligible(currentView.order, session.userId)
     ) {
       return false;
@@ -905,35 +926,39 @@ export class OrderSubmissionStore {
     this._isCancelling.set(true);
     this.monitor.stop();
 
-    try {
-      const updated = await firstValueFrom(this.orderApi.cancelOrder(orderId));
-      if (this.isStaleSession(session)) {
-        return false;
-      }
-      this.applyAuthoritativeOrder(updated, session);
+    const result = await this.cancellationService.executeUnpaidCancellation(orderId, {
+      fallbackOrderNumber: currentView.order.orderNumber,
+      shouldAbort: () => this.destroyed || this.activeReviewOrderId !== orderId,
+    });
+
+    if (this.destroyed || this.isStaleSession(session)) {
+      return false;
+    }
+
+    this._isCancelling.set(false);
+
+    if (result.ok && result.order) {
+      this.applyAuthoritativeOrder(result.order, session);
       if (this._frozenAttempt()?.orderId === orderId) {
         this.submissionStorage.clear();
         this._frozenAttempt.set(null);
       }
-      // Refresh once more asynchronously if inventory release event arrives right after cancellation.
-      if (updated.inventoryStatus !== 'RELEASED' && updated.inventoryStatus !== 'FAILED') {
-        this.syncReservationMonitoringIfNeeded(updated, session, true);
+      if (result.order.inventoryStatus !== 'RELEASED' && result.order.inventoryStatus !== 'FAILED') {
+        this.syncReservationMonitoringIfNeeded(result.order, session, true);
       }
-      this._isCancelling.set(false);
       return true;
-    } catch (err: unknown) {
-      if (this.isStaleSession(session)) {
-        return false;
-      }
-      this._isCancelling.set(false);
-      this._statusMessage.set(
-        err instanceof ApiError
-          ? err.message
-          : 'Cancellation outcome could not be confirmed. Refreshing current order status.',
-      );
-      this.refreshOrderStatus(orderId);
-      return false;
     }
+
+    if (result.order) {
+      this.applyAuthoritativeOrder(result.order, session);
+    }
+    this._statusMessage.set(
+      result.message ?? 'Cancellation outcome could not be confirmed. Refresh current order status.',
+    );
+    if (result.state !== 'cancellation-unconfirmed') {
+      this.refreshOrderStatus(orderId);
+    }
+    return false;
   }
 
   stopOrderReview(): void {
@@ -1348,6 +1373,11 @@ export class OrderSubmissionStore {
             'Stock confirmation is taking longer than expected. Your order remains saved — use Refresh Order Status to check again.',
         });
       }
+    }, {
+      mode:
+        releasePollOnCancel && order.orderStatus === 'CANCELLED'
+          ? 'cancellation-release'
+          : 'reservation',
     });
   }
 
@@ -1450,6 +1480,7 @@ export class OrderSubmissionStore {
     this._recentOrders.set(null);
     this._recentOrdersLoading.set(false);
     this.submissionStorage.clearAll();
+    this.cancellationService.clearAllMarkers();
     this.cartStore.setCheckoutLocked(false);
   }
 }

@@ -1,0 +1,153 @@
+<section class="od-payment surface-card" aria-labelledby="od-payment-heading">
+  <div class="od-payment__head">
+    <div>
+      <p class="od-payment__eyebrow text-muted">MONETARY &amp; PAYMENT SUMMARY</p>
+      <h2 id="od-payment-heading" class="od-payment__title">
+        {{ presentation().headline }}
+      </h2>
+    </div>
+
+    <app-badge [variant]="presentation().badgeVariant" [wrap]="true">
+      {{ presentation().badgeLabel }}
+    </app-badge>
+  </div>
+
+  <p class="od-payment__desc text-secondary">
+    {{ presentation().detail }}
+  </p>
+
+  @if (presentation().actionNotice; as notice) {
+    <p class="od-payment__notice" role="status">
+      <app-icon name="alert" size="xs" />
+      <span>{{ notice }}</span>
+    </p>
+  }
+
+  <dl class="od-payment__totals tabular-nums">
+    <div class="od-payment__row">
+      <dt>Items Subtotal</dt>
+      <dd>{{ presentation().itemsSubtotal | currency: presentation().currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+    <div class="od-payment__row">
+      <dt>Standard Shipping</dt>
+      <dd>
+        @if (presentation().shippingAmount === 0) {
+          Free
+        } @else {
+          {{ presentation().shippingAmount | currency: presentation().currency : 'symbol' : '1.2-2' }}
+        }
+      </dd>
+    </div>
+    <div class="od-payment__row">
+      <dt>Recorded Tax</dt>
+      <dd>{{ presentation().taxAmount | currency: presentation().currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+    <div class="od-payment__row od-payment__row--grand">
+      <dt>Authoritative Order Total</dt>
+      <dd>{{ presentation().orderTotal | currency: presentation().currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+  </dl>
+
+  @if (presentation().recordedPayment; as pay) {
+    <div class="od-payment__record">
+      <div class="od-payment__record-head">
+        <span class="od-payment__record-title">Payment Service Record</span>
+        @if (pay.simulated) {
+          <app-badge variant="neutral" [wrap]="true">Simulated Payment</app-badge>
+        }
+      </div>
+
+      <dl class="od-payment__facts tabular-nums">
+        <div class="od-payment__fact">
+          <dt>Reference</dt>
+          <dd>{{ pay.paymentReference }}</dd>
+        </div>
+
+        @if (presentation().methodLabel; as methodLabel) {
+          <div class="od-payment__fact">
+            <dt>Payment Method</dt>
+            <dd>{{ methodLabel }}</dd>
+          </div>
+        }
+
+        @if (presentation().attemptedAmountLabel && presentation().attemptedAmount !== null) {
+          <div class="od-payment__fact">
+            <dt>{{ presentation().attemptedAmountLabel }}</dt>
+            <dd>{{ presentation().attemptedAmount! | currency: presentation().currency : 'symbol' : '1.2-2' }}</dd>
+          </div>
+        }
+
+        <div class="od-payment__fact">
+          <dt>Settled Amount</dt>
+          <dd>
+            @if (presentation().settledAmount !== null && presentation().kind !== 'failed' && presentation().kind !== 'cancelled-unpaid') {
+              {{ presentation().settledAmount! | currency: presentation().currency : 'symbol' : '1.2-2' }}
+            } @else {
+              {{ presentation().settledAmountText }}
+            }
+          </dd>
+        </div>
+
+        <div class="od-payment__fact">
+          <dt>{{ presentation().transactionTimestampLabel }}</dt>
+          <dd>
+            @if (presentation().transactionTimestamp; as ts) {
+              {{ ts | date: 'medium' }}
+            } @else {
+              Unavailable
+            }
+          </dd>
+        </div>
+
+        @if (presentation().hasRefundActivity) {
+          <div class="od-payment__fact">
+            <dt>Verified Refunded Amount</dt>
+            <dd>{{ presentation().refundedAmount | currency: presentation().currency : 'symbol' : '1.2-2' }}</dd>
+          </div>
+          @if (presentation().refundableBalance !== null) {
+            <div class="od-payment__fact">
+              <dt>Remaining Balance</dt>
+              <dd>{{ presentation().refundableBalance! | currency: presentation().currency : 'symbol' : '1.2-2' }}</dd>
+            </div>
+          }
+        }
+      </dl>
+
+      @if (pay.refunds && pay.refunds.length > 0) {
+        <div class="od-payment__refunds">
+          <p class="od-payment__refund-head">Recorded Refunds</p>
+          <ul class="od-payment__refund-list tabular-nums" role="list">
+            @for (rfnd of pay.refunds; track rfnd.id) {
+              <li>
+                <span>{{ rfnd.refundReference }} · {{ rfnd.status }}</span>
+                <span>{{ rfnd.amount | currency: rfnd.currency : 'symbol' : '1.2-2' }}</span>
+              </li>
+            }
+          </ul>
+        </div>
+      }
+    </div>
+  }
+
+  @if (presentation().canContinuePayment || presentation().canCheckPaymentStatus || presentation().canViewReceipt) {
+    <div class="od-payment__actions">
+      @if (presentation().canContinuePayment && presentation().paymentContinuationRoute; as payRoute) {
+        <a class="od-payment__cta od-payment__cta--primary" [routerLink]="payRoute">
+          Review &amp; Pay Order
+        </a>
+      }
+
+      @if (presentation().canCheckPaymentStatus && presentation().paymentStatusRoute; as statusRoute) {
+        <a class="od-payment__cta od-payment__cta--secondary" [routerLink]="statusRoute">
+          Check Payment Status
+        </a>
+      }
+
+      @if (presentation().canViewReceipt && presentation().receiptRoute; as receiptRoute) {
+        <a class="od-payment__cta od-payment__cta--primary" [routerLink]="receiptRoute">
+          View Confirmation &amp; Receipt
+        </a>
+      }
+    </div>
+  }
+</section>

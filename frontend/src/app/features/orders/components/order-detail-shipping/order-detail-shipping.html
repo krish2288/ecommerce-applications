@@ -1,0 +1,16 @@
+<section class="od-shipping surface-card" aria-labelledby="od-shipping-heading">
+  <p class="od-shipping__eyebrow text-muted">SHIPPING DESTINATION</p>
+  <h2 id="od-shipping-heading" class="od-shipping__title">Submitted Delivery Address</h2>
+
+  @if (hasAddress()) {
+    <p class="od-shipping__address">{{ shippingAddress() }}</p>
+  } @else {
+    <p class="od-shipping__empty text-secondary">
+      Shipping destination details were not returned for this order record.
+    </p>
+  }
+
+  <p class="od-shipping__note text-muted">
+    Reflects the destination captured when this order was placed. Post-order address editing is not supported.
+  </p>
+</section>

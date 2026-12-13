@@ -170,19 +170,25 @@ describe('OrderHistoryPage', () => {
       a.getAttribute('href'),
     );
     expect(links).toEqual([
+      '/account/orders/18',
       '/orders/18/confirmation',
+      '/account/orders/19',
       '/checkout/payment/19',
+      '/account/orders/20',
       '/checkout/order/20',
-      '/checkout/order/21',
+      '/account/orders/21',
     ]);
     const linkLabels = Array.from(el.querySelectorAll('.oh-card__cta')).map((a) =>
       a.textContent?.trim(),
     );
     expect(linkLabels).toEqual([
+      'View Order Details',
       'View Confirmation & Receipt',
+      'View Order Details',
       'Check Payment Status',
+      'View Order Details',
       'Review & Pay Order',
-      'View Order Status',
+      'View Order Details',
     ]);
   });
 

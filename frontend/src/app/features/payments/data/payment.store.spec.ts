@@ -9,6 +9,8 @@ import {
   PaymentHandoffCheckResult,
 } from '../../checkout/data/order-submission.model';
 import { OrderSubmissionStore } from '../../checkout/data/order-submission.store';
+import { OrderApiService } from '../../orders/data/order-api.service';
+import { OrderCancellationService } from '../../orders/data/order-cancellation.service';
 import { OrderDto } from '../../orders/data/order.model';
 import { PaymentApiService } from './payment-api.service';
 import { PaymentLookupOutcome } from './payment.model';
@@ -95,6 +97,10 @@ describe('PaymentStore', () => {
         {
           provide: PaymentApiService,
           useValue: { lookupPaymentByOrderId },
+        },
+        {
+          provide: OrderApiService,
+          useValue: { getOrderById: vi.fn(), cancelOrder: vi.fn() },
         },
       ],
     });
@@ -188,5 +194,24 @@ describe('PaymentStore', () => {
     userSig.set(null);
     TestBed.flushEffects();
     expect(store.gateState()).toBeNull();
+  });
+
+  it('locks direct payment route, method selection, and payment submission while an active or unresolved cancellation exists', async () => {
+    const { store } = setup();
+    const cancelSvc = TestBed.inject(OrderCancellationService);
+    const spy = vi.spyOn(cancelSvc, 'hasUnresolvedCancellation').mockReturnValue(true);
+
+    store.loadOrderForPayment('51');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(store.loadState()).toBe('loaded');
+    expect(store.gateState()?.kind).toBe('order-ineligible');
+    expect(store.gateState()?.headline).toContain('Payment Locked');
+    expect(store.methodSelectionLocked()).toBe(true);
+    expect(store.canSubmitPayment()).toBe(false);
+    expect(store.selectPaymentMethod('UPI')).toBe(false);
+
+    spy.mockRestore();
   });
 });

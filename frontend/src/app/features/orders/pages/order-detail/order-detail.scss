@@ -1,0 +1,46 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.od-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+.od-page__skeleton,
+.od-page__stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+.od-page__skel-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: clamp(var(--sp-4), 3vw, var(--sp-6));
+}
+
+.od-page__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-5);
+  align-items: start;
+
+  @include mx.respond-above('lg') {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  }
+}
+
+.od-page__primary,
+.od-page__secondary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+.od-page__state {
+  min-width: 0;
+}

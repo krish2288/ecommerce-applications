@@ -47,7 +47,7 @@ export class AccountLayout {
     if (path.startsWith('/account/notifications')) {
       return 'Notifications';
     }
-    if (/^\/account\/orders\/\d+/.test(path)) {
+    if (path.startsWith('/account/orders/')) {
       return 'Order Details';
     }
     return 'My Orders';

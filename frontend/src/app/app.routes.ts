@@ -172,18 +172,11 @@ export const routes: Routes = [
           },
           {
             path: 'orders/:id',
-            loadComponent: loadRouteStatus,
+            loadComponent: () =>
+              import('./features/orders/pages/order-detail/order-detail').then(
+                (m) => m.OrderDetailPage,
+              ),
             title: 'Order Details — BREVIK',
-            data: {
-              kind: 'upcoming',
-              eyebrow: 'ORDER DETAILS',
-              title: 'Order Details & Tracking',
-              description:
-                'Detailed order lifecycle timeline and direct cancellation controls are scheduled for Phase 9.10.2. Use My Orders to open order review or confirmed receipts.',
-              scheduledPhase: 'Phase 9.10.2',
-              primaryActionLabel: 'Return to My Orders',
-              primaryActionRoute: '/account/orders',
-            } satisfies RouteStatusData,
           },
           {
             path: 'payments',

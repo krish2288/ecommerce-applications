@@ -22,6 +22,30 @@ function requireData<T>(res: ApiResponse<T>): T {
 
 const MAX_IDEMPOTENCY_KEY_LENGTH = 128;
 
+function isValidPaymentLookupPayload(payment: unknown, expectedOrderId: number): payment is PaymentDto {
+  if (!payment || typeof payment !== 'object') {
+    return false;
+  }
+  const p = payment as Partial<PaymentDto>;
+  return (
+    typeof p.id === 'number' &&
+    Number.isSafeInteger(p.id) &&
+    p.id >= 1 &&
+    typeof p.orderId === 'number' &&
+    Number.isSafeInteger(p.orderId) &&
+    p.orderId === expectedOrderId &&
+    typeof p.customerId === 'number' &&
+    Number.isSafeInteger(p.customerId) &&
+    p.customerId >= 1 &&
+    typeof p.paymentReference === 'string' &&
+    p.paymentReference.trim().length > 0 &&
+    typeof p.status === 'string' &&
+    p.status.trim().length > 0 &&
+    typeof p.amount === 'number' &&
+    Number.isFinite(p.amount)
+  );
+}
+
 /**
  * Payment Service API client routed exclusively through API Gateway (`/api/payments/**`).
  * Preserves exact HTTP status (`200`/`201`/`202`/`409`/`503`) and structured error codes
@@ -145,10 +169,10 @@ export class PaymentApiService {
 
     return this.api.get<PaymentDto>(`/payments/order/${orderId}`).pipe(
       map((res): PaymentLookupOutcome => {
-        if (!res.data) {
+        if (!res.data || !isValidPaymentLookupPayload(res.data, orderId)) {
           return {
             kind: 'unavailable',
-            message: 'Payment service returned an empty payment response.',
+            message: 'Payment service returned an empty or malformed payment response.',
             status: 200,
           };
         }
@@ -156,8 +180,20 @@ export class PaymentApiService {
       }),
       catchError((err: unknown): Observable<PaymentLookupOutcome> => {
         if (err instanceof ApiError) {
-          if (err.status === 404) {
+          if (
+            err.status === 404 &&
+            (err.errorCode ?? '').trim().toUpperCase() === 'PAYMENT_NOT_FOUND'
+          ) {
             return of({ kind: 'not-found' });
+          }
+          if (err.status === 404) {
+            return of({
+              kind: 'unavailable',
+              message:
+                err.message ||
+                'Payment lookup returned an unexpected 404 response without PAYMENT_NOT_FOUND.',
+              status: 404,
+            });
           }
           if (err.status === 403) {
             return of({ kind: 'forbidden', message: err.message });

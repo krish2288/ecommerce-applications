@@ -60,7 +60,7 @@
   } @else {
     <div class="oh-page__list" [attr.aria-busy]="store.refreshing() ? 'true' : null">
       @for (card of store.cards(); track card.order.id) {
-        <app-order-history-card [vm]="card" />
+        <app-order-history-card [vm]="card" [currentQuery]="store.query()" />
       }
     </div>
 

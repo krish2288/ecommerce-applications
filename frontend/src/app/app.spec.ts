@@ -261,6 +261,14 @@ describe('App', () => {
     expect(compiled.querySelector('app-account-layout')).toBeTruthy();
     expect(compiled.querySelector('app-order-history-page')).toBeTruthy();
 
+    // /account/orders/91 resolves to lazy OrderDetailPage inside AccountLayout & StorefrontLayout
+    await router.navigateByUrl('/account/orders/91');
+    await fixture.whenStable();
+    expect(router.url).toBe('/account/orders/91');
+    expect(compiled.querySelector('app-storefront-layout')).toBeTruthy();
+    expect(compiled.querySelector('app-account-layout')).toBeTruthy();
+    expect(compiled.querySelector('app-order-detail-page')).toBeTruthy();
+
     // /account/profile resolves inside AccountLayout
     await router.navigateByUrl('/account/profile');
     await fixture.whenStable();

@@ -93,8 +93,8 @@ describe('order-history-status.utils', () => {
     });
     expect(resolveOrderHistoryAction(inventoryPending)).toEqual({
       kind: 'status-only',
-      label: 'View Order Status',
-      route: ['/checkout/order', 18],
+      label: 'View Order Details',
+      route: ['/account/orders', 18],
       isPrimary: false,
     });
 
@@ -176,8 +176,8 @@ describe('order-history-status.utils', () => {
     );
     expect(resolveOrderHistoryAction(failedOrder)).toEqual({
       kind: 'status-only',
-      label: 'View Order Status',
-      route: ['/checkout/order', 18],
+      label: 'View Order Details',
+      route: ['/account/orders', 18],
       isPrimary: false,
     });
 

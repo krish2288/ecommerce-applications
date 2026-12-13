@@ -7,6 +7,7 @@ import { AuthStore } from '../../../core/auth/auth.store';
 import { PaymentHandoffCheckResult } from '../../checkout/data/order-submission.model';
 import { OrderSubmissionStore } from '../../checkout/data/order-submission.store';
 import { OrderApiService } from '../../orders/data/order-api.service';
+import { OrderCancellationService } from '../../orders/data/order-cancellation.service';
 import { OrderDto } from '../../orders/data/order.model';
 import { PaymentApiService } from './payment-api.service';
 import { PaymentDto, PaymentLookupOutcome, PaymentProcessOutcome } from './payment.model';
@@ -448,5 +449,42 @@ describe('PaymentSubmissionStore', () => {
     await store.confirmPayment(91, 'UPI');
     expect(processPayment).toHaveBeenCalledTimes(1);
     expect(store.frozenAttempt()?.idempotencyKey).toBe(firstKey);
+  });
+
+  it('locks actual payment submission and resumeExactFrozenAttempt when an active or unresolved/expired cancellation exists', async () => {
+    const { store, processPayment } = setup();
+    const cancelSvc = TestBed.inject(OrderCancellationService);
+
+    // 1. Expired unresolved cancellation marker blocks confirmPayment before POST /api/payments
+    sessionStorage.setItem(
+      'brevik.order.cancellation-unresolved.v1',
+      JSON.stringify({
+        version: 1,
+        customerId: 10,
+        orderId: 91,
+        orderNumber: 'ORD-091',
+        recordedAt: Date.now() - 3_600_000,
+        expiresAt: Date.now() - 5_000,
+      }),
+    );
+
+    await store.confirmPayment(91, 'CARD');
+    expect(store.submissionState()).toBe('blocked');
+    expect(store.statusMessage()).toContain('Payment is locked while a cancellation attempt');
+    expect(processPayment).not.toHaveBeenCalled();
+
+    // 2. Active cancellation (isCancelling === true) blocks resumeExactFrozenAttempt before POST
+    sessionStorage.clear();
+    const activeSpy = vi.spyOn(cancelSvc, 'isCancelling').mockReturnValue(true);
+    await store.resumeExactFrozenAttempt(91);
+    expect(store.submissionState()).toBe('blocked');
+    expect(processPayment).not.toHaveBeenCalled();
+    activeSpy.mockRestore();
+
+    // 3. Corrupted cancellation recovery storage MUST also fail closed before POST
+    sessionStorage.setItem('brevik.order.cancellation-unresolved.v1', 'malformed-payload');
+    await store.confirmPayment(91, 'CARD');
+    expect(store.submissionState()).toBe('blocked');
+    expect(processPayment).not.toHaveBeenCalled();
   });
 });

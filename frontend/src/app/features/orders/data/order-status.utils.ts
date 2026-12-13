@@ -16,8 +16,11 @@ import {
   PAYMENT_ELIGIBLE_INVENTORY_STATUSES,
   PAYMENT_ELIGIBLE_ORDER_STATUSES,
   PAYMENT_ELIGIBLE_PAYMENT_STATUSES,
+  SELF_CANCEL_ELIGIBLE_INVENTORY_STATUSES,
   SELF_CANCEL_ELIGIBLE_ORDER_STATUSES,
+  SELF_CANCEL_ELIGIBLE_PAYMENT_CLAIM_STATUSES,
   SELF_CANCEL_ELIGIBLE_PAYMENT_STATUSES,
+  SELF_CANCEL_ELIGIBLE_RECONCILIATION_STATUSES,
 } from './order.model';
 
 export interface ReviewedOrderLineSnapshot {
@@ -390,18 +393,12 @@ export function isSelfCancelEligible(
   ) {
     return false;
   }
-  if (order.paymentClaimStatus !== 'NONE') {
-    return false;
-  }
-  if (order.reconciliationStatus !== 'NONE') {
-    return false;
-  }
-  if (order.inventoryStatus === 'CONFIRMED' || order.inventoryStatus === 'PARTIALLY_CONFIRMED') {
-    return false;
-  }
   return (
     SELF_CANCEL_ELIGIBLE_ORDER_STATUSES.has(order.orderStatus) &&
-    SELF_CANCEL_ELIGIBLE_PAYMENT_STATUSES.has(order.paymentStatus)
+    SELF_CANCEL_ELIGIBLE_PAYMENT_STATUSES.has(order.paymentStatus) &&
+    SELF_CANCEL_ELIGIBLE_INVENTORY_STATUSES.has(order.inventoryStatus) &&
+    SELF_CANCEL_ELIGIBLE_PAYMENT_CLAIM_STATUSES.has(order.paymentClaimStatus) &&
+    SELF_CANCEL_ELIGIBLE_RECONCILIATION_STATUSES.has(order.reconciliationStatus)
   );
 }
 

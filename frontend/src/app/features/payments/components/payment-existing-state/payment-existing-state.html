@@ -105,8 +105,8 @@
       </a>
     }
 
-    <a class="pay-existing__link" [routerLink]="['/checkout/order', order().id]">
-      {{ gateState().kind === 'existing-completed' ? 'View Order Summary' : 'Return to Order Review' }}
+    <a class="pay-existing__link" [routerLink]="['/account/orders', order().id]">
+      View Order Details
     </a>
   </div>
 </section>

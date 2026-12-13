@@ -1,0 +1,222 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.od-payment {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: clamp(var(--sp-4), 3vw, var(--sp-6));
+}
+
+.od-payment__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+
+  p,
+  h2 {
+    margin: 0;
+  }
+}
+
+.od-payment__eyebrow {
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  letter-spacing: var(--ls-eyebrow);
+}
+
+.od-payment__title {
+  font-family: var(--font-display);
+  font-size: var(--fs-h3);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+  margin-top: 2px;
+}
+
+.od-payment__desc {
+  margin: 0;
+  font-size: var(--fs-body-sm);
+  line-height: 1.5;
+}
+
+.od-payment__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  background-color: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
+  color: var(--status-warning);
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+}
+
+.od-payment__totals {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-stone);
+  border: 1px solid var(--border-default);
+}
+
+.od-payment__row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  font-size: var(--fs-body-sm);
+  color: var(--text-secondary);
+
+  dt {
+    margin: 0;
+  }
+
+  dd {
+    margin: 0;
+    font-weight: var(--fw-medium);
+    color: var(--text-primary);
+    text-align: right;
+  }
+
+  &--grand {
+    padding-top: var(--sp-2);
+    border-top: 1px solid var(--border-default);
+    font-weight: var(--fw-semibold);
+    color: var(--text-primary);
+
+    dd {
+      font-size: var(--fs-body);
+      font-weight: var(--fw-semibold);
+    }
+  }
+}
+
+.od-payment__record {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border-default);
+}
+
+.od-payment__record-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.od-payment__record-title {
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+}
+
+.od-payment__facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+}
+
+.od-payment__fact {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-caption);
+
+  dt {
+    margin: 0;
+    color: var(--text-muted);
+  }
+
+  dd {
+    margin: 0;
+    color: var(--text-primary);
+    font-weight: var(--fw-medium);
+    overflow-wrap: anywhere;
+  }
+}
+
+.od-payment__refunds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.od-payment__refund-head {
+  margin: 0;
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+}
+
+.od-payment__refund-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-caption);
+
+  li {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    color: var(--text-secondary);
+  }
+}
+
+.od-payment__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  padding-top: var(--sp-2);
+}
+
+.od-payment__cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+  transition: background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+
+  &--primary {
+    background-color: var(--cta-primary-bg);
+    border: 1px solid var(--cta-primary-bg);
+    color: var(--cta-primary-text);
+
+    &:hover {
+      background-color: var(--cta-primary-bg-hover);
+      border-color: var(--cta-primary-bg-hover);
+    }
+  }
+
+  &--secondary {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-control);
+    color: var(--text-primary);
+
+    &:hover {
+      background-color: var(--bg-stone);
+    }
+  }
+}

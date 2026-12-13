@@ -111,6 +111,24 @@ export class ToastService implements OnDestroy {
     this.items.update((list) => list.filter((t) => t.id !== id));
   }
 
+  dismissByDedupeKey(dedupeKey: string): void {
+    const cleanKey = dedupeKey.trim();
+    if (!cleanKey) {
+      return;
+    }
+    const matchingIds = this.items()
+      .filter((t) => t.dedupeKey === cleanKey)
+      .map((t) => t.id);
+    if (matchingIds.length === 0) {
+      return;
+    }
+    for (const id of matchingIds) {
+      this.clearTimer(id);
+    }
+    const idSet = new Set(matchingIds);
+    this.items.update((list) => list.filter((t) => !idSet.has(t.id)));
+  }
+
   clear(): void {
     for (const id of this.timers.keys()) {
       this.clearTimer(id);

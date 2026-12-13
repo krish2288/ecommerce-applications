@@ -1,0 +1,158 @@
+<section class="od-cancel surface-card" aria-labelledby="od-cancel-heading">
+  <div class="od-cancel__head">
+    <div>
+      <p class="od-cancel__eyebrow text-muted">ORDER CANCELLATION &amp; STOCK RELEASE</p>
+      <h2 id="od-cancel-heading" class="od-cancel__title">
+        @if (cancellationState() === 'cancellation-unconfirmed') {
+          Cancellation outcome unconfirmed
+        } @else if (isCancelledOrder()) {
+          Order cancelled
+        } @else if (eligibility().eligible) {
+          Unpaid Order Cancellation
+        } @else {
+          Cancellation Unavailable
+        }
+      </h2>
+    </div>
+
+    @if (isCancelledOrder()) {
+      <app-badge
+        [variant]="
+          order().reconciliationStatus === 'INVENTORY_RECONCILIATION_REQUIRED'
+            ? 'warning'
+            : order().inventoryStatus === 'RELEASED'
+              ? 'success'
+              : 'neutral'
+        "
+        [wrap]="true"
+      >
+        {{ inventoryLabel() }}
+      </app-badge>
+    }
+  </div>
+
+  @if (cancellationState() === 'cancellation-unconfirmed') {
+    <div class="od-cancel__banner od-cancel__banner--warning" role="alert">
+      <app-icon name="alert" size="sm" />
+      <div class="od-cancel__banner-copy">
+        <p class="od-cancel__banner-title">Confirmation could not be verified automatically</p>
+        <p class="od-cancel__banner-text">
+          {{
+            cancellationMessage() ??
+              'Your cancellation request may have completed on the server before the response arrived. Refresh order status before retrying or continuing payment.'
+          }}
+        </p>
+      </div>
+    </div>
+
+    <div class="od-cancel__actions">
+      <app-button
+        variant="primary"
+        size="md"
+        type="button"
+        [loading]="refreshing()"
+        [disabled]="refreshing()"
+        (pressed)="refreshRequested.emit()"
+      >
+        Refresh Order Status
+      </app-button>
+    </div>
+  } @else if (isCancelledOrder()) {
+    <p class="od-cancel__desc text-secondary" role="status">
+      {{ cancellationMessage() ?? 'This unpaid order has been cancelled.' }}
+    </p>
+
+    @if (releasePollingActive()) {
+      <p class="od-cancel__poll text-secondary">
+        Checking inventory reservation release synchronization...
+      </p>
+    } @else if (releasePollingTimedOut()) {
+      <div class="od-cancel__banner od-cancel__banner--info" role="status">
+        <app-icon name="info" size="xs" />
+        <div class="od-cancel__banner-copy">
+          <p class="od-cancel__banner-text">
+            Order cancellation is recorded, while reservation release status is still synchronizing. Use Refresh Status to check again.
+          </p>
+        </div>
+      </div>
+
+      <div class="od-cancel__actions">
+        <app-button
+          variant="outline"
+          size="md"
+          type="button"
+          [loading]="refreshing()"
+          [disabled]="refreshing()"
+          (pressed)="refreshRequested.emit()"
+        >
+          Refresh Status
+        </app-button>
+      </div>
+    } @else if (order().reconciliationStatus === 'INVENTORY_RECONCILIATION_REQUIRED') {
+      <div class="od-cancel__banner od-cancel__banner--warning" role="status">
+        <app-icon name="alert" size="xs" />
+        <div class="od-cancel__banner-copy">
+          <p class="od-cancel__banner-text">
+            Order is cancelled, but inventory reconciliation is flagged. Refresh status or contact support if reserved items remain pending.
+          </p>
+        </div>
+      </div>
+    }
+
+    <p class="od-cancel__note text-muted">
+      Items from a cancelled order are not automatically restored to your shopping bag.
+    </p>
+  } @else if (eligibility().eligible) {
+    <p class="od-cancel__desc text-secondary">
+      This unpaid pending order can be cancelled before payment settlement. Cancelling releases reserved item stock and permanently closes this order.
+    </p>
+
+    @if (cancellationMessage(); as statusMsg) {
+      <p class="od-cancel__banner od-cancel__banner--warning" role="status">
+        <app-icon name="alert" size="xs" />
+        <span>{{ statusMsg }}</span>
+      </p>
+    }
+
+    <div class="od-cancel__actions">
+      <app-button
+        variant="outline"
+        size="md"
+        type="button"
+        class="od-cancel__danger-btn"
+        [loading]="cancellationState() === 'cancelling'"
+        [disabled]="isBusy()"
+        (pressed)="cancelRequested.emit()"
+      >
+        @if (cancellationState() === 'cancelling') {
+          Cancelling Order...
+        } @else {
+          Cancel Unpaid Order
+        }
+      </app-button>
+    </div>
+
+    <p class="od-cancel__note text-muted">
+      Paid orders cannot be self-cancelled here. Items from cancelled orders are not returned to your shopping bag.
+    </p>
+  } @else {
+    <p class="od-cancel__desc text-secondary" role="status">
+      {{ cancellationMessage() ?? eligibility().blockingReason ?? 'This order cannot be self-cancelled.' }}
+    </p>
+
+    @if (eligibility().requiresLookupRefresh) {
+      <div class="od-cancel__actions">
+        <app-button
+          variant="outline"
+          size="md"
+          type="button"
+          [loading]="refreshing()"
+          [disabled]="refreshing()"
+          (pressed)="refreshRequested.emit()"
+        >
+          Refresh Order &amp; Payment Status
+        </app-button>
+      </div>
+    }
+  }
+</section>

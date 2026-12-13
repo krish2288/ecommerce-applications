@@ -158,3 +158,10 @@ export const SELF_CANCEL_ELIGIBLE_PAYMENT_STATUSES: ReadonlySet<OrderPaymentStat
   'PENDING',
   'FAILED',
 ]);
+export const SELF_CANCEL_ELIGIBLE_PAYMENT_CLAIM_STATUSES: ReadonlySet<OrderPaymentClaimStatus> =
+  new Set(['NONE']);
+export const SELF_CANCEL_ELIGIBLE_RECONCILIATION_STATUSES: ReadonlySet<OrderReconciliationStatus> =
+  new Set(['NONE']);
+export const SELF_CANCEL_ELIGIBLE_INVENTORY_STATUSES: ReadonlySet<OrderInventoryStatus> = new Set([
+  'RESERVED',
+]);

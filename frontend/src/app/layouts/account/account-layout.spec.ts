@@ -60,6 +60,7 @@ describe('AccountLayout & Account Routing', () => {
             children: [
               { path: '', pathMatch: 'full', redirectTo: 'orders' },
               { path: 'orders', component: DummyAccountChild },
+              { path: 'orders/:id', component: DummyAccountChild },
               { path: 'profile', canDeactivate: [profileUnsavedGuard], component: DummyAccountChild },
               { path: 'payments', component: DummyAccountChild },
               { path: 'notifications', component: DummyAccountChild },
@@ -93,10 +94,25 @@ describe('AccountLayout & Account Routing', () => {
     };
   }
 
-  it('redirects guests from /account/orders to login with returnUrl', async () => {
+  it('redirects guests from /account/orders and /account/orders/55 to login with returnUrl', async () => {
     const { router } = setup(false);
     await router.navigateByUrl('/account/orders');
     expect(router.url).toBe('/auth/login?returnUrl=%2Faccount%2Forders');
+    await router.navigateByUrl('/account/orders/55');
+    expect(router.url).toBe('/auth/login?returnUrl=%2Faccount%2Forders%2F55');
+  });
+
+  it('highlights My Orders and updates AccountHeader section label on /account/orders/:id', async () => {
+    setup(true, 'CUSTOMER');
+    const harness = await RouterTestingHarness.create('/account/orders/55');
+    harness.fixture.detectChanges();
+    await harness.fixture.whenStable();
+    harness.fixture.detectChanges();
+
+    const el = harness.fixture.nativeElement as HTMLElement;
+    const ordersLink = el.querySelector('.account-nav a[href="/account/orders"]') as HTMLAnchorElement;
+    expect(ordersLink.classList.contains('account-nav__link--active')).toBe(true);
+    expect(el.textContent).toContain('Order Details');
   });
 
   it('redirects /account to /account/orders, renders identity without fabricated metrics, highlights active destination, and signs out', async () => {

@@ -25,11 +25,14 @@ export type ReservationPollEvent =
   | { readonly kind: 'status-unavailable'; readonly message: string }
   | { readonly kind: 'timed-out'; readonly pollsExecuted: number };
 
+export type ReservationMonitorMode = 'reservation' | 'cancellation-release';
+
 export interface ReservationMonitorConfig {
   readonly initialDelayMs?: number;
   readonly intervalMs?: number;
   readonly maxPolls?: number;
   readonly maxConsecutiveErrors?: number;
+  readonly mode?: ReservationMonitorMode;
 }
 
 const DEFAULT_INITIAL_DELAY_MS = 1500;
@@ -37,13 +40,26 @@ const DEFAULT_INTERVAL_MS = 1500;
 const DEFAULT_MAX_POLLS = 20;
 const DEFAULT_MAX_CONSECUTIVE_ERRORS = 3;
 
-export function isTerminalOrStableOrderState(order: OrderDto): boolean {
+export function isTerminalOrStableOrderState(
+  order: OrderDto,
+  mode: ReservationMonitorMode = 'reservation',
+): boolean {
   if (
     !isKnownOrderStatus(order.orderStatus) ||
     !isKnownOrderPaymentStatus(order.paymentStatus) ||
     !isKnownOrderInventoryStatus(order.inventoryStatus)
   ) {
     return true;
+  }
+
+  if (mode === 'cancellation-release') {
+    if (order.orderStatus !== 'CANCELLED') {
+      return true;
+    }
+    if (order.reconciliationStatus === 'INVENTORY_RECONCILIATION_REQUIRED') {
+      return true;
+    }
+    return order.inventoryStatus === 'RELEASED' || order.inventoryStatus === 'FAILED';
   }
 
   if (order.orderStatus !== 'PENDING') {
@@ -85,6 +101,7 @@ export class ReservationMonitorService {
     const interval = config?.intervalMs ?? DEFAULT_INTERVAL_MS;
     const maxPolls = config?.maxPolls ?? DEFAULT_MAX_POLLS;
     const maxErrors = config?.maxConsecutiveErrors ?? DEFAULT_MAX_CONSECUTIVE_ERRORS;
+    const mode = config?.mode ?? 'reservation';
 
     this.stopSignal$ = new Subject<void>();
     const currentStop$ = this.stopSignal$;
@@ -141,7 +158,7 @@ export class ReservationMonitorService {
           return;
         }
         consecutiveErrors = 0;
-        const terminal = isTerminalOrStableOrderState(order);
+        const terminal = isTerminalOrStableOrderState(order, mode);
         onEvent({ kind: 'order-updated', order, terminal });
         if (terminal) {
           stoppedNormally = true;

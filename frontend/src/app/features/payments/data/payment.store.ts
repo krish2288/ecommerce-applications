@@ -15,6 +15,7 @@ import {
   PaymentHandoffCheckResult,
 } from '../../checkout/data/order-submission.model';
 import { OrderSubmissionStore } from '../../checkout/data/order-submission.store';
+import { OrderCancellationService } from '../../orders/data/order-cancellation.service';
 import { PaymentApiService } from './payment-api.service';
 import {
   isSupportedPaymentMethod,
@@ -54,6 +55,7 @@ export type PaymentStoreLoadState = 'idle' | 'loading' | 'loaded' | 'invalid-id'
 export class PaymentStore {
   private readonly authStore = inject(AuthStore);
   private readonly submissionStore = inject(OrderSubmissionStore);
+  private readonly cancellationService = inject(OrderCancellationService);
   private readonly paymentApi = inject(PaymentApiService);
   readonly paymentCoordinator = inject(PaymentSubmissionStore);
   private readonly destroyRef = inject(DestroyRef);
@@ -121,10 +123,39 @@ export class PaymentStore {
       return null;
     }
     const userId = this.authStore.user()?.userId ?? null;
-    return deriveCombinedPaymentGateState(view, lookup, userId);
+    const baseGate = deriveCombinedPaymentGateState(view, lookup, userId);
+    const hasCancelProtection =
+      id !== null &&
+      view.order.orderStatus !== 'CANCELLED' &&
+      (this.cancellationService.isCancelling(id) ||
+        (userId !== null && this.cancellationService.hasUnresolvedCancellation(userId, id)));
+
+    if (
+      hasCancelProtection &&
+      (baseGate.kind === 'eligible-ready' || baseGate.kind === 'requires-order-review')
+    ) {
+      return {
+        kind: 'order-ineligible',
+        headline: 'Payment Locked Pending Cancellation Check',
+        message:
+          'A cancellation attempt for this order is currently active or awaiting confirmation. Verify order status in Order Details before initiating payment.',
+        canInitiateInFuturePhase: false,
+        blockingReason: 'Cancellation attempt is active or unconfirmed.',
+      };
+    }
+    return baseGate;
   });
 
   readonly methodSelectionLocked = computed(() => {
+    const id = this._orderId();
+    const userId = this.authStore.user()?.userId ?? null;
+    if (
+      id !== null &&
+      (this.cancellationService.isCancelling(id) ||
+        (userId !== null && this.cancellationService.hasUnresolvedCancellation(userId, id)))
+    ) {
+      return true;
+    }
     if (this.gateState()?.kind !== 'eligible-ready') {
       return true;
     }
@@ -137,13 +168,22 @@ export class PaymentStore {
 
   readonly canSelectMethod = computed(() => !this.methodSelectionLocked());
 
-  readonly canSubmitPayment = computed(
-    () =>
+  readonly canSubmitPayment = computed(() => {
+    const id = this._orderId();
+    const userId = this.authStore.user()?.userId ?? null;
+    const cancelBlocked =
+      id !== null &&
+      (this.cancellationService.isCancelling(id) ||
+        (userId !== null && this.cancellationService.hasUnresolvedCancellation(userId, id)));
+
+    return (
+      !cancelBlocked &&
       this._loadState() === 'loaded' &&
       this.gateState()?.kind === 'eligible-ready' &&
       this.submissionState() === 'idle' &&
-      !this.paymentCoordinator.hasUnresolvedProtection(),
-  );
+      !this.paymentCoordinator.hasUnresolvedProtection()
+    );
+  });
 
   /**
    * Typed handoff contract prepared exclusively for Phase 9.9.3 confirmation route activation.

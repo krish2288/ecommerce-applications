@@ -26,8 +26,8 @@
     </app-button>
 
     @if (gateState().kind !== 'requires-order-review') {
-      <a class="pay-elig__link" [routerLink]="['/checkout/order', order().id]">
-        View Order Status
+      <a class="pay-elig__link" [routerLink]="['/account/orders', order().id]">
+        View Order Details
       </a>
     }
 

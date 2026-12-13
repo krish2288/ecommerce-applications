@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ProductImage } from '../../../../shared/commerce/product-image/product-image';
 import { PRODUCT_FALLBACK_IMAGE } from '../../../catalog/data/product.model';
-import { OrderHistoryCardViewModel } from '../../data/order-history.model';
+import { OrderHistoryCardViewModel, OrderHistoryQuery } from '../../data/order-history.model';
 import { OrderHistoryStatus } from '../order-history-status/order-history-status';
 
 @Component({
@@ -16,6 +16,7 @@ import { OrderHistoryStatus } from '../order-history-status/order-history-status
 })
 export class OrderHistoryCard {
   readonly vm = input.required<OrderHistoryCardViewModel>();
+  readonly currentQuery = input<OrderHistoryQuery | null>(null);
 
   protected readonly fallbackImage = PRODUCT_FALLBACK_IMAGE;
 }

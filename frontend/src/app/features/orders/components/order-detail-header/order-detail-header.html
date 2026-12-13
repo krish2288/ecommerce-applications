@@ -1,0 +1,90 @@
+<header class="od-header surface-card">
+  <div class="od-header__topbar">
+    <a
+      class="od-header__back"
+      routerLink="/account/orders"
+      [queryParams]="backQueryParams()"
+    >
+      <app-icon name="chevron-left" size="xs" />
+      <span>Back to My Orders</span>
+    </a>
+
+    <app-button
+      variant="outline"
+      size="md"
+      type="button"
+      [loading]="refreshing()"
+      [disabled]="refreshing()"
+      (pressed)="refreshRequested.emit()"
+    >
+      Refresh Status
+    </app-button>
+  </div>
+
+  <div class="od-header__identity-row">
+    <div class="od-header__identity">
+      <p class="od-header__eyebrow text-muted">ORDER REFERENCE</p>
+      <h1 id="order-detail-heading" class="od-header__title tabular-nums" tabindex="-1">
+        {{ order().orderNumber }}
+      </h1>
+      <p class="od-header__date text-secondary tabular-nums">
+        @if (order().createdAt; as createdAt) {
+          Placed {{ createdAt | date: 'medium' }}
+        } @else {
+          Order placement timestamp unavailable
+        }
+      </p>
+    </div>
+
+    <div class="od-header__total-box">
+      <span class="od-header__total-label text-muted">Order Total</span>
+      <span class="od-header__total-value tabular-nums">
+        {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+      </span>
+    </div>
+  </div>
+
+  <div class="od-header__badges">
+    <div class="od-header__badge-group">
+      <span class="od-header__badge-key">Order Status</span>
+      <app-badge [variant]="lifecycleBadge().variant" [wrap]="true">
+        {{ lifecycleBadge().label }}
+      </app-badge>
+    </div>
+
+    <div class="od-header__badge-group">
+      <span class="od-header__badge-key">Payment</span>
+      <app-badge [variant]="paymentBadge().variant" [wrap]="true">
+        {{ paymentBadge().label }}
+      </app-badge>
+    </div>
+
+    <div class="od-header__badge-group">
+      <span class="od-header__badge-key">Inventory</span>
+      <app-badge
+        [variant]="
+          order().reconciliationStatus === 'INVENTORY_RECONCILIATION_REQUIRED' ||
+          order().inventoryStatus === 'FAILED'
+            ? 'warning'
+            : order().inventoryStatus === 'RESERVED' || order().inventoryStatus === 'CONFIRMED'
+              ? 'success'
+              : 'neutral'
+        "
+        [wrap]="true"
+      >
+        {{ inventoryLabel() }}
+      </app-badge>
+    </div>
+  </div>
+
+  @if (attentionNotice(); as notice) {
+    <p
+      class="od-header__notice"
+      [class]="'od-header__notice od-header__notice--' + notice.variant"
+      role="status"
+    >
+      <app-icon [name]="notice.variant === 'info' ? 'info' : 'alert'" size="xs" />
+      <span>{{ notice.message }}</span>
+    </p>
+  }
+</header>

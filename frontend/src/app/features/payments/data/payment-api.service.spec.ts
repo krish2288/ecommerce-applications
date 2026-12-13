@@ -128,6 +128,33 @@ describe('PaymentApiService', () => {
       expect(unavailable.status).toBe(503);
     }
 
+    // Generic 404 without PAYMENT_NOT_FOUND and malformed 200 payload must NOT be treated as 'not-found'
+    getMock
+      .mockReturnValueOnce(
+        throwError(
+          () =>
+            new ApiError({
+              kind: 'NOT_FOUND',
+              status: 404,
+              errorCode: null,
+              message: 'Gateway route not found',
+              fieldErrors: null,
+              requestId: null,
+              timestamp: null,
+              path: '/api/payments/order/95',
+              isNetworkError: false,
+            }),
+        ),
+      )
+      .mockReturnValueOnce(
+        of({ success: true, message: 'OK', data: { id: 0, orderId: 96 }, timestamp: '' }),
+      );
+
+    const route404 = await firstValueFrom(service.lookupPaymentByOrderId(95));
+    expect(route404.kind).toBe('unavailable');
+    const malformed200 = await firstValueFrom(service.lookupPaymentByOrderId(96));
+    expect(malformed200.kind).toBe('unavailable');
+
     expect(getMock).toHaveBeenNthCalledWith(1, '/payments/order/91');
   });
 

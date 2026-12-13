@@ -5,6 +5,7 @@ import { toCentsHalfUp } from '../../checkout/data/checkout-pricing.utils';
 import { PaymentHandoffCheckResult } from '../../checkout/data/order-submission.model';
 import { OrderSubmissionStore } from '../../checkout/data/order-submission.store';
 import { OrderApiService } from '../../orders/data/order-api.service';
+import { OrderCancellationService } from '../../orders/data/order-cancellation.service';
 import { OrderDto } from '../../orders/data/order.model';
 import { PaymentApiService } from './payment-api.service';
 import {
@@ -66,6 +67,7 @@ export class PaymentSubmissionStore {
   private readonly authStore = inject(AuthStore);
   private readonly orderApi = inject(OrderApiService);
   private readonly orderSubmissionStore = inject(OrderSubmissionStore);
+  private readonly cancellationService = inject(OrderCancellationService);
   private readonly paymentApi = inject(PaymentApiService);
   private readonly storage = inject(PaymentSubmissionStorage);
   private readonly reconciliation = inject(PaymentReconciliationService);
@@ -266,6 +268,17 @@ export class PaymentSubmissionStore {
         return;
       }
 
+      if (
+        this.cancellationService.isCancelling(orderId) ||
+        this.cancellationService.hasUnresolvedCancellation(sessionUserId, orderId)
+      ) {
+        this._submissionState.set('blocked');
+        this._statusMessage.set(
+          'Payment is locked while a cancellation attempt for this order is active or has an unconfirmed outcome. Refresh order status before taking further action.',
+        );
+        return;
+      }
+
       // Block if an unresolved attempt or marker already protects this (customerId, orderId)
       const existingAttempt =
         this._frozenAttempt()?.orderId === orderId &&
@@ -368,11 +381,41 @@ export class PaymentSubmissionStore {
         lastStatusMessage: null,
       };
 
-      // Fail closed before network dispatch if browser recovery storage cannot persist safely.
+      // Fail closed before network dispatch if browser recovery storage cannot persist safely
+      // or if a cancellation request started/remains unresolved in the interim.
+      if (
+        this.hasSessionDrifted(sessionUserId, sessionEpoch) ||
+        (this._routeOrderId() !== null && this._routeOrderId() !== orderId)
+      ) {
+        this._submissionState.set('blocked');
+        this._statusMessage.set('Session or order route changed before payment dispatch.');
+        return;
+      }
+      if (
+        this.cancellationService.isCancelling(orderId) ||
+        this.cancellationService.hasUnresolvedCancellation(sessionUserId, orderId)
+      ) {
+        this._submissionState.set('blocked');
+        this._statusMessage.set(
+          'Payment is locked while a cancellation attempt for this order is active or has an unconfirmed outcome. Refresh order status before taking further action.',
+        );
+        return;
+      }
       if (!this.storage.saveAttempt(attempt)) {
         this._submissionState.set('blocked');
         this._statusMessage.set(
           'Unable to store safe payment recovery data in this browser session. Payment was not submitted.',
+        );
+        return;
+      }
+
+      if (
+        this.cancellationService.isCancelling(orderId) ||
+        this.cancellationService.hasUnresolvedCancellation(sessionUserId, orderId)
+      ) {
+        this._submissionState.set('blocked');
+        this._statusMessage.set(
+          'Payment is locked while a cancellation attempt for this order is active or has an unconfirmed outcome. Refresh order status before resuming payment.',
         );
         return;
       }
@@ -399,6 +442,17 @@ export class PaymentSubmissionStore {
     try {
       if (!this.authStore.isAuthenticated() || sessionUserId === null) {
         this._submissionState.set('session-ended');
+        return;
+      }
+
+      if (
+        this.cancellationService.isCancelling(orderId) ||
+        this.cancellationService.hasUnresolvedCancellation(sessionUserId, orderId)
+      ) {
+        this._submissionState.set('blocked');
+        this._statusMessage.set(
+          'Payment is locked while a cancellation attempt for this order is active or has an unconfirmed outcome. Refresh order status before resuming payment.',
+        );
         return;
       }
 
@@ -459,6 +513,17 @@ export class PaymentSubmissionStore {
         toCentsHalfUp(view.order.finalAmount) !== toCentsHalfUp(attempt.request.amount)
       ) {
         this.reconcileLocalStateFromAuthoritative(view.order, handoff, lookup, sessionUserId);
+        return;
+      }
+
+      if (
+        this.cancellationService.isCancelling(orderId) ||
+        this.cancellationService.hasUnresolvedCancellation(sessionUserId, orderId)
+      ) {
+        this._submissionState.set('blocked');
+        this._statusMessage.set(
+          'Payment is locked while a cancellation attempt for this order is active or has an unconfirmed outcome. Refresh order status before resuming payment.',
+        );
         return;
       }
 
@@ -902,6 +967,18 @@ export class PaymentSubmissionStore {
         hasAttempt
           ? 'No completed payment record was found yet and no claim lock is active. You may resume your protected attempt safely or check status again.'
           : 'An earlier payment attempt for this order lacks local recovery data. Refresh payment status rather than initiating a replacement payment.',
+      );
+      return;
+    }
+
+    const hasCancelProtection =
+      this.cancellationService.isCancelling(order.id) ||
+      this.cancellationService.hasUnresolvedCancellation(userId, order.id);
+
+    if (hasCancelProtection && order.orderStatus !== 'CANCELLED') {
+      this._submissionState.set('blocked');
+      this._statusMessage.set(
+        'Payment is locked while a cancellation attempt for this order is active or has an unconfirmed outcome. Refresh order status in Order Details first.',
       );
       return;
     }

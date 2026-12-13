@@ -131,6 +131,12 @@ describe('order-status.utils', () => {
     expect(isSelfCancelEligible(makeOrder({ reconciliationStatus: 'INVENTORY_RECONCILIATION_REQUIRED' }), 7)).toBe(false);
     expect(isSelfCancelEligible(makeOrder({ reconciliationStatus: undefined }), 7)).toBe(false);
     expect(isSelfCancelEligible(makeOrder({ inventoryStatus: 'CONFIRMED' }), 7)).toBe(false);
+    expect(isSelfCancelEligible(makeOrder({ inventoryStatus: 'PARTIALLY_CONFIRMED' }), 7)).toBe(false);
+    expect(isSelfCancelEligible(makeOrder({ inventoryStatus: 'RELEASED' }), 7)).toBe(false);
+    expect(isSelfCancelEligible(makeOrder({ inventoryStatus: 'FAILED' }), 7)).toBe(false);
+    expect(isSelfCancelEligible(makeOrder({ inventoryStatus: 'PARTIALLY_RESERVED' }), 7)).toBe(false);
+    expect(isSelfCancelEligible(makeOrder({ inventoryStatus: 'PENDING' }), 7)).toBe(false);
+    expect(isSelfCancelEligible(makeOrder({ orderStatus: 'CONFIRMED', paymentStatus: 'PENDING' }), 7)).toBe(false);
   });
 
   it('enforces strict payment status allowlists and rejects missing checkout comparison baseline until confirmed', () => {

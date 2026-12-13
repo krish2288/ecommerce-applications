@@ -87,7 +87,7 @@
       @if (submissionState() === 'session-ended') {
         <a class="pay-proc__link" routerLink="/auth/login">Sign In Again</a>
       }
-      <a class="pay-proc__link" [routerLink]="['/checkout/order', order().id]">
+      <a class="pay-proc__link" [routerLink]="['/account/orders', order().id]">
         View Order Details
       </a>
     </div>

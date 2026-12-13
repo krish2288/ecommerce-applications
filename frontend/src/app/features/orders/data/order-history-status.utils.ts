@@ -195,8 +195,8 @@ export function resolveOrderHistoryAction(
 
   return {
     kind: 'status-only',
-    label: 'View Order Status',
-    route: ['/checkout/order', order.id],
+    label: 'View Order Details',
+    route: ['/account/orders', order.id],
     isPrimary: false,
   };
 }

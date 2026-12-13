@@ -115,6 +115,11 @@ describe('ToastService & ToastContainer', () => {
     dismissBtn.click();
     fixture.detectChanges();
     expect(service.count()).toBe(0);
+
+    service.warning('Cancellation unconfirmed', 'Retry status.', { dedupeKey: 'cancel-55' });
+    expect(service.count()).toBe(1);
+    service.dismissByDedupeKey('cancel-55');
+    expect(service.count()).toBe(0);
   });
 
   it('keeps LiveAnnouncer live region outside aria-hidden container during standard dialogs, nested Drawer+ConfirmDialog, and after modal closure', async () => {

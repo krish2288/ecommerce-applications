@@ -1,0 +1,201 @@
+.od-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: clamp(var(--sp-4), 3vw, var(--sp-6));
+}
+
+.od-timeline__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--sp-2);
+
+  p,
+  h2 {
+    margin: 0;
+  }
+}
+
+.od-timeline__eyebrow {
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  letter-spacing: var(--ls-eyebrow);
+}
+
+.od-timeline__title {
+  font-family: var(--font-display);
+  font-size: var(--fs-h3);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+  margin-top: 2px;
+}
+
+.od-timeline__terminal {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+
+  p {
+    margin: 0;
+  }
+
+  &--cancelled {
+    background-color: var(--bg-stone);
+    border: 1px solid var(--border-control);
+    color: var(--text-primary);
+  }
+
+  &--failed {
+    background-color: var(--status-error-bg);
+    border: 1px solid var(--status-error-border);
+    color: var(--status-error);
+  }
+
+  &--unrecognized {
+    background-color: var(--status-warning-bg);
+    border: 1px solid var(--status-warning-border);
+    color: var(--status-warning);
+  }
+}
+
+.od-timeline__terminal-title {
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.od-timeline__terminal-detail {
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+  margin-top: 2px;
+}
+
+.od-timeline__distinct-note {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 3px solid var(--accent-bronze);
+  background-color: var(--bg-stone);
+  font-size: var(--fs-body-sm);
+  line-height: 1.5;
+}
+
+.od-timeline__steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.od-timeline__step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: var(--sp-3);
+  align-items: start;
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-surface);
+
+  &--completed {
+    border-color: var(--status-success-border);
+
+    .od-timeline__marker {
+      color: var(--status-success);
+      background-color: var(--status-success-bg);
+      border-color: var(--status-success-border);
+    }
+
+    .od-timeline__state-pill {
+      color: var(--status-success);
+      background-color: var(--status-success-bg);
+    }
+  }
+
+  &--current {
+    border-color: var(--accent-bronze);
+    background-color: var(--bg-stone);
+
+    .od-timeline__marker,
+    .od-timeline__state-pill {
+      color: var(--accent-bronze);
+      background-color: var(--bg-surface);
+      border-color: var(--accent-bronze);
+    }
+
+    .od-timeline__state-pill {
+      border: 1px solid var(--accent-bronze);
+    }
+  }
+
+  &--upcoming,
+  &--cancelled,
+  &--failed,
+  &--unverified {
+    opacity: 0.85;
+  }
+}
+
+.od-timeline__marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  color: var(--text-muted);
+  background-color: var(--bg-stone);
+  border: 1px solid var(--border-default);
+}
+
+.od-timeline__body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+
+  p {
+    margin: 0;
+  }
+}
+
+.od-timeline__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.od-timeline__step-label {
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+}
+
+.od-timeline__state-pill {
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  color: var(--text-secondary);
+  background-color: var(--bg-stone);
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+}
+
+.od-timeline__meta,
+.od-timeline__note {
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.od-timeline__disclosure {
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border-default);
+}

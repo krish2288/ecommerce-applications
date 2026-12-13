@@ -1,0 +1,65 @@
+<section class="od-timeline surface-card" aria-labelledby="od-timeline-heading">
+  <div class="od-timeline__head">
+    <div>
+      <p class="od-timeline__eyebrow text-muted">ORDER LIFECYCLE TRACKING</p>
+      <h2 id="od-timeline-heading" class="od-timeline__title">
+        {{ evaluation().currentLabel }}
+      </h2>
+    </div>
+  </div>
+
+  @if (evaluation().terminalBranch; as branch) {
+    <div
+      class="od-timeline__terminal"
+      [class]="'od-timeline__terminal od-timeline__terminal--' + branch.kind"
+      role="status"
+    >
+      <app-icon [name]="branch.kind === 'cancelled' ? 'info' : 'alert'" size="sm" />
+      <div>
+        <p class="od-timeline__terminal-title">{{ branch.title }}</p>
+        <p class="od-timeline__terminal-detail">{{ branch.detail }}</p>
+      </div>
+    </div>
+  }
+
+  @if (evaluation().paymentDistinctNote; as note) {
+    <p class="od-timeline__distinct-note text-secondary">
+      {{ note }}
+    </p>
+  }
+
+  <ol class="od-timeline__steps" aria-label="Order lifecycle stages">
+    @for (step of evaluation().steps; track step.id) {
+      <li
+        class="od-timeline__step"
+        [class]="'od-timeline__step od-timeline__step--' + step.status"
+        [attr.aria-current]="step.status === 'current' ? 'step' : null"
+      >
+        <div class="od-timeline__marker" aria-hidden="true">
+          <app-icon [name]="stepIcon(step.status)" size="xs" />
+        </div>
+
+        <div class="od-timeline__body">
+          <div class="od-timeline__row">
+            <span class="od-timeline__step-label">{{ step.label }}</span>
+            <span class="od-timeline__state-pill">{{ stepStateLabel(step.status) }}</span>
+          </div>
+
+          @if (step.timestamp; as ts) {
+            <p class="od-timeline__meta text-secondary tabular-nums">
+              Recorded {{ ts | date: 'medium' }}
+            </p>
+          }
+
+          @if (step.note) {
+            <p class="od-timeline__note text-secondary">{{ step.note }}</p>
+          }
+        </div>
+      </li>
+    }
+  </ol>
+
+  <p class="od-timeline__disclosure text-muted">
+    {{ evaluation().trackingDisclosure }}
+  </p>
+</section>

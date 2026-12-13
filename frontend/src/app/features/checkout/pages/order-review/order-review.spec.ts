@@ -10,6 +10,7 @@ import { ToastService } from '../../../../shared/ui/toast/toast.service';
 import { CartStore } from '../../../cart/data/cart.store';
 import { OrderApiService } from '../../../orders/data/order-api.service';
 import { OrderDto } from '../../../orders/data/order.model';
+import { PaymentApiService } from '../../../payments/data/payment-api.service';
 import { OrderSubmissionStore } from '../../data/order-submission.store';
 import { OrderReviewPage } from './order-review';
 
@@ -100,6 +101,12 @@ describe('OrderReviewPage', () => {
             getMyOrders: vi.fn().mockReturnValue(of({ content: [], totalElements: 0 })),
           },
         },
+        {
+          provide: PaymentApiService,
+          useValue: {
+            lookupPaymentByOrderId: vi.fn().mockReturnValue(of({ kind: 'not-found' })),
+          },
+        },
         { provide: ConfirmDialogService, useValue: { confirm: confirmSpy } },
         { provide: ToastService, useValue: { info: vi.fn(), error: vi.fn() } },
       ],
@@ -109,18 +116,27 @@ describe('OrderReviewPage', () => {
     return { fixture, confirmSpy, cancelOrder, submissionStore: TestBed.inject(OrderSubmissionStore) };
   }
 
-  it('keeps Continue to Payment disabled while inventory is PENDING, enables when RESERVED, and confirms unpaid cancel', async () => {
-    const { fixture, confirmSpy, cancelOrder } = setup(makeOrder({ inventoryStatus: 'PENDING' }));
+  it('keeps Continue to Payment and Cancel Unpaid Order disabled while inventory is PENDING, enables when RESERVED, and confirms unpaid cancel', async () => {
+    const pendingSetup = setup(makeOrder({ inventoryStatus: 'PENDING' }));
+    await pendingSetup.fixture.whenStable();
+
+    const pendingEl = pendingSetup.fixture.nativeElement as HTMLElement;
+    expect(pendingEl.textContent).toContain('ORD-077');
+    expect(pendingEl.textContent).toContain('Confirming Inventory Reservation');
+    const pendingPayBtn = Array.from(
+      pendingEl.querySelectorAll('app-authoritative-order-summary button'),
+    ).find((b) => b.textContent?.includes('Continue to Payment')) as HTMLButtonElement;
+    expect(pendingPayBtn?.disabled).toBe(true);
+    const pendingCancelBtn = Array.from(pendingEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Cancel Unpaid Order'),
+    );
+    expect(pendingCancelBtn).toBeFalsy();
+
+    TestBed.resetTestingModule();
+    const { fixture, confirmSpy, cancelOrder } = setup(makeOrder({ inventoryStatus: 'RESERVED' }));
     await fixture.whenStable();
 
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('ORD-077');
-    expect(el.textContent).toContain('Confirming Inventory Reservation');
-    const payBtn = Array.from(el.querySelectorAll('app-authoritative-order-summary button')).find(
-      (b) => b.textContent?.includes('Continue to Payment'),
-    ) as HTMLButtonElement;
-    expect(payBtn?.disabled).toBe(true);
-
     const cancelBtn = Array.from(el.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Cancel Unpaid Order'),
     ) as HTMLButtonElement;
