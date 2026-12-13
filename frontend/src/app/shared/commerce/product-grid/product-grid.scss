@@ -1,0 +1,28 @@
+@use '../../../../styles/abstracts/mixins' as mx;
+
+.product-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-4);
+
+  @media (min-width: 375px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @include mx.respond-above('md') {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-5);
+  }
+
+  @include mx.respond-above('lg') {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--sp-6);
+  }
+}
+
+.product-grid__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+}

@@ -1,0 +1,18 @@
+<div
+  class="product-image-frame"
+  [class.product-image-frame--dark]="darkSurface()"
+  [class.product-image-frame--fallback]="isShowingFallback()"
+  [style.aspect-ratio]="aspectRatio()"
+>
+  <img
+    class="product-image-frame__img"
+    [src]="resolvedSrc()"
+    [alt]="alt()"
+    width="1200"
+    height="896"
+    [attr.loading]="loading()"
+    [attr.fetchpriority]="fetchPriority()"
+    decoding="async"
+    (error)="onImageError()"
+  />
+</div>

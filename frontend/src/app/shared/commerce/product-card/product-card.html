@@ -1,0 +1,43 @@
+<article class="product-card" [class.product-card--compact]="layout() === 'compact'">
+  <a
+    class="product-card__anchor"
+    [routerLink]="['/products', product().id]"
+    [attr.aria-label]="accessibleLabel()"
+  >
+    <div class="product-card__media-wrap">
+      <app-product-image
+        [src]="media().src"
+        [alt]="product().name"
+        aspectRatio="4 / 3"
+      />
+      @if (layout() === 'vertical' && hasDiscount()) {
+        <span class="product-card__discount tabular-nums" aria-hidden="true">
+          {{ discountLabel() }}
+        </span>
+      }
+    </div>
+
+    <div class="product-card__body">
+      <div class="product-card__meta">
+        @if (product().brand) {
+          <span class="product-card__brand">{{ product().brand }}</span>
+        }
+        @if (layout() === 'vertical' && product().categoryName) {
+          <span class="product-card__category text-muted">{{ product().categoryName }}</span>
+        }
+      </div>
+
+      <h3 class="product-card__title">{{ product().name }}</h3>
+
+      <div class="product-card__price">
+        <app-price-display
+          [price]="product().price"
+          [finalPrice]="product().finalPrice"
+          [discountPercentage]="product().discountPercentage"
+          [size]="layout() === 'compact' ? 'sm' : 'md'"
+          [showBadge]="layout() === 'compact'"
+        />
+      </div>
+    </div>
+  </a>
+</article>

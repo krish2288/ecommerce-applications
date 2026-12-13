@@ -1,0 +1,31 @@
+@if (status() === 'loading' && products().length === 0) {
+  <div class="product-grid" aria-busy="true" aria-label="Loading products">
+    @for (item of skeletonPlaceholders(); track item) {
+      <div class="product-grid__skeleton surface-card">
+        <app-skeleton width="100%" height="180px" />
+        <app-skeleton width="42%" height="14px" />
+        <app-skeleton width="85%" height="18px" />
+        <app-skeleton width="35%" height="18px" />
+      </div>
+    }
+  </div>
+} @else if (status() === 'error' && products().length === 0) {
+  <app-error-state
+    title="Catalog temporarily unavailable"
+    [message]="errorMessage() ?? 'Unable to load catalog items right now.'"
+    retryLabel="Try Again"
+    (retry)="retry.emit()"
+  />
+} @else if (products().length === 0) {
+  <app-empty-state
+    icon="search"
+    [title]="emptyTitle()"
+    [description]="emptyDescription()"
+  />
+} @else {
+  <div class="product-grid">
+    @for (product of products(); track product.id) {
+      <app-product-card [product]="product" />
+    }
+  </div>
+}

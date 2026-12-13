@@ -1,0 +1,115 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.editorial {
+  padding-block: clamp(var(--sp-10), 5vw, var(--sp-14));
+  background-color: var(--bg-canvas);
+}
+
+.editorial__header {
+  margin-bottom: var(--sp-6);
+}
+
+.editorial__eyebrow {
+  margin: 0 0 var(--sp-1);
+}
+
+.editorial__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-page-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-page-title);
+  color: var(--text-primary);
+}
+
+.editorial__grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-6);
+  align-items: stretch;
+
+  @include mx.respond-above('lg') {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: var(--sp-8);
+  }
+}
+
+.editorial__feature {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--sp-6);
+  padding: clamp(var(--sp-6), 4vw, var(--sp-10));
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-stone);
+}
+
+.editorial__feature-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.editorial__feature-label {
+  margin: 0;
+  font-size: var(--fs-eyebrow);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--ls-eyebrow);
+  color: var(--accent-bronze);
+}
+
+.editorial__feature-heading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.25rem, 2.2vw, 1.75rem);
+  font-weight: var(--fw-semibold);
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.editorial__feature-copy {
+  margin: 0;
+  max-width: 48ch;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--text-secondary);
+}
+
+.editorial__feature-footer {
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border-default);
+}
+
+.editorial__cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 var(--sp-5);
+  border: 1px solid var(--cta-primary-bg);
+  border-radius: var(--radius-md);
+  background-color: var(--cta-primary-bg);
+  color: var(--cta-primary-text);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+  transition: background-color var(--dur-fast) var(--ease-standard);
+
+  &:hover {
+    background-color: var(--cta-primary-bg-hover);
+  }
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+}
+
+.editorial__list,
+.editorial__skeletons {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}

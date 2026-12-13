@@ -1,0 +1,23 @@
+<section class="home-section js-featured-section" aria-labelledby="featured-heading">
+  <div class="container">
+    <header class="section-header">
+      <div>
+        <p class="type-eyebrow section-header__eyebrow">HIGHEST RATED CATALOG</p>
+        <h2 id="featured-heading" class="section-header__title">Top-Rated Selection</h2>
+      </div>
+      <a class="section-header__link" routerLink="/catalog">View All Products</a>
+    </header>
+
+    <div class="js-featured-grid">
+      <app-product-grid
+        [products]="homeCatalog.featuredProducts()"
+        [status]="homeCatalog.topRatedStatus()"
+        [errorMessage]="homeCatalog.topRatedError()"
+        [skeletonCount]="4"
+        emptyTitle="No top-rated products yet"
+        emptyDescription="Top-rated catalog items will appear here once published."
+        (retry)="homeCatalog.loadTopRated(true)"
+      />
+    </div>
+  </div>
+</section>

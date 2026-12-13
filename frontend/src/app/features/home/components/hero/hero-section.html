@@ -1,0 +1,38 @@
+<section class="hero" aria-labelledby="hero-heading">
+  <div class="container hero__grid">
+    <div class="hero__copy">
+      <p class="hero__eyebrow js-hero-eyebrow">CURATED MULTI-CATEGORY STORE</p>
+      <h1 id="hero-heading" class="hero__title js-hero-title">
+        Beyond the Ordinary Everyday
+      </h1>
+      <p class="hero__subtitle js-hero-subtitle">
+        Technology, living essentials, and workspace objects presented with server-verified catalog pricing.
+      </p>
+      <div class="hero__actions js-hero-actions">
+        <a class="hero__btn hero__btn--primary" routerLink="/catalog">
+          Shop Catalog
+        </a>
+        <a
+          class="hero__btn hero__btn--secondary"
+          href="#categories"
+          (click)="scrollToCategories($event)"
+        >
+          Browse Categories
+        </a>
+      </div>
+    </div>
+
+    <div class="hero__media">
+      <img
+        class="hero__img js-hero-img"
+        src="/images/home/hero-slate-audio.jpg"
+        alt="Matte black wireless over-ear headphones and minimalist smartwatch resting on dark slate"
+        width="1200"
+        height="896"
+        loading="eager"
+        fetchpriority="high"
+        decoding="async"
+      />
+    </div>
+  </div>
+</section>

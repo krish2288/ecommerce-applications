@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none" role="img" aria-label="BREVIK architectural emblem">
+  <rect width="36" height="36" rx="6" fill="#0B0D10" />
+  <rect x="7" y="7" width="22" height="22" rx="3" stroke="#F7F6F3" stroke-width="1.75" />
+  <path d="M18 7V29M7 18H29" stroke="#F7F6F3" stroke-width="1.5" />
+  <circle cx="23.5" cy="12.5" r="2.25" fill="#D5B17A" />
+</svg>

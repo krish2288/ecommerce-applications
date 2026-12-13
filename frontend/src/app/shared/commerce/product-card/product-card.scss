@@ -1,0 +1,120 @@
+@use '../../../../styles/abstracts/mixins' as mx;
+
+.product-card {
+  height: 100%;
+}
+
+.product-card__anchor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: var(--sp-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  text-decoration: none;
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard);
+
+  &:hover {
+    border-color: var(--border-focus);
+  }
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+}
+
+:host ::ng-deep .product-card__anchor:hover .product-image-frame__img {
+  transform: scale(1.03);
+}
+
+.product-card--compact .product-card__anchor {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3);
+}
+
+.product-card__media-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.product-card__discount {
+  position: absolute;
+  top: var(--sp-2);
+  left: var(--sp-2);
+  padding: 2px 7px;
+  border: 1px solid var(--accent-bronze);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+  color: var(--accent-bronze);
+  font-size: 0.6875rem;
+  font-weight: var(--fw-semibold);
+  line-height: 1.3;
+}
+
+.product-card__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding-top: var(--sp-4);
+}
+
+.product-card--compact .product-card__body {
+  padding-top: 0;
+  min-width: 0;
+}
+
+.product-card__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 18px;
+}
+
+.product-card__brand {
+  font-size: var(--fs-eyebrow);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.product-card__category {
+  font-size: var(--fs-label);
+}
+
+.product-card__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-body-lg);
+  font-weight: var(--fw-semibold);
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.product-card--compact .product-card__title {
+  font-size: var(--fs-body);
+}
+
+.product-card__price {
+  margin-top: auto;
+  padding-top: var(--sp-3);
+}
+
+.product-card--compact .product-card__price {
+  padding-top: var(--sp-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :host ::ng-deep .product-card__anchor:hover .product-image-frame__img {
+    transform: none;
+  }
+}

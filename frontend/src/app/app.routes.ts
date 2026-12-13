@@ -5,9 +5,6 @@ import { authGuard } from './core/guards/auth.guard';
 import { guestGuard } from './core/guards/guest.guard';
 import { RouteStatusData } from './features/system/route-status/route-status';
 
-const loadFoundation = () =>
-  import('./features/foundation/foundation').then((m) => m.Foundation);
-
 const loadRouteStatus = () =>
   import('./features/system/route-status/route-status').then((m) => m.RouteStatus);
 
@@ -77,8 +74,24 @@ export const routes: Routes = [
     children: [
       {
         path: '',
-        loadComponent: loadFoundation,
-        title: 'BREVIK — Architectural Commerce',
+        loadComponent: () =>
+          import('./features/home/pages/home/home').then((m) => m.HomePage),
+        title: 'BREVIK — Curated Multi-Category Store',
+      },
+      {
+        path: 'products/:id',
+        loadComponent: loadRouteStatus,
+        title: 'Product Details — BREVIK',
+        data: {
+          kind: 'upcoming',
+          eyebrow: 'PRODUCT DETAILS',
+          title: 'Product Detail Page',
+          description:
+            'Full product specifications, inventory status, and add-to-bag actions are scheduled for Phase 9.7.',
+          scheduledPhase: 'Phase 9.7',
+          primaryActionLabel: 'Return to Storefront Home',
+          primaryActionRoute: '/',
+        } satisfies RouteStatusData,
       },
       {
         path: 'catalog',

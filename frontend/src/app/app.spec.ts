@@ -59,6 +59,22 @@ describe('App', () => {
                   timestamp: '',
                 });
               }
+              if (endpoint === '/products') {
+                return of({
+                  success: true,
+                  message: 'OK',
+                  data: {
+                    content: [],
+                    pageNumber: 0,
+                    pageSize: 8,
+                    totalElements: 0,
+                    totalPages: 0,
+                    last: true,
+                    first: true,
+                  },
+                  timestamp: '',
+                });
+              }
               return of({ success: true, message: 'OK', data: [], timestamp: '' });
             }),
           },
@@ -87,7 +103,15 @@ describe('App', () => {
 
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('app-storefront-layout')).toBeTruthy();
-    expect(compiled.querySelector('h1')?.textContent?.trim()).toBe('BREVIK');
+    expect(compiled.querySelector('app-home-page')).toBeTruthy();
+    expect(compiled.querySelector('h1')?.textContent?.trim()).toBe('Beyond the Ordinary Everyday');
+
+    // Canonical /products/:id renders honest upcoming RouteStatus inside StorefrontLayout
+    await router.navigateByUrl('/products/5');
+    await fixture.whenStable();
+    expect(router.url).toBe('/products/5');
+    expect(compiled.querySelector('app-storefront-layout')).toBeTruthy();
+    expect(compiled.querySelector('app-route-status')).toBeTruthy();
 
     // Anonymous /account/profile redirects to /auth/login?returnUrl=%2Faccount%2Fprofile
     await router.navigateByUrl('/account/profile');

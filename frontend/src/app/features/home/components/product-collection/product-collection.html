@@ -1,0 +1,21 @@
+<section class="home-section" aria-labelledby="collection-heading">
+  <div class="container">
+    <header class="section-header">
+      <div>
+        <p class="type-eyebrow section-header__eyebrow">CATALOG RELEASES</p>
+        <h2 id="collection-heading" class="section-header__title">Latest Catalog Additions</h2>
+      </div>
+      <a class="section-header__link" routerLink="/catalog">Browse Full Catalog</a>
+    </header>
+
+    <app-product-grid
+      [products]="homeCatalog.collectionProducts()"
+      [status]="homeCatalog.catalogStatus()"
+      [errorMessage]="homeCatalog.catalogError()"
+      [skeletonCount]="4"
+      emptyTitle="Catalog additions unavailable"
+      emptyDescription="Additional active catalog products will appear here once published."
+      (retry)="homeCatalog.loadCatalogPage(true)"
+    />
+  </div>
+</section>

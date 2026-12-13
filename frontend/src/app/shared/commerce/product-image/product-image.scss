@@ -1,0 +1,26 @@
+.product-image-frame {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-stone);
+}
+
+.product-image-frame--dark {
+  background-color: var(--bg-obsidian);
+}
+
+.product-image-frame__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  transition: transform var(--dur-standard) var(--ease-standard);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .product-image-frame__img {
+    transition: none;
+  }
+}

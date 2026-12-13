@@ -1,0 +1,49 @@
+<section class="spotlight js-spotlight-section" aria-labelledby="spotlight-heading">
+  <div class="spotlight__grid container">
+    <div class="spotlight__media">
+      <img
+        class="spotlight__img js-spotlight-img"
+        src="/images/home/spotlight-keyboard.jpg"
+        alt="Macro hardware photograph of custom anodized mechanical keyboard frame"
+        width="1200"
+        height="896"
+        loading="lazy"
+        decoding="async"
+      />
+    </div>
+
+    <div class="spotlight__copy js-spotlight-copy">
+      <p class="spotlight__eyebrow">WORKSPACE SPOTLIGHT</p>
+
+      @if (spotlight(); as product) {
+        <h2 id="spotlight-heading" class="spotlight__title">{{ product.name }}</h2>
+        @if (product.brand) {
+          <p class="spotlight__brand">{{ product.brand }} · SKU {{ product.sku }}</p>
+        }
+        @if (product.description) {
+          <p class="spotlight__desc">{{ product.description }}</p>
+        }
+        <div class="spotlight__cta-wrap">
+          <a
+            class="spotlight__cta tabular-nums"
+            [routerLink]="productRoute()"
+          >
+            Inspect Product — {{ product.finalPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+          </a>
+        </div>
+      } @else {
+        <h2 id="spotlight-heading" class="spotlight__title">
+          Tactile Precision for Focused Workspaces
+        </h2>
+        <p class="spotlight__desc">
+          Architectural desk hardware, mechanical input tools, and electronics curated for clarity and daily durability.
+        </p>
+        <div class="spotlight__cta-wrap">
+          <a class="spotlight__cta" routerLink="/catalog">
+            Browse Workspace Hardware
+          </a>
+        </div>
+      }
+    </div>
+  </div>
+</section>
