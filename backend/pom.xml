@@ -32,6 +32,7 @@
         <spring-kafka.version>3.1.4</spring-kafka.version>
         <jjwt.version>0.12.5</jjwt.version>
         <mapstruct.version>1.5.5.Final</mapstruct.version>
+        <test.excluded.groups>mysql-concurrency</test.excluded.groups>
     </properties>
 
     <modules>
@@ -102,6 +103,13 @@
                 <plugin>
                     <groupId>org.springframework.boot</groupId>
                     <artifactId>spring-boot-maven-plugin</artifactId>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <configuration>
+                        <excludedGroups>${test.excluded.groups}</excludedGroups>
+                    </configuration>
                 </plugin>
             </plugins>
         </pluginManagement>

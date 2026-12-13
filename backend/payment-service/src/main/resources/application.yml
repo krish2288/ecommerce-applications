@@ -55,6 +55,15 @@ spring:
 jwt:
   secret: ${JWT_SECRET}
 
+internal:
+  service:
+    secret: ${INTERNAL_SERVICE_SECRET:}
+
+app:
+  outbox:
+    scheduling-enabled: ${OUTBOX_SCHEDULING_ENABLED:true}
+    retry-delay-ms: ${OUTBOX_RETRY_DELAY_MS:5000}
+
 services:
   order:
     url: ${ORDER_SERVICE_URL:http://localhost:8084}

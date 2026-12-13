@@ -60,6 +60,10 @@ public class InventoryEventConsumer {
             }
             case "INVENTORY_RELEASED" -> orderService.handleInventoryReleased(orderId, productId);
             case "INVENTORY_DEDUCTED" -> orderService.handleInventoryDeducted(orderId, productId);
+            case "INVENTORY_DEDUCTION_FAILED" -> {
+                String reason = textOrNull(event, "reason");
+                orderService.handleInventoryDeductionFailed(orderId, productId, reason);
+            }
             default -> logger.debug("Ignoring unsupported inventory eventType={}", eventType);
         }
 

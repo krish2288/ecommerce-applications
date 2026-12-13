@@ -26,12 +26,33 @@ export const ORDER_INVENTORY_STATUS_VALUES = [
   'PENDING',
   'RESERVED',
   'PARTIALLY_RESERVED',
+  'PARTIALLY_CONFIRMED',
+  'CONFIRMED',
   'FAILED',
   'RELEASED',
 ] as const;
 
 export type KnownOrderInventoryStatus = (typeof ORDER_INVENTORY_STATUS_VALUES)[number];
 export type OrderInventoryStatus = KnownOrderInventoryStatus | (string & {});
+
+export const ORDER_PAYMENT_CLAIM_STATUS_VALUES = [
+  'NONE',
+  'ACTIVE',
+  'COMPLETED',
+  'FAILED',
+  'UNKNOWN',
+] as const;
+
+export type KnownOrderPaymentClaimStatus = (typeof ORDER_PAYMENT_CLAIM_STATUS_VALUES)[number];
+export type OrderPaymentClaimStatus = KnownOrderPaymentClaimStatus | (string & {});
+
+export const ORDER_RECONCILIATION_STATUS_VALUES = [
+  'NONE',
+  'INVENTORY_RECONCILIATION_REQUIRED',
+] as const;
+
+export type KnownOrderReconciliationStatus = (typeof ORDER_RECONCILIATION_STATUS_VALUES)[number];
+export type OrderReconciliationStatus = KnownOrderReconciliationStatus | (string & {});
 
 export const ORDER_ITEM_RESERVATION_STATUS_VALUES = [
   'PENDING',
@@ -75,7 +96,9 @@ export interface OrderDto {
   readonly finalAmount: number;
   readonly orderStatus: OrderStatus;
   readonly paymentStatus: OrderPaymentStatus;
+  readonly paymentClaimStatus?: OrderPaymentClaimStatus;
   readonly inventoryStatus: OrderInventoryStatus;
+  readonly reconciliationStatus?: OrderReconciliationStatus;
   readonly shippingAddress: string;
   readonly failureReason: string | null;
   readonly items: readonly OrderItemDto[];
@@ -100,6 +123,18 @@ export function isKnownOrderItemReservationStatus(
   return (ORDER_ITEM_RESERVATION_STATUS_VALUES as readonly string[]).includes(value);
 }
 
+export function isKnownOrderPaymentClaimStatus(
+  value: string,
+): value is KnownOrderPaymentClaimStatus {
+  return (ORDER_PAYMENT_CLAIM_STATUS_VALUES as readonly string[]).includes(value);
+}
+
+export function isKnownOrderReconciliationStatus(
+  value: string,
+): value is KnownOrderReconciliationStatus {
+  return (ORDER_RECONCILIATION_STATUS_VALUES as readonly string[]).includes(value);
+}
+
 /**
  * Verified backend allowlists for pre-payment and unpaid customer self-cancellation
  * derived from `PaymentService.validateOrderEligibility` and `Order.java`.
@@ -107,7 +142,6 @@ export function isKnownOrderItemReservationStatus(
 export const PAYMENT_ELIGIBLE_ORDER_STATUSES: ReadonlySet<OrderStatus> = new Set(['PENDING']);
 export const PAYMENT_ELIGIBLE_PAYMENT_STATUSES: ReadonlySet<OrderPaymentStatus> = new Set([
   'PENDING',
-  'FAILED',
 ]);
 export const PAYMENT_ELIGIBLE_INVENTORY_STATUSES: ReadonlySet<OrderInventoryStatus> = new Set([
   'RESERVED',

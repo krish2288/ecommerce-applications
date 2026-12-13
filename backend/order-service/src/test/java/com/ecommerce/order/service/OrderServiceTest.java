@@ -311,7 +311,7 @@ class OrderServiceTest {
 
     @Test
     void getAndCancelOrder_enforceOwnershipAndStateMachine() {
-        Order order = sampleOrder(100L, 10L, Order.OrderStatus.CONFIRMED, Order.InventoryStatus.RESERVED);
+        Order order = sampleOrder(100L, 10L, Order.OrderStatus.PENDING, Order.InventoryStatus.RESERVED);
         when(orderRepository.findWithItemsById(100L)).thenReturn(Optional.of(order));
         when(orderRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(order));
 
@@ -324,11 +324,82 @@ class OrderServiceTest {
         // Admin can read
         assertThat(orderService.getOrderById(100L, adminUser).getOrderNumber()).isEqualTo("ORD-100");
 
-        // Owner can cancel CONFIRMED order -> releases reserved items
+        // Owner can cancel unpaid PENDING order -> releases reserved items
         OrderDTO cancelled = orderService.cancelOrder(100L, customerUser);
         assertThat(cancelled.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
         assertThat(cancelled.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RELEASED);
-        verify(orderEventProducer).publishOrderCancelled(100L, "ORD-100", 10L, 1L, 2);
+        verify(orderEventProducer, times(1)).publishOrderCancelled(100L, "ORD-100", 10L, 1L, 2);
+
+        // Cancelling an already CANCELLED order is idempotent and does not publish duplicate releases
+        OrderDTO idempotentCancel = orderService.cancelOrder(100L, customerUser);
+        assertThat(idempotentCancel.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
+        verify(orderEventProducer, times(1)).publishOrderCancelled(100L, "ORD-100", 10L, 1L, 2);
+    }
+
+    @Test
+    void cancellationProtection_blocksPaidActiveUnknownAndConsumedOrdersAcrossCustomerAndAdmin() {
+        Order activeClaimOrder = sampleOrder(201L, 10L, Order.OrderStatus.PENDING, Order.InventoryStatus.RESERVED);
+        activeClaimOrder.setPaymentClaimStatus(Order.PaymentClaimStatus.ACTIVE);
+        activeClaimOrder.setPaymentClaimAttemptId("TXN-ACTIVE-1");
+        when(orderRepository.findByIdForUpdate(201L)).thenReturn(Optional.of(activeClaimOrder));
+
+        assertThatThrownBy(() -> orderService.cancelOrder(201L, customerUser))
+                .isInstanceOf(OrderStateException.class)
+                .hasMessageContaining("payment attempt is active");
+        assertThatThrownBy(() -> orderService.cancelOrder(201L, adminUser))
+                .isInstanceOf(OrderStateException.class);
+        assertThatThrownBy(() -> orderService.updateOrderStatus(201L, Order.OrderStatus.CANCELLED))
+                .isInstanceOf(OrderStateException.class);
+
+        Order unknownOrder = sampleOrder(202L, 10L, Order.OrderStatus.PENDING, Order.InventoryStatus.RESERVED);
+        unknownOrder.setPaymentClaimStatus(Order.PaymentClaimStatus.UNKNOWN);
+        unknownOrder.setPaymentClaimAttemptId("TXN-UNK-1");
+        when(orderRepository.findByIdForUpdate(202L)).thenReturn(Optional.of(unknownOrder));
+
+        assertThatThrownBy(() -> orderService.cancelOrder(202L, customerUser))
+                .isInstanceOf(OrderStateException.class)
+                .hasMessageContaining("outcome is unconfirmed");
+
+        Order paidOrder = sampleOrder(203L, 10L, Order.OrderStatus.CONFIRMED, Order.InventoryStatus.RESERVED);
+        paidOrder.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+        paidOrder.setPaymentClaimStatus(Order.PaymentClaimStatus.COMPLETED);
+        when(orderRepository.findByIdForUpdate(203L)).thenReturn(Optional.of(paidOrder));
+
+        assertThatThrownBy(() -> orderService.cancelOrder(203L, customerUser))
+                .isInstanceOf(OrderStateException.class)
+                .hasMessageContaining("Paid orders cannot be cancelled");
+        assertThatThrownBy(() -> orderService.updateOrderStatus(203L, Order.OrderStatus.CANCELLED))
+                .isInstanceOf(OrderStateException.class)
+                .hasMessageContaining("Paid orders cannot be cancelled");
+
+        verify(orderEventProducer, never()).publishOrderCancelled(anyLong(), any(), anyLong(), anyLong(), anyInt());
+    }
+
+    @Test
+    void acquirePaymentClaim_enforcesEligibilityOwnershipIdempotencyAndConflict() {
+        Order order = sampleOrder(301L, 10L, Order.OrderStatus.PENDING, Order.InventoryStatus.RESERVED);
+        when(orderRepository.findByIdForUpdate(301L)).thenReturn(Optional.of(order));
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThatThrownBy(() -> orderService.acquirePaymentClaim(301L, 999L, "TXN-1", new BigDecimal("118.00")))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> orderService.acquirePaymentClaim(301L, 10L, "TXN-1", new BigDecimal("50.00")))
+                .isInstanceOf(InvalidRequestException.class);
+
+        OrderDTO.PaymentClaimSummaryDTO first =
+                orderService.acquirePaymentClaim(301L, 10L, "TXN-1", new BigDecimal("118.00"));
+        assertThat(first.getPaymentClaimStatus()).isEqualTo("ACTIVE");
+        assertThat(first.getPaymentClaimAttemptId()).isEqualTo("TXN-1");
+
+        // Same attempt ID replay is idempotent
+        OrderDTO.PaymentClaimSummaryDTO replay =
+                orderService.acquirePaymentClaim(301L, 10L, "TXN-1", new BigDecimal("118.00"));
+        assertThat(replay.getPaymentClaimAttemptId()).isEqualTo("TXN-1");
+
+        // Conflicting attempt ID fails cleanly
+        assertThatThrownBy(() -> orderService.acquirePaymentClaim(301L, 10L, "TXN-2", new BigDecimal("118.00")))
+                .isInstanceOf(OrderStateException.class)
+                .hasMessageContaining("Another payment attempt is already active");
     }
 
     @Test

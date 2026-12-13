@@ -199,4 +199,24 @@ class InventoryServiceTest {
         assertEquals(20, testInventory.getAvailableQuantity());
         assertEquals(2, testInventory.getReservedQuantity());
     }
+
+    @Test
+    @DisplayName("Deduct or release rejects reservations owned by another order or product")
+    void deductOrRelease_WrongOrderOwnership_ThrowsMismatch() {
+        InventoryReservation foreignReservation = new InventoryReservation("order-999-product-1", 999L, 1L, 2);
+        foreignReservation.setStatus(InventoryReservation.ReservationStatus.RESERVED);
+        testInventory.setAvailableQuantity(18);
+        testInventory.setReservedQuantity(2);
+
+        when(inventoryRepository.findByProductIdForUpdate(1L)).thenReturn(Optional.of(testInventory));
+        when(reservationRepository.findByReservationKeyForUpdate("custom-foreign-key"))
+                .thenReturn(Optional.of(foreignReservation));
+
+        assertThrows(InvalidReservationStateException.class,
+                () -> inventoryService.deductInventory(1L, 2, 300L, "custom-foreign-key"));
+        assertThrows(InvalidReservationStateException.class,
+                () -> inventoryService.releaseInventory(1L, 2, 300L, "custom-foreign-key"));
+        assertEquals(18, testInventory.getAvailableQuantity());
+        assertEquals(2, testInventory.getReservedQuantity());
+    }
 }

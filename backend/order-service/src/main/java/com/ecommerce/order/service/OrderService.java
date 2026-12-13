@@ -9,6 +9,7 @@ import com.ecommerce.order.entity.Cart;
 import com.ecommerce.order.entity.CartItem;
 import com.ecommerce.order.entity.Order;
 import com.ecommerce.order.entity.OrderItem;
+import com.ecommerce.order.entity.OrderOutboxEvent;
 import com.ecommerce.order.event.OrderEventProducer;
 import com.ecommerce.order.exception.InsufficientInventoryException;
 import com.ecommerce.order.exception.InvalidRequestException;
@@ -21,6 +22,7 @@ import com.ecommerce.order.repository.OrderRepository;
 import com.ecommerce.order.security.AuthenticatedUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -37,6 +39,7 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -74,9 +77,9 @@ public class OrderService {
         transitions.put(Order.OrderStatus.PENDING,
                 EnumSet.of(Order.OrderStatus.CONFIRMED, Order.OrderStatus.CANCELLED, Order.OrderStatus.FAILED));
         transitions.put(Order.OrderStatus.CONFIRMED,
-                EnumSet.of(Order.OrderStatus.PROCESSING, Order.OrderStatus.CANCELLED));
+                EnumSet.of(Order.OrderStatus.PROCESSING));
         transitions.put(Order.OrderStatus.PROCESSING,
-                EnumSet.of(Order.OrderStatus.SHIPPED, Order.OrderStatus.CANCELLED));
+                EnumSet.of(Order.OrderStatus.SHIPPED));
         transitions.put(Order.OrderStatus.SHIPPED,
                 EnumSet.of(Order.OrderStatus.OUT_FOR_DELIVERY));
         transitions.put(Order.OrderStatus.OUT_FOR_DELIVERY,
@@ -93,6 +96,7 @@ public class OrderService {
     private final CatalogClient catalogClient;
     private final InventoryClient inventoryClient;
     private final OrderEventProducer orderEventProducer;
+    private final OrderOutboxService orderOutboxService;
     private final TransactionTemplate transactionTemplate;
     private final TransactionTemplate requiresNewTransactionTemplate;
 
@@ -104,12 +108,27 @@ public class OrderService {
             InventoryClient inventoryClient,
             OrderEventProducer orderEventProducer,
             PlatformTransactionManager transactionManager) {
+        this(orderRepository, orderItemRepository, cartRepository, catalogClient,
+                inventoryClient, orderEventProducer, null, transactionManager);
+    }
+
+    @Autowired
+    public OrderService(
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            CartRepository cartRepository,
+            CatalogClient catalogClient,
+            InventoryClient inventoryClient,
+            OrderEventProducer orderEventProducer,
+            OrderOutboxService orderOutboxService,
+            PlatformTransactionManager transactionManager) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.cartRepository = cartRepository;
         this.catalogClient = catalogClient;
         this.inventoryClient = inventoryClient;
         this.orderEventProducer = orderEventProducer;
+        this.orderOutboxService = orderOutboxService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewTransactionTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewTransactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -473,6 +492,126 @@ public class OrderService {
         return stats;
     }
 
+    // ===================== Authoritative Payment Claim Coordination =====================
+
+    @Transactional
+    public OrderDTO.PaymentClaimSummaryDTO acquirePaymentClaim(
+            Long orderId,
+            Long customerId,
+            String attemptId,
+            BigDecimal expectedAmount) {
+        String normalizedAttempt = attemptId != null ? attemptId.trim() : null;
+        if (normalizedAttempt == null || normalizedAttempt.isEmpty()) {
+            throw new InvalidRequestException("Attempt identifier is required", "INVALID_ATTEMPT_ID");
+        }
+
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId, "ORDER_NOT_FOUND"));
+
+        if (customerId == null || customerId < 1 || !order.getCustomerId().equals(customerId)) {
+            throw new AccessDeniedException("You are not authorized to acquire a payment claim for this order");
+        }
+
+        if (order.getOrderStatus() == Order.OrderStatus.CANCELLED) {
+            throw new OrderStateException("Cannot acquire payment claim for a cancelled order", "ORDER_CANCELLED");
+        }
+        if (order.getOrderStatus() == Order.OrderStatus.FAILED) {
+            throw new OrderStateException("Cannot acquire payment claim for a failed order", "ORDER_FAILED");
+        }
+        if (order.getOrderStatus() != Order.OrderStatus.PENDING) {
+            throw new OrderStateException(
+                    "Order is not eligible for payment in status: " + order.getOrderStatus(),
+                    "ORDER_NOT_ELIGIBLE");
+        }
+        if (order.getFinalAmount() == null || order.getFinalAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ServiceUnavailableException("Order payable total is invalid", "INVALID_ORDER_TOTAL");
+        }
+        BigDecimal authoritativeTotal = order.getFinalAmount().setScale(2, RoundingMode.HALF_UP);
+        if (expectedAmount != null && expectedAmount.setScale(2, RoundingMode.HALF_UP).compareTo(authoritativeTotal) != 0) {
+            throw new InvalidRequestException(
+                    "Claim amount (" + expectedAmount + ") does not match authoritative order total (" + authoritativeTotal + ")",
+                    "AMOUNT_MISMATCH");
+        }
+        if (order.getInventoryStatus() != Order.InventoryStatus.RESERVED) {
+            throw new OrderStateException(
+                    "Cannot claim payment before inventory reservations complete (inventoryStatus="
+                            + order.getInventoryStatus() + ")",
+                    "INVENTORY_NOT_RESERVED");
+        }
+        if (order.getPaymentStatus() == Order.PaymentStatus.COMPLETED
+                || order.getPaymentClaimStatus() == Order.PaymentClaimStatus.COMPLETED) {
+            throw new OrderStateException("Order has already been paid", "ORDER_ALREADY_PAID");
+        }
+        if (order.getPaymentStatus() == Order.PaymentStatus.REFUNDED) {
+            throw new OrderStateException("Order has been refunded", "ORDER_REFUNDED");
+        }
+        if (order.getPaymentStatus() == Order.PaymentStatus.FAILED
+                || order.getPaymentClaimStatus() == Order.PaymentClaimStatus.FAILED) {
+            throw new OrderStateException(
+                    "Order payment has failed; start a new checkout order to pay again",
+                    "ORDER_PAYMENT_FAILED");
+        }
+        if (order.getPaymentClaimStatus() == Order.PaymentClaimStatus.UNKNOWN) {
+            throw new OrderStateException(
+                    "Previous payment outcome is unconfirmed; reconcile before claiming payment again",
+                    "PAYMENT_OUTCOME_UNKNOWN");
+        }
+        if (order.getPaymentClaimStatus() == Order.PaymentClaimStatus.ACTIVE) {
+            if (normalizedAttempt.equals(order.getPaymentClaimAttemptId())) {
+                return mapPaymentClaimSummary(order);
+            }
+            throw new OrderStateException(
+                    "Another payment attempt is already active for this order",
+                    "PAYMENT_CLAIM_CONFLICT");
+        }
+
+        order.setPaymentClaimStatus(Order.PaymentClaimStatus.ACTIVE);
+        order.setPaymentClaimAttemptId(normalizedAttempt);
+        order.setPaymentClaimUpdatedAt(LocalDateTime.now());
+        Order saved = orderRepository.saveAndFlush(order);
+        logger.info("Payment claim acquired: orderId={}, attemptId={}", saved.getId(), normalizedAttempt);
+        return mapPaymentClaimSummary(saved);
+    }
+
+    @Transactional
+    public OrderDTO.PaymentClaimSummaryDTO recordPaymentClaimOutcome(
+            Long orderId,
+            Long customerId,
+            String attemptId,
+            String outcomeStatus,
+            String reason) {
+        String normalizedAttempt = attemptId != null ? attemptId.trim() : null;
+        String normalizedOutcome = outcomeStatus != null ? outcomeStatus.trim().toUpperCase() : "";
+        if (!"UNKNOWN".equals(normalizedOutcome)) {
+            throw new InvalidRequestException("Unsupported claim outcome status: " + outcomeStatus, "INVALID_CLAIM_OUTCOME");
+        }
+
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId, "ORDER_NOT_FOUND"));
+        if (customerId == null || customerId < 1 || !order.getCustomerId().equals(customerId)) {
+            throw new AccessDeniedException("You are not authorized to update this payment claim");
+        }
+        if (order.getPaymentStatus() == Order.PaymentStatus.COMPLETED
+                || order.getPaymentClaimStatus() == Order.PaymentClaimStatus.COMPLETED) {
+            throw new OrderStateException("Order is already completed", "ORDER_ALREADY_PAID");
+        }
+        if (normalizedAttempt == null || !normalizedAttempt.equals(order.getPaymentClaimAttemptId())) {
+            throw new OrderStateException("Claim attempt mismatch for order", "PAYMENT_CLAIM_CONFLICT");
+        }
+        if (order.getPaymentClaimStatus() == Order.PaymentClaimStatus.ACTIVE
+                || order.getPaymentClaimStatus() == Order.PaymentClaimStatus.UNKNOWN) {
+            order.setPaymentClaimStatus(Order.PaymentClaimStatus.UNKNOWN);
+            order.setPaymentClaimUpdatedAt(LocalDateTime.now());
+            if (reason != null && !reason.isBlank()) {
+                order.setFailureReason(truncateReason(reason.trim()));
+            }
+            Order saved = orderRepository.saveAndFlush(order);
+            logger.warn("Payment claim marked UNKNOWN: orderId={}, attemptId={}", orderId, normalizedAttempt);
+            return mapPaymentClaimSummary(saved);
+        }
+        return mapPaymentClaimSummary(order);
+    }
+
     // ===================== Order Lifecycle & Cancellation =====================
 
     @Transactional
@@ -481,17 +620,17 @@ public class OrderService {
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId, "ORDER_NOT_FOUND"));
         enforceOrderOwnership(order, currentUser);
 
-        if (order.getOrderStatus() != Order.OrderStatus.PENDING
-                && order.getOrderStatus() != Order.OrderStatus.CONFIRMED) {
-            throw new OrderStateException(
-                    "Cannot cancel order in status: " + order.getOrderStatus(),
-                    "ORDER_CANNOT_BE_CANCELLED");
+        if (order.getOrderStatus() == Order.OrderStatus.CANCELLED) {
+            return mapOrderToDTO(order);
         }
 
+        assertEligibleForUnpaidCancellation(order);
+
         order.setOrderStatus(Order.OrderStatus.CANCELLED);
-        releaseOrderInventory(order);
+        List<OrderOutboxEvent> outboxEvents = releaseOrderInventoryViaOutbox(order);
 
         Order saved = orderRepository.save(order);
+        dispatchOutboxAfterCommit(outboxEvents);
         logger.info("Order cancelled: orderNumber={}, customerId={}", saved.getOrderNumber(), saved.getCustomerId());
         return mapOrderToDTO(saved);
     }
@@ -504,8 +643,19 @@ public class OrderService {
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId, "ORDER_NOT_FOUND"));
 
+        if (newStatus == Order.OrderStatus.CANCELLED) {
+            assertEligibleForUnpaidCancellation(order);
+        }
+
         Set<Order.OrderStatus> allowed = ALLOWED_TRANSITIONS.getOrDefault(order.getOrderStatus(), Set.of());
         if (!allowed.contains(newStatus)) {
+            if (newStatus == Order.OrderStatus.CANCELLED
+                    && (order.getOrderStatus() == Order.OrderStatus.CONFIRMED
+                    || order.getOrderStatus() == Order.OrderStatus.PROCESSING)) {
+                throw new OrderStateException(
+                        "Paid orders cannot be cancelled directly without a verified refund workflow",
+                        "PAID_ORDER_CANNOT_BE_CANCELLED");
+            }
             throw new OrderStateException(
                     String.format("Invalid order status transition from %s to %s", order.getOrderStatus(), newStatus),
                     "INVALID_STATE_TRANSITION");
@@ -519,15 +669,25 @@ public class OrderService {
                     "ORDER_PRECONDITION_NOT_MET");
         }
 
+        if ((newStatus == Order.OrderStatus.SHIPPED
+                || newStatus == Order.OrderStatus.OUT_FOR_DELIVERY
+                || newStatus == Order.OrderStatus.DELIVERED)
+                && order.getReconciliationStatus() == Order.ReconciliationStatus.INVENTORY_RECONCILIATION_REQUIRED) {
+            throw new OrderStateException(
+                    "Order requires inventory reconciliation before fulfillment progression",
+                    "INVENTORY_RECONCILIATION_REQUIRED");
+        }
+
         order.setOrderStatus(newStatus);
+        List<OrderOutboxEvent> outboxEvents = new ArrayList<>();
         if (newStatus == Order.OrderStatus.CANCELLED) {
-            releaseOrderInventory(order);
+            outboxEvents.addAll(releaseOrderInventoryViaOutbox(order));
+        } else {
+            outboxEvents.addAll(enqueueOrderStatusEvent(order, "ORDER_" + newStatus.name(), null));
         }
 
         Order saved = orderRepository.save(order);
-        if (newStatus != Order.OrderStatus.CANCELLED) {
-            orderEventProducer.publishOrderStatusEvent(saved, "ORDER_" + newStatus.name());
-        }
+        dispatchOutboxAfterCommit(outboxEvents);
 
         logger.info("Order status updated: orderNumber={}, newStatus={}", saved.getOrderNumber(), newStatus);
         return mapOrderToDTO(saved);
@@ -558,12 +718,13 @@ public class OrderService {
                 || order.getOrderStatus() == Order.OrderStatus.FAILED) {
             if (item.getReservationStatus() != OrderItem.ReservationStatus.RELEASED) {
                 logger.info("Compensating late INVENTORY_RESERVED for terminated orderId={}, productId={}", orderId, productId);
-                orderEventProducer.publishOrderCancelled(
+                List<OrderOutboxEvent> compEvents = enqueueOrderCancelledEvent(
                         order.getId(), order.getOrderNumber(), order.getCustomerId(),
                         item.getProductId(), item.getQuantity());
                 item.setReservationStatus(OrderItem.ReservationStatus.RELEASED);
                 recomputeInventoryStatusAfterTermination(order);
                 orderRepository.save(order);
+                dispatchOutboxAfterCommit(compEvents);
             }
             return;
         }
@@ -604,6 +765,16 @@ public class OrderService {
             failedItem.setReservationStatus(OrderItem.ReservationStatus.FAILED);
         }
 
+        if (order.getPaymentStatus() == Order.PaymentStatus.COMPLETED
+                || order.getPaymentClaimStatus() == Order.PaymentClaimStatus.COMPLETED) {
+            logger.warn("Inventory reservation failure arrived on paid orderId={}; flagging reconciliation without failing payment",
+                    orderId);
+            order.setReconciliationStatus(Order.ReconciliationStatus.INVENTORY_RECONCILIATION_REQUIRED);
+            order.setFailureReason(truncateReason(reason != null ? reason : "Inventory failure after payment"));
+            orderRepository.save(order);
+            return;
+        }
+
         if (order.getOrderStatus() == Order.OrderStatus.PENDING
                 || order.getOrderStatus() == Order.OrderStatus.CONFIRMED) {
             order.setOrderStatus(Order.OrderStatus.FAILED);
@@ -611,12 +782,13 @@ public class OrderService {
         }
 
         // Release any sibling items that succeeded earlier in this multi-item order.
+        List<OrderOutboxEvent> compEvents = new ArrayList<>();
         for (OrderItem sibling : order.getItems()) {
             if (!sibling.getProductId().equals(productId)
                     && sibling.getReservationStatus() == OrderItem.ReservationStatus.RESERVED) {
-                orderEventProducer.publishOrderCancelled(
+                compEvents.addAll(enqueueOrderCancelledEvent(
                         order.getId(), order.getOrderNumber(), order.getCustomerId(),
-                        sibling.getProductId(), sibling.getQuantity());
+                        sibling.getProductId(), sibling.getQuantity()));
                 sibling.setReservationStatus(OrderItem.ReservationStatus.RELEASED);
             }
         }
@@ -628,6 +800,7 @@ public class OrderService {
         }
 
         orderRepository.save(order);
+        dispatchOutboxAfterCommit(compEvents);
         logger.warn("Inventory failure reconciled: orderId={}, productId={}, orderStatus={}",
                 orderId, productId, order.getOrderStatus());
     }
@@ -642,6 +815,11 @@ public class OrderService {
 
         OrderItem item = findOrderItem(order, productId);
         if (item == null) {
+            return;
+        }
+        if (item.getReservationStatus() == OrderItem.ReservationStatus.CONFIRMED) {
+            logger.warn("Ignoring late INVENTORY_RELEASED for already confirmed orderId={}, productId={}",
+                    orderId, productId);
             return;
         }
 
@@ -662,16 +840,51 @@ public class OrderService {
         OrderItem item = findOrderItem(order, productId);
         if (item != null && item.getReservationStatus() != OrderItem.ReservationStatus.RELEASED) {
             item.setReservationStatus(OrderItem.ReservationStatus.CONFIRMED);
+            boolean allConfirmed = !order.getItems().isEmpty() && order.getItems().stream()
+                    .allMatch(i -> i.getReservationStatus() == OrderItem.ReservationStatus.CONFIRMED);
+            boolean anyConfirmed = order.getItems().stream()
+                    .anyMatch(i -> i.getReservationStatus() == OrderItem.ReservationStatus.CONFIRMED);
+            if (allConfirmed) {
+                order.setInventoryStatus(Order.InventoryStatus.CONFIRMED);
+                if (order.getReconciliationStatus() == Order.ReconciliationStatus.INVENTORY_RECONCILIATION_REQUIRED) {
+                    order.setReconciliationStatus(Order.ReconciliationStatus.NONE);
+                }
+            } else if (anyConfirmed) {
+                order.setInventoryStatus(Order.InventoryStatus.PARTIALLY_CONFIRMED);
+            }
             orderRepository.save(order);
+            logger.info("Inventory deduction recorded: orderId={}, productId={}, inventoryStatus={}",
+                    orderId, productId, order.getInventoryStatus());
         }
     }
 
-    /**
-     * Completes payment and confirms the order once both payment and all inventory reservations
-     * have succeeded and the paid amount matches the server-computed {@code finalAmount}.
-     */
+    @Transactional
+    public void handleInventoryDeductionFailed(Long orderId, Long productId, String reason) {
+        Order order = orderRepository.findByIdForUpdate(orderId).orElse(null);
+        if (order == null) {
+            logger.warn("Ignoring INVENTORY_DEDUCTION_FAILED for unknown orderId={}", orderId);
+            return;
+        }
+        order.setReconciliationStatus(Order.ReconciliationStatus.INVENTORY_RECONCILIATION_REQUIRED);
+        if (reason != null && !reason.isBlank()) {
+            order.setFailureReason(truncateReason("Inventory deduction failed for product " + productId + ": " + reason));
+        }
+        orderRepository.save(order);
+        logger.error("Inventory deduction reconciliation required: orderId={}, productId={}, reason={}",
+                orderId, productId, reason);
+    }
+
     @Transactional
     public void handlePaymentCompleted(Long orderId, String paymentReference, BigDecimal amount) {
+        handlePaymentCompleted(orderId, paymentReference, amount, null);
+    }
+
+    /**
+     * Completes payment and confirms the order once payment succeeds, attempt identity
+     * matches (if claimed), all inventory reservations are ready, and paid amount matches {@code finalAmount}.
+     */
+    @Transactional
+    public void handlePaymentCompleted(Long orderId, String paymentReference, BigDecimal amount, String attemptId) {
         Order order = orderRepository.findByIdForUpdate(orderId).orElse(null);
         if (order == null) {
             logger.warn("Ignoring PAYMENT_COMPLETED for unknown orderId={}", orderId);
@@ -680,6 +893,14 @@ public class OrderService {
 
         if (order.getPaymentStatus() == Order.PaymentStatus.COMPLETED) {
             logger.debug("Ignoring duplicate PAYMENT_COMPLETED for orderId={}", orderId);
+            return;
+        }
+
+        if (attemptId != null && !attemptId.isBlank()
+                && order.getPaymentClaimAttemptId() != null
+                && !attemptId.trim().equals(order.getPaymentClaimAttemptId())) {
+            logger.warn("Ignoring PAYMENT_COMPLETED for mismatched attemptId={} on orderId={} (expected={})",
+                    attemptId, orderId, order.getPaymentClaimAttemptId());
             return;
         }
 
@@ -704,45 +925,72 @@ public class OrderService {
         }
 
         order.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+        order.setPaymentClaimStatus(Order.PaymentClaimStatus.COMPLETED);
+        if (attemptId != null && !attemptId.isBlank() && order.getPaymentClaimAttemptId() == null) {
+            order.setPaymentClaimAttemptId(attemptId.trim());
+        }
+        order.setPaymentClaimUpdatedAt(LocalDateTime.now());
         order.setOrderStatus(Order.OrderStatus.CONFIRMED);
+        order.setFailureReason(null);
+        List<OrderOutboxEvent> outboxEvents = enqueueOrderStatusEvent(order, "ORDER_CONFIRMED", paymentReference);
         Order saved = orderRepository.save(order);
 
-        orderEventProducer.publishOrderStatusEvent(saved, "ORDER_CONFIRMED");
+        dispatchOutboxAfterCommit(outboxEvents);
         logger.info("Order confirmed after payment: orderId={}, ref={}", orderId, paymentReference);
     }
 
-    /**
-     * Marks an unpaid order {@code FAILED} on payment rejection and compensates reserved inventory.
-     */
     @Transactional
     public void handlePaymentFailed(Long orderId, String paymentReference, String failureReason) {
+        handlePaymentFailed(orderId, paymentReference, failureReason, null);
+    }
+
+    /**
+     * Marks an unpaid order terminally {@code FAILED} on definitive payment failure and compensates
+     * reserved inventory, ignoring late/stale events against completed orders or mismatched attempts.
+     */
+    @Transactional
+    public void handlePaymentFailed(Long orderId, String paymentReference, String failureReason, String attemptId) {
         Order order = orderRepository.findByIdForUpdate(orderId).orElse(null);
         if (order == null) {
             logger.warn("Ignoring PAYMENT_FAILED for unknown orderId={}", orderId);
             return;
         }
 
-        if (order.getPaymentStatus() == Order.PaymentStatus.COMPLETED) {
+        if (order.getPaymentStatus() == Order.PaymentStatus.COMPLETED
+                || order.getPaymentClaimStatus() == Order.PaymentClaimStatus.COMPLETED) {
             logger.warn("Ignoring delayed PAYMENT_FAILED for already paid orderId={}", orderId);
             return;
         }
 
-        if (order.getOrderStatus() == Order.OrderStatus.SHIPPED
+        if (order.getOrderStatus() == Order.OrderStatus.CONFIRMED
+                || order.getOrderStatus() == Order.OrderStatus.PROCESSING
+                || order.getOrderStatus() == Order.OrderStatus.SHIPPED
                 || order.getOrderStatus() == Order.OrderStatus.OUT_FOR_DELIVERY
                 || order.getOrderStatus() == Order.OrderStatus.DELIVERED) {
-            logger.warn("Ignoring PAYMENT_FAILED for already shipped orderId={}", orderId);
+            logger.warn("Ignoring PAYMENT_FAILED for progressed orderId={} status={}", orderId, order.getOrderStatus());
+            return;
+        }
+
+        if (attemptId != null && !attemptId.isBlank()
+                && order.getPaymentClaimAttemptId() != null
+                && !attemptId.trim().equals(order.getPaymentClaimAttemptId())) {
+            logger.warn("Ignoring stale PAYMENT_FAILED for mismatched attemptId={} on orderId={} (expected={})",
+                    attemptId, orderId, order.getPaymentClaimAttemptId());
             return;
         }
 
         order.setPaymentStatus(Order.PaymentStatus.FAILED);
+        order.setPaymentClaimStatus(Order.PaymentClaimStatus.FAILED);
+        order.setPaymentClaimUpdatedAt(LocalDateTime.now());
         if (order.getOrderStatus() != Order.OrderStatus.CANCELLED) {
             order.setOrderStatus(Order.OrderStatus.FAILED);
         }
         order.setFailureReason(truncateReason(failureReason != null ? failureReason : "Payment failed"));
 
-        releaseOrderInventory(order);
+        List<OrderOutboxEvent> outboxEvents = releaseOrderInventoryViaOutbox(order);
         orderRepository.save(order);
-        logger.warn("Order marked failed after payment rejection: orderId={}, ref={}", orderId, paymentReference);
+        dispatchOutboxAfterCommit(outboxEvents);
+        logger.warn("Order marked terminally failed after payment rejection: orderId={}, ref={}", orderId, paymentReference);
     }
 
     // ===================== Helpers =====================
@@ -856,13 +1104,47 @@ public class OrderService {
         }
     }
 
-    private void releaseOrderInventory(Order order) {
+    private void assertEligibleForUnpaidCancellation(Order order) {
+        if (order.getPaymentStatus() == Order.PaymentStatus.COMPLETED
+                || order.getPaymentClaimStatus() == Order.PaymentClaimStatus.COMPLETED) {
+            throw new OrderStateException(
+                    "Paid orders cannot be cancelled directly without a verified refund workflow",
+                    "PAID_ORDER_CANNOT_BE_CANCELLED");
+        }
+        if (order.getPaymentStatus() == Order.PaymentStatus.REFUNDED) {
+            throw new OrderStateException("Refunded orders cannot be cancelled", "ORDER_ALREADY_REFUNDED");
+        }
+        if (order.getPaymentClaimStatus() == Order.PaymentClaimStatus.ACTIVE) {
+            throw new OrderStateException(
+                    "Cannot cancel order while a payment attempt is active",
+                    "PAYMENT_CLAIM_ACTIVE");
+        }
+        if (order.getPaymentClaimStatus() == Order.PaymentClaimStatus.UNKNOWN) {
+            throw new OrderStateException(
+                    "Cannot cancel order while a payment outcome is unconfirmed; reconcile payment first",
+                    "PAYMENT_OUTCOME_UNKNOWN");
+        }
+        if (order.getInventoryStatus() == Order.InventoryStatus.CONFIRMED
+                || order.getInventoryStatus() == Order.InventoryStatus.PARTIALLY_CONFIRMED) {
+            throw new OrderStateException(
+                    "Cannot cancel order after inventory has been permanently deducted",
+                    "INVENTORY_ALREADY_CONSUMED");
+        }
+        if (order.getOrderStatus() != Order.OrderStatus.PENDING) {
+            throw new OrderStateException(
+                    "Cannot cancel order in status: " + order.getOrderStatus(),
+                    "ORDER_CANNOT_BE_CANCELLED");
+        }
+    }
+
+    private List<OrderOutboxEvent> releaseOrderInventoryViaOutbox(Order order) {
+        List<OrderOutboxEvent> queued = new ArrayList<>();
         for (OrderItem item : order.getItems()) {
             if (item.getReservationStatus() == OrderItem.ReservationStatus.RESERVED
                     || item.getReservationStatus() == OrderItem.ReservationStatus.PENDING) {
-                orderEventProducer.publishOrderCancelled(
+                queued.addAll(enqueueOrderCancelledEvent(
                         order.getId(), order.getOrderNumber(), order.getCustomerId(),
-                        item.getProductId(), item.getQuantity());
+                        item.getProductId(), item.getQuantity()));
                 if (item.getReservationStatus() == OrderItem.ReservationStatus.RESERVED) {
                     // Only RESERVED rows have guaranteed reservations in Inventory Service; PENDING rows
                     // stay PENDING so late INVENTORY_RESERVED callbacks still trigger compensation if needed.
@@ -871,6 +1153,46 @@ public class OrderService {
             }
         }
         recomputeInventoryStatusAfterTermination(order);
+        return queued;
+    }
+
+    private List<OrderOutboxEvent> enqueueOrderCancelledEvent(
+            Long orderId,
+            String orderNumber,
+            Long customerId,
+            Long productId,
+            Integer quantity) {
+        if (orderOutboxService == null) {
+            orderEventProducer.publishOrderCancelled(orderId, orderNumber, customerId, productId, quantity);
+            return List.of();
+        }
+        String eventId = UUID.randomUUID().toString();
+        String payload = orderEventProducer.serializeOrderCancelled(
+                orderId, orderNumber, customerId, productId, quantity, eventId);
+        return List.of(orderOutboxService.enqueueInCurrentTransaction(
+                eventId, orderId, OrderEventProducer.TOPIC, String.valueOf(orderId), "ORDER_CANCELLED", payload));
+    }
+
+    private List<OrderOutboxEvent> enqueueOrderStatusEvent(
+            Order order,
+            String eventType,
+            String paymentReference) {
+        if (orderOutboxService == null) {
+            orderEventProducer.publishOrderStatusEvent(order, eventType);
+            return List.of();
+        }
+        String eventId = UUID.randomUUID().toString();
+        String payload = "ORDER_CONFIRMED".equals(eventType)
+                ? orderEventProducer.serializeOrderConfirmed(order, eventId, paymentReference)
+                : orderEventProducer.serializeOrderStatusEvent(order, eventType, eventId);
+        return List.of(orderOutboxService.enqueueInCurrentTransaction(
+                eventId, order.getId(), OrderEventProducer.TOPIC, String.valueOf(order.getId()), eventType, payload));
+    }
+
+    private void dispatchOutboxAfterCommit(List<OrderOutboxEvent> events) {
+        if (orderOutboxService != null && events != null && !events.isEmpty()) {
+            orderOutboxService.dispatchAfterCommit(events);
+        }
     }
 
     private void recomputeInventoryStatusAfterTermination(Order order) {
@@ -979,7 +1301,9 @@ public class OrderService {
         dto.setFinalAmount(order.getFinalAmount());
         dto.setOrderStatus(order.getOrderStatus());
         dto.setPaymentStatus(order.getPaymentStatus());
+        dto.setPaymentClaimStatus(order.getPaymentClaimStatus());
         dto.setInventoryStatus(order.getInventoryStatus());
+        dto.setReconciliationStatus(order.getReconciliationStatus());
         dto.setShippingAddress(order.getShippingAddress());
         dto.setFailureReason(order.getFailureReason());
         dto.setCreatedAt(order.getCreatedAt());
@@ -996,6 +1320,21 @@ public class OrderService {
             return itemDto;
         }).toList());
         return dto;
+    }
+
+    private OrderDTO.PaymentClaimSummaryDTO mapPaymentClaimSummary(Order order) {
+        OrderDTO.PaymentClaimSummaryDTO summary = new OrderDTO.PaymentClaimSummaryDTO();
+        summary.setId(order.getId());
+        summary.setOrderNumber(order.getOrderNumber());
+        summary.setCustomerId(order.getCustomerId());
+        summary.setFinalAmount(order.getFinalAmount());
+        summary.setOrderStatus(order.getOrderStatus().name());
+        summary.setPaymentStatus(order.getPaymentStatus().name());
+        summary.setPaymentClaimStatus(order.getPaymentClaimStatus().name());
+        summary.setPaymentClaimAttemptId(order.getPaymentClaimAttemptId());
+        summary.setInventoryStatus(order.getInventoryStatus().name());
+        summary.setReconciliationStatus(order.getReconciliationStatus().name());
+        return summary;
     }
 
     private record VerifiedOrderLine(

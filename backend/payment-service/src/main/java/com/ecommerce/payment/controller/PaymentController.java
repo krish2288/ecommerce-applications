@@ -97,8 +97,11 @@ public class PaymentController {
     @GetMapping("/order/{orderId}")
     public ResponseEntity<ApiResponse<PaymentDTO>> getPaymentByOrderId(
             @PathVariable Long orderId,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorizationHeader,
             @AuthenticationPrincipal AuthenticatedUser currentUser) {
-        return ResponseEntity.ok(ApiResponse.success("Payment retrieved", paymentService.getPaymentByOrderId(orderId, currentUser)));
+        return ResponseEntity.ok(ApiResponse.success(
+                "Payment retrieved",
+                paymentService.getPaymentByOrderId(orderId, currentUser, authorizationHeader)));
     }
 
     @GetMapping("/{id}/refunds")

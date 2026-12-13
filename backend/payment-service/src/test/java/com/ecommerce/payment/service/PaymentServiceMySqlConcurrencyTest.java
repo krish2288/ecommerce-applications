@@ -1,0 +1,232 @@
+package com.ecommerce.payment.service;
+
+import com.ecommerce.payment.client.OrderClient;
+import com.ecommerce.payment.dto.OrderSummaryResponse;
+import com.ecommerce.payment.dto.PaymentDTO;
+import com.ecommerce.payment.entity.Payment;
+import com.ecommerce.payment.entity.PaymentOutboxEvent;
+import com.ecommerce.payment.exception.PaymentStateException;
+import com.ecommerce.payment.repository.PaymentOutboxEventRepository;
+import com.ecommerce.payment.repository.PaymentRepository;
+import com.ecommerce.payment.repository.PaymentTransactionRepository;
+import com.ecommerce.payment.security.AuthenticatedUser;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
+
+/**
+ * Real MySQL 8 InnoDB + Flyway concurrency integration tests proving unique constraints,
+ * pessimistic locking under concurrent same-key / different-key races, and durable outbox recovery.
+ */
+@Tag("mysql-concurrency")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
+class PaymentServiceMySqlConcurrencyTest {
+
+    private static final AtomicLong ORDER_ID_SEQ =
+            new AtomicLong((System.currentTimeMillis() % 1_000_000L) * 1_000L + 200_000L);
+
+    @DynamicPropertySource
+    static void registerProps(DynamicPropertyRegistry registry) {
+        String host = System.getProperty("qa.mysql.host", "127.0.0.1");
+        String port = System.getProperty("qa.mysql.port", "3307");
+        String user = System.getProperty("qa.mysql.user", "root");
+        String pass = System.getProperty("qa.mysql.password", "BrevikQaMysql2026!");
+        registry.add("spring.datasource.url", () ->
+                "jdbc:mysql://" + host + ":" + port + "/ecommerce_payment_qa?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC");
+        registry.add("spring.datasource.username", () -> user);
+        registry.add("spring.datasource.password", () -> pass);
+        registry.add("spring.flyway.clean-disabled", () -> "true");
+        registry.add("spring.kafka.listener.auto-startup", () -> "false");
+        registry.add("app.outbox.scheduling-enabled", () -> "false");
+        registry.add("jwt.secret", () -> "dGhpcy1pcy1hLXRlc3QtMjU2LWJpdC1zZWNyZXQta2V5LWZvci1qd3QtdGVzdGluZy0xMjM0NTY=");
+        registry.add("internal.service.secret", () -> "test-internal-service-secret-it");
+    }
+
+    @Autowired
+    private PaymentService paymentService;
+    @Autowired
+    private PaymentRepository paymentRepository;
+    @Autowired
+    private PaymentTransactionRepository transactionRepository;
+    @Autowired
+    private PaymentOutboxEventRepository outboxRepository;
+
+    @MockBean
+    private OrderClient orderClient;
+    @MockBean
+    private KafkaTemplate<String, String> kafkaTemplate;
+
+    private final AuthenticatedUser customerUser = new AuthenticatedUser(10L, "qa@brevik.test", "CUSTOMER");
+    private final AtomicBoolean kafkaShouldFail = new AtomicBoolean(false);
+
+    @BeforeEach
+    void setUp() {
+        kafkaShouldFail.set(false);
+        when(kafkaTemplate.send(anyString(), anyString(), anyString())).thenAnswer(inv -> {
+            if (kafkaShouldFail.get()) {
+                CompletableFuture<Void> failed = new CompletableFuture<>();
+                failed.completeExceptionally(new RuntimeException("Simulated Kafka outage"));
+                return failed;
+            }
+            return CompletableFuture.completedFuture(null);
+        });
+        when(orderClient.acquirePaymentClaim(anyLong(), anyLong(), anyString(), any()))
+                .thenAnswer(inv -> eligibleOrder(inv.getArgument(0), inv.getArgument(1), "118.00"));
+    }
+
+    @Test
+    void concurrentSameKeySubmissions_resolveToSingleChargeAndSingleTransaction() throws Exception {
+        long orderId = ORDER_ID_SEQ.incrementAndGet();
+        when(orderClient.getOrderById(orderId, "Bearer tok")).thenReturn(eligibleOrder(orderId, 10L, "118.00"));
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CyclicBarrier barrier = new CyclicBarrier(2);
+            String sameKey = "mysql-same-" + orderId;
+
+            var f1 = pool.submit(() -> {
+                barrier.await();
+                PaymentDTO.ProcessPaymentRequest req = new PaymentDTO.ProcessPaymentRequest();
+                req.setOrderId(orderId);
+                req.setAmount(new BigDecimal("118.00"));
+                req.setPaymentMethod("CARD");
+                return paymentService.processPayment(req, customerUser, "Bearer tok", sameKey);
+            });
+            var f2 = pool.submit(() -> {
+                barrier.await();
+                PaymentDTO.ProcessPaymentRequest req = new PaymentDTO.ProcessPaymentRequest();
+                req.setOrderId(orderId);
+                req.setAmount(new BigDecimal("118.00"));
+                req.setPaymentMethod("CARD");
+                return paymentService.processPayment(req, customerUser, "Bearer tok", sameKey);
+            });
+
+            PaymentService.ProcessOutcome o1 = f1.get();
+            PaymentService.ProcessOutcome o2 = f2.get();
+
+            assertThat(o1.payment().getPaymentReference()).isEqualTo(o2.payment().getPaymentReference());
+            assertThat(o1.payment().getStatus()).isEqualTo("COMPLETED");
+            assertThat(o2.payment().getStatus()).isEqualTo("COMPLETED");
+
+            Payment saved = paymentRepository.findByOrderId(orderId).orElseThrow();
+            assertThat(transactionRepository.countByPaymentId(saved.getId())).isEqualTo(1L);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentDifferentKeySubmissions_allowStrictlyOneSettlement() throws Exception {
+        long orderId = ORDER_ID_SEQ.incrementAndGet();
+        when(orderClient.getOrderById(orderId, "Bearer tok")).thenReturn(eligibleOrder(orderId, 10L, "118.00"));
+
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        try {
+            CyclicBarrier barrier = new CyclicBarrier(3);
+            List<Future<PaymentService.ProcessOutcome>> futures = new ArrayList<>();
+            for (int i = 0; i < 3; i++) {
+                final String key = "mysql-diff-" + orderId + "-" + i;
+                futures.add(pool.submit(() -> {
+                    barrier.await();
+                    PaymentDTO.ProcessPaymentRequest req = new PaymentDTO.ProcessPaymentRequest();
+                    req.setOrderId(orderId);
+                    req.setAmount(new BigDecimal("118.00"));
+                    req.setPaymentMethod("UPI");
+                    return paymentService.processPayment(req, customerUser, "Bearer tok", key);
+                }));
+            }
+
+            int successes = 0;
+            int rejections = 0;
+            for (Future<PaymentService.ProcessOutcome> f : futures) {
+                try {
+                    f.get();
+                    successes++;
+                } catch (Exception ex) {
+                    rejections++;
+                }
+            }
+            assertThat(successes).isEqualTo(1);
+            assertThat(rejections).isEqualTo(2);
+
+            Payment saved = paymentRepository.findByOrderId(orderId).orElseThrow();
+            assertThat(saved.getStatus()).isEqualTo(Payment.PaymentStatus.COMPLETED);
+            assertThat(transactionRepository.countByPaymentId(saved.getId())).isEqualTo(1L);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void kafkaOutageDuringCharge_persistsDurableOutboxAndRecoversViaRetryWithoutRecharging() {
+        long orderId = ORDER_ID_SEQ.incrementAndGet();
+        when(orderClient.getOrderById(orderId, "Bearer tok")).thenReturn(eligibleOrder(orderId, 10L, "118.00"));
+
+        kafkaShouldFail.set(true);
+        PaymentDTO.ProcessPaymentRequest req = new PaymentDTO.ProcessPaymentRequest();
+        req.setOrderId(orderId);
+        req.setAmount(new BigDecimal("118.00"));
+        req.setPaymentMethod("NET_BANKING");
+
+        PaymentService.ProcessOutcome first =
+                paymentService.processPayment(req, customerUser, "Bearer tok", "mysql-outbox-" + orderId);
+        assertThat(first.payment().getStatus()).isEqualTo("COMPLETED");
+        assertThat(first.eventDispatched()).isFalse();
+        assertThat(first.payment().getEventDispatchStatus()).isEqualTo("FAILED");
+
+        Payment persisted = paymentRepository.findByOrderId(orderId).orElseThrow();
+        String originalEventId = persisted.getLastEventId();
+        PaymentOutboxEvent outbox = outboxRepository.findByEventId(originalEventId).orElseThrow();
+        assertThat(outbox.getStatus()).isEqualTo(PaymentOutboxEvent.OutboxStatus.FAILED);
+
+        kafkaShouldFail.set(false);
+        PaymentDTO retried = paymentService.retryEventDispatch(persisted.getId(), customerUser);
+        assertThat(retried.getEventDispatchStatus()).isEqualTo("SENT");
+        assertThat(transactionRepository.countByPaymentId(persisted.getId())).isEqualTo(1L);
+        assertThat(outboxRepository.findByEventId(originalEventId).orElseThrow().getStatus())
+                .isEqualTo(PaymentOutboxEvent.OutboxStatus.SENT);
+
+        // Changed payload on same key throws conflict
+        req.setPaymentMethod("CARD");
+        assertThatThrownBy(() ->
+                paymentService.processPayment(req, customerUser, "Bearer tok", "mysql-outbox-" + orderId))
+                .isInstanceOf(PaymentStateException.class)
+                .hasMessageContaining("different payment request");
+    }
+
+    private OrderSummaryResponse eligibleOrder(Long orderId, Long customerId, String finalAmount) {
+        OrderSummaryResponse order = new OrderSummaryResponse();
+        order.setId(orderId);
+        order.setOrderNumber("ORD-" + orderId);
+        order.setCustomerId(customerId);
+        order.setFinalAmount(new BigDecimal(finalAmount));
+        order.setOrderStatus("PENDING");
+        order.setPaymentStatus("PENDING");
+        order.setInventoryStatus("RESERVED");
+        return order;
+    }
+}

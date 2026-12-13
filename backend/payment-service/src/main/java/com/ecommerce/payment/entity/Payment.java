@@ -71,6 +71,12 @@ public class Payment {
     @Column(name = "gateway_transaction_id", length = 100)
     private String gatewayTransactionId;
 
+    @Column(name = "active_attempt_reference", length = 64)
+    private String activeAttemptReference;
+
+    @Column(name = "claim_acquired", nullable = false)
+    private boolean claimAcquired = false;
+
     @Column(nullable = false)
     private boolean simulated = true;
 
@@ -179,6 +185,14 @@ public class Payment {
 
     public String getGatewayTransactionId() { return gatewayTransactionId; }
     public void setGatewayTransactionId(String gatewayTransactionId) { this.gatewayTransactionId = gatewayTransactionId; }
+
+    public String getActiveAttemptReference() { return activeAttemptReference; }
+    public void setActiveAttemptReference(String activeAttemptReference) {
+        this.activeAttemptReference = activeAttemptReference;
+    }
+
+    public boolean isClaimAcquired() { return claimAcquired; }
+    public void setClaimAcquired(boolean claimAcquired) { this.claimAcquired = claimAcquired; }
 
     public boolean isSimulated() { return simulated; }
     public void setSimulated(boolean simulated) { this.simulated = simulated; }

@@ -121,10 +121,16 @@ describe('order-status.utils', () => {
     expect(isSelfCancelEligible(makeOrder({ orderStatus: 'PENDING', paymentStatus: 'PROCESSING' }), 7)).toBe(false);
     expect(isSelfCancelEligible(makeOrder({ orderStatus: 'PENDING', inventoryStatus: 'UNKNOWN_INV' }), 7)).toBe(false);
     expect(isSelfCancelEligible(makeOrder({ orderStatus: 'PENDING', paymentStatus: 'PENDING' }), 8)).toBe(false);
+    expect(isSelfCancelEligible(makeOrder({ paymentClaimStatus: 'ACTIVE' }), 7)).toBe(false);
+    expect(isSelfCancelEligible(makeOrder({ paymentClaimStatus: 'UNKNOWN' }), 7)).toBe(false);
+    expect(isSelfCancelEligible(makeOrder({ inventoryStatus: 'CONFIRMED' }), 7)).toBe(false);
   });
 
   it('enforces strict payment status allowlists and rejects missing checkout comparison baseline until confirmed', () => {
-    expect(evaluatePaymentEligibility(makeOrder({ paymentStatus: 'FAILED' }), 7).eligible).toBe(true);
+    expect(evaluatePaymentEligibility(makeOrder({ paymentStatus: 'FAILED' }), 7).eligible).toBe(false);
+    expect(evaluatePaymentEligibility(makeOrder({ paymentClaimStatus: 'ACTIVE' }), 7).eligible).toBe(false);
+    expect(evaluatePaymentEligibility(makeOrder({ paymentClaimStatus: 'UNKNOWN' }), 7).eligible).toBe(false);
+    expect(evaluatePaymentEligibility(makeOrder({ inventoryStatus: 'CONFIRMED' }), 7).eligible).toBe(false);
     expect(evaluatePaymentEligibility(makeOrder({ paymentStatus: 'PROCESSING' }), 7).eligible).toBe(false);
     expect(evaluatePaymentEligibility(makeOrder({ paymentStatus: 'UNKNOWN' }), 7).eligible).toBe(false);
     expect(evaluatePaymentEligibility(makeOrder({ paymentStatus: 'INITIATED' }), 7).eligible).toBe(false);

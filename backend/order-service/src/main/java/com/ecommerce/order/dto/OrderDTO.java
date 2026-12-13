@@ -27,7 +27,9 @@ public class OrderDTO {
     private BigDecimal finalAmount;
     private Order.OrderStatus orderStatus;
     private Order.PaymentStatus paymentStatus;
+    private Order.PaymentClaimStatus paymentClaimStatus;
     private Order.InventoryStatus inventoryStatus;
+    private Order.ReconciliationStatus reconciliationStatus;
     private String shippingAddress;
     private String failureReason;
     private List<OrderItemDTO> items;
@@ -73,6 +75,82 @@ public class OrderDTO {
 
         public Order.OrderStatus getOrderStatus() { return orderStatus; }
         public void setOrderStatus(Order.OrderStatus orderStatus) { this.orderStatus = orderStatus; }
+    }
+
+    public static class AcquirePaymentClaimRequest {
+        @NotNull(message = "Customer ID is required")
+        private Long customerId;
+
+        @NotBlank(message = "Attempt identifier is required")
+        @Size(max = 64, message = "Attempt identifier must not exceed 64 characters")
+        private String attemptId;
+
+        private BigDecimal expectedAmount;
+
+        public Long getCustomerId() { return customerId; }
+        public void setCustomerId(Long customerId) { this.customerId = customerId; }
+        public String getAttemptId() { return attemptId; }
+        public void setAttemptId(String attemptId) { this.attemptId = attemptId; }
+        public BigDecimal getExpectedAmount() { return expectedAmount; }
+        public void setExpectedAmount(BigDecimal expectedAmount) { this.expectedAmount = expectedAmount; }
+    }
+
+    public static class PaymentClaimOutcomeRequest {
+        @NotNull(message = "Customer ID is required")
+        private Long customerId;
+
+        @NotBlank(message = "Attempt identifier is required")
+        @Size(max = 64, message = "Attempt identifier must not exceed 64 characters")
+        private String attemptId;
+
+        @NotBlank(message = "Outcome status is required")
+        private String outcomeStatus;
+
+        @Size(max = 500, message = "Reason must not exceed 500 characters")
+        private String reason;
+
+        public Long getCustomerId() { return customerId; }
+        public void setCustomerId(Long customerId) { this.customerId = customerId; }
+        public String getAttemptId() { return attemptId; }
+        public void setAttemptId(String attemptId) { this.attemptId = attemptId; }
+        public String getOutcomeStatus() { return outcomeStatus; }
+        public void setOutcomeStatus(String outcomeStatus) { this.outcomeStatus = outcomeStatus; }
+        public String getReason() { return reason; }
+        public void setReason(String reason) { this.reason = reason; }
+    }
+
+    public static class PaymentClaimSummaryDTO {
+        private Long id;
+        private String orderNumber;
+        private Long customerId;
+        private BigDecimal finalAmount;
+        private String orderStatus;
+        private String paymentStatus;
+        private String paymentClaimStatus;
+        private String paymentClaimAttemptId;
+        private String inventoryStatus;
+        private String reconciliationStatus;
+
+        public Long getId() { return id; }
+        public void setId(Long id) { this.id = id; }
+        public String getOrderNumber() { return orderNumber; }
+        public void setOrderNumber(String orderNumber) { this.orderNumber = orderNumber; }
+        public Long getCustomerId() { return customerId; }
+        public void setCustomerId(Long customerId) { this.customerId = customerId; }
+        public BigDecimal getFinalAmount() { return finalAmount; }
+        public void setFinalAmount(BigDecimal finalAmount) { this.finalAmount = finalAmount; }
+        public String getOrderStatus() { return orderStatus; }
+        public void setOrderStatus(String orderStatus) { this.orderStatus = orderStatus; }
+        public String getPaymentStatus() { return paymentStatus; }
+        public void setPaymentStatus(String paymentStatus) { this.paymentStatus = paymentStatus; }
+        public String getPaymentClaimStatus() { return paymentClaimStatus; }
+        public void setPaymentClaimStatus(String paymentClaimStatus) { this.paymentClaimStatus = paymentClaimStatus; }
+        public String getPaymentClaimAttemptId() { return paymentClaimAttemptId; }
+        public void setPaymentClaimAttemptId(String paymentClaimAttemptId) { this.paymentClaimAttemptId = paymentClaimAttemptId; }
+        public String getInventoryStatus() { return inventoryStatus; }
+        public void setInventoryStatus(String inventoryStatus) { this.inventoryStatus = inventoryStatus; }
+        public String getReconciliationStatus() { return reconciliationStatus; }
+        public void setReconciliationStatus(String reconciliationStatus) { this.reconciliationStatus = reconciliationStatus; }
     }
 
     public static class OrderItemDTO {
@@ -123,9 +201,15 @@ public class OrderDTO {
     public void setOrderStatus(Order.OrderStatus orderStatus) { this.orderStatus = orderStatus; }
     public Order.PaymentStatus getPaymentStatus() { return paymentStatus; }
     public void setPaymentStatus(Order.PaymentStatus paymentStatus) { this.paymentStatus = paymentStatus; }
+    public Order.PaymentClaimStatus getPaymentClaimStatus() { return paymentClaimStatus; }
+    public void setPaymentClaimStatus(Order.PaymentClaimStatus paymentClaimStatus) { this.paymentClaimStatus = paymentClaimStatus; }
     public Order.InventoryStatus getInventoryStatus() { return inventoryStatus; }
     public void setInventoryStatus(Order.InventoryStatus inventoryStatus) {
         this.inventoryStatus = inventoryStatus;
+    }
+    public Order.ReconciliationStatus getReconciliationStatus() { return reconciliationStatus; }
+    public void setReconciliationStatus(Order.ReconciliationStatus reconciliationStatus) {
+        this.reconciliationStatus = reconciliationStatus;
     }
     public String getShippingAddress() { return shippingAddress; }
     public void setShippingAddress(String shippingAddress) { this.shippingAddress = shippingAddress; }

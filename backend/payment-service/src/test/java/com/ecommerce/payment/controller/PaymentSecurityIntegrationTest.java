@@ -139,6 +139,13 @@ class PaymentSecurityIntegrationTest {
         mockMvc.perform(get("/api/payments/99")
                         .header("Authorization", "Bearer " + customerToken))
                 .andExpect(status().isForbidden());
+
+        // Cross-customer payment-by-order lookup returns 403 (even when payment does not exist)
+        when(paymentService.getPaymentByOrderId(eq(777L), any(AuthenticatedUser.class), eq("Bearer " + customerToken)))
+                .thenThrow(new AccessDeniedException("Forbidden"));
+        mockMvc.perform(get("/api/payments/order/777")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isForbidden());
     }
 
     @Test

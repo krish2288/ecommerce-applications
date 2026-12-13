@@ -1,22 +1,29 @@
 package com.ecommerce.inventory.event;
 
+import com.ecommerce.inventory.entity.InventoryOutboxEvent;
+import com.ecommerce.inventory.entity.InventoryReservation;
 import com.ecommerce.inventory.exception.InsufficientInventoryException;
 import com.ecommerce.inventory.exception.InvalidRequestException;
 import com.ecommerce.inventory.exception.InvalidReservationStateException;
 import com.ecommerce.inventory.exception.ResourceNotFoundException;
+import com.ecommerce.inventory.service.InventoryOutboxService;
 import com.ecommerce.inventory.service.InventoryService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Consumes order lifecycle events from {@code order-events} and updates stock reservations.
- * Offsets are acknowledged only after the database transaction finishes cleanly.
+ * Consumes order lifecycle events from {@code order-events} and updates stock reservations,
+ * releases, and permanent post-payment deductions.
  */
 @Component
 public class OrderEventConsumer {
@@ -25,14 +32,25 @@ public class OrderEventConsumer {
 
     private final InventoryService inventoryService;
     private final InventoryEventProducer eventProducer;
+    private final InventoryOutboxService outboxService;
     private final ObjectMapper objectMapper;
 
     public OrderEventConsumer(
             InventoryService inventoryService,
             InventoryEventProducer eventProducer,
             ObjectMapper objectMapper) {
+        this(inventoryService, eventProducer, null, objectMapper);
+    }
+
+    @Autowired
+    public OrderEventConsumer(
+            InventoryService inventoryService,
+            InventoryEventProducer eventProducer,
+            InventoryOutboxService outboxService,
+            ObjectMapper objectMapper) {
         this.inventoryService = inventoryService;
         this.eventProducer = eventProducer;
+        this.outboxService = outboxService;
         this.objectMapper = objectMapper;
     }
 
@@ -57,10 +75,10 @@ public class OrderEventConsumer {
         switch (eventType) {
             case "ORDER_CREATED" -> handleOrderCreated(event);
             case "ORDER_CANCELLED" -> handleOrderCancelled(event);
+            case "ORDER_CONFIRMED" -> handleOrderConfirmed(event);
             default -> logger.debug("Ignoring unsupported order eventType={}", eventType);
         }
 
-        // Acknowledge only after DB mutations (and failure/success handling) complete.
         acknowledgment.acknowledge();
     }
 
@@ -76,17 +94,39 @@ public class OrderEventConsumer {
             return;
         }
 
-        try {
-            InventoryService.ReservationOutcome outcome =
-                    inventoryService.reserveInventory(productId, quantity, orderId, null);
-            if (outcome.newlyReserved()) {
-                eventProducer.publishInventoryReservedEvent(orderId, productId, quantity, customerId);
+        if (outboxService == null) {
+            try {
+                InventoryService.ReservationOutcome outcome =
+                        inventoryService.reserveInventory(productId, quantity, orderId, null);
+                if (outcome.newlyReserved()) {
+                    eventProducer.publishInventoryReservedEvent(orderId, productId, quantity, customerId);
+                }
+            } catch (InsufficientInventoryException | ResourceNotFoundException | InvalidRequestException
+                     | InvalidReservationStateException ex) {
+                logger.warn("Stock reservation failed for orderId={}: {}", orderId, ex.getMessage());
+                eventProducer.publishInventoryFailedEvent(orderId, productId, quantity, customerId, ex.getMessage());
             }
-        } catch (InsufficientInventoryException | ResourceNotFoundException | InvalidRequestException
-                 | InvalidReservationStateException ex) {
-            // Domain rejections should not be retried infinitely; notify downstream order handling once.
-            logger.warn("Stock reservation failed for orderId={}: {}", orderId, ex.getMessage());
-            eventProducer.publishInventoryFailedEvent(orderId, productId, quantity, customerId, ex.getMessage());
+            return;
+        }
+
+        InventoryOutboxEvent outbox = outboxService.executeInTransaction(status -> {
+            try {
+                InventoryService.ReservationOutcome outcome =
+                        inventoryService.reserveInventory(productId, quantity, orderId, null);
+                if (outcome.newlyReserved()) {
+                    return outboxService.enqueueInCurrentTx(
+                            "INVENTORY_RESERVED", orderId, productId, quantity, customerId, null);
+                }
+                return null;
+            } catch (InsufficientInventoryException | ResourceNotFoundException | InvalidRequestException
+                     | InvalidReservationStateException ex) {
+                logger.warn("Stock reservation failed for orderId={}: {}", orderId, ex.getMessage());
+                return outboxService.enqueueInCurrentTx(
+                        "INVENTORY_FAILED", orderId, productId, quantity, customerId, ex.getMessage());
+            }
+        });
+        if (outbox != null) {
+            outboxService.dispatchSingleById(outbox.getId());
         }
     }
 
@@ -101,13 +141,130 @@ public class OrderEventConsumer {
             return;
         }
 
-        try {
-            boolean newlyReleased = inventoryService.releaseInventory(productId, quantity, orderId, null);
-            if (newlyReleased) {
-                eventProducer.publishInventoryReleasedEvent(orderId, productId, quantity);
+        if (outboxService == null) {
+            try {
+                boolean newlyReleased = inventoryService.releaseInventory(productId, quantity, orderId, null);
+                if (newlyReleased) {
+                    eventProducer.publishInventoryReleasedEvent(orderId, productId, quantity);
+                }
+            } catch (ResourceNotFoundException | InvalidReservationStateException | InvalidRequestException ex) {
+                logger.warn("Skipping stock release for orderId={}: {}", orderId, ex.getMessage());
             }
-        } catch (ResourceNotFoundException | InvalidReservationStateException | InvalidRequestException ex) {
-            logger.warn("Skipping stock release for orderId={}: {}", orderId, ex.getMessage());
+            return;
+        }
+
+        InventoryOutboxEvent outbox = outboxService.executeInTransaction(status -> {
+            try {
+                boolean newlyReleased = inventoryService.releaseInventory(productId, quantity, orderId, null);
+                if (newlyReleased) {
+                    return outboxService.enqueueInCurrentTx(
+                            "INVENTORY_RELEASED", orderId, productId, quantity, null, null);
+                }
+                return null;
+            } catch (ResourceNotFoundException | InvalidReservationStateException | InvalidRequestException ex) {
+                logger.warn("Skipping stock release for orderId={}: {}", orderId, ex.getMessage());
+                return null;
+            }
+        });
+        if (outbox != null) {
+            outboxService.dispatchSingleById(outbox.getId());
+        }
+    }
+
+    private void handleOrderConfirmed(JsonNode event) {
+        Long orderId = longOrNull(event, "orderId");
+        if (orderId == null) {
+            logger.warn("Discarding ORDER_CONFIRMED missing orderId");
+            return;
+        }
+
+        List<LineItem> lines = extractItemsForDeduction(event, orderId);
+        if (lines.isEmpty()) {
+            logger.warn("No inventory items/reservations found for ORDER_CONFIRMED orderId={}", orderId);
+            emitOrEnqueueDeductionFailure(orderId, 0L, 1, "No inventory reservations found for confirmed order");
+            return;
+        }
+
+        for (LineItem line : lines) {
+            deductSingleLine(orderId, line.productId(), line.quantity());
+        }
+    }
+
+    private List<LineItem> extractItemsForDeduction(JsonNode event, Long orderId) {
+        List<LineItem> lines = new ArrayList<>();
+        JsonNode itemsNode = event.get("items");
+        if (itemsNode != null && itemsNode.isArray()) {
+            for (JsonNode entry : itemsNode) {
+                Long productId = longOrNull(entry, "productId");
+                Integer qty = intOrNull(entry, "quantity");
+                if (productId != null && qty != null && qty > 0) {
+                    lines.add(new LineItem(productId, qty));
+                }
+            }
+        }
+        if (!lines.isEmpty()) {
+            return lines;
+        }
+
+        // Backward-compatible fallback: resolve persisted reservation lines by orderId.
+        List<InventoryReservation> reservations = inventoryService.getReservationsForOrder(orderId);
+        if (reservations != null) {
+            for (InventoryReservation r : reservations) {
+                if (r.getProductId() != null && r.getQuantity() != null && r.getQuantity() > 0) {
+                    lines.add(new LineItem(r.getProductId(), r.getQuantity()));
+                }
+            }
+        }
+        return lines;
+    }
+
+    private void deductSingleLine(Long orderId, Long productId, Integer quantity) {
+        if (outboxService == null) {
+            try {
+                boolean newlyDeducted = inventoryService.deductInventory(productId, quantity, orderId, null);
+                if (newlyDeducted) {
+                    eventProducer.publishInventoryDeductedEvent(orderId, productId, quantity);
+                }
+            } catch (ResourceNotFoundException | InvalidReservationStateException
+                     | InvalidRequestException | InsufficientInventoryException ex) {
+                logger.error("Stock deduction failed for confirmed orderId={}, productId={}: {}",
+                        orderId, productId, ex.getMessage());
+                eventProducer.publishInventoryDeductionFailedEvent(orderId, productId, quantity, ex.getMessage());
+            }
+            return;
+        }
+
+        InventoryOutboxEvent outbox = outboxService.executeInTransaction(status -> {
+            try {
+                boolean newlyDeducted = inventoryService.deductInventory(productId, quantity, orderId, null);
+                if (newlyDeducted) {
+                    return outboxService.enqueueInCurrentTx(
+                            "INVENTORY_DEDUCTED", orderId, productId, quantity, null, null);
+                }
+                return null;
+            } catch (ResourceNotFoundException | InvalidReservationStateException
+                     | InvalidRequestException | InsufficientInventoryException ex) {
+                logger.error("Stock deduction failed for confirmed orderId={}, productId={}: {}",
+                        orderId, productId, ex.getMessage());
+                return outboxService.enqueueInCurrentTx(
+                        "INVENTORY_DEDUCTION_FAILED", orderId, productId, quantity, null, ex.getMessage());
+            }
+        });
+        if (outbox != null) {
+            outboxService.dispatchSingleById(outbox.getId());
+        }
+    }
+
+    private void emitOrEnqueueDeductionFailure(Long orderId, Long productId, Integer quantity, String reason) {
+        if (outboxService == null) {
+            eventProducer.publishInventoryDeductionFailedEvent(orderId, productId, quantity, reason);
+            return;
+        }
+        InventoryOutboxEvent outbox = outboxService.executeInTransaction(status ->
+                outboxService.enqueueInCurrentTx(
+                        "INVENTORY_DEDUCTION_FAILED", orderId, productId, quantity, null, reason));
+        if (outbox != null) {
+            outboxService.dispatchSingleById(outbox.getId());
         }
     }
 
@@ -125,4 +282,6 @@ public class OrderEventConsumer {
         JsonNode value = node.get(field);
         return (value != null && value.canConvertToInt()) ? value.asInt() : null;
     }
+
+    private record LineItem(Long productId, Integer quantity) {}
 }

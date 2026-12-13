@@ -242,6 +242,14 @@ class GatewayRoutingAndSecurityTest {
         webTestClient.post().uri("/api/payments/1/refund")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
                 .exchange().expectStatus().isOk();
+
+        // Gateway blocks all /api/internal/** calls even for ADMIN callers or forged internal headers
+        webTestClient.post().uri("/api/internal/orders/1/payment-claim")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                .header("X-Internal-Service-Token", "any-forged-token")
+                .exchange().expectStatus().isForbidden()
+                .expectBody().jsonPath("$.errorCode").isEqualTo("FORBIDDEN");
+        assertThat(hitCounts.getOrDefault("/api/internal/orders/1/payment-claim", new AtomicInteger()).get()).isZero();
     }
 
     @Test

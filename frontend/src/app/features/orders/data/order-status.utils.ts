@@ -3,7 +3,9 @@ import { toCentsHalfUp } from '../../checkout/data/checkout-pricing.utils';
 import {
   isKnownOrderInventoryStatus,
   isKnownOrderItemReservationStatus,
+  isKnownOrderPaymentClaimStatus,
   isKnownOrderPaymentStatus,
+  isKnownOrderReconciliationStatus,
   isKnownOrderStatus,
   OrderDto,
   OrderInventoryStatus,
@@ -251,11 +253,37 @@ export function evaluatePaymentEligibility(
   if (
     !isKnownOrderStatus(order.orderStatus) ||
     !isKnownOrderPaymentStatus(order.paymentStatus) ||
-    !isKnownOrderInventoryStatus(order.inventoryStatus)
+    !isKnownOrderInventoryStatus(order.inventoryStatus) ||
+    (order.paymentClaimStatus !== undefined && !isKnownOrderPaymentClaimStatus(order.paymentClaimStatus)) ||
+    (order.reconciliationStatus !== undefined && !isKnownOrderReconciliationStatus(order.reconciliationStatus))
   ) {
     return {
       eligible: false,
       blockingReason: 'Unrecognized order state received. Refresh status before continuing.',
+    };
+  }
+  if (order.paymentClaimStatus === 'ACTIVE') {
+    return {
+      eligible: false,
+      blockingReason: 'Another payment attempt is currently active for this order.',
+    };
+  }
+  if (order.paymentClaimStatus === 'UNKNOWN') {
+    return {
+      eligible: false,
+      blockingReason: 'Previous payment outcome is unconfirmed; reconcile before paying again.',
+    };
+  }
+  if (order.paymentClaimStatus === 'FAILED') {
+    return {
+      eligible: false,
+      blockingReason: 'Payment failed for this order; start a new checkout order to pay again.',
+    };
+  }
+  if (order.paymentClaimStatus === 'COMPLETED') {
+    return {
+      eligible: false,
+      blockingReason: 'Payment has already been completed for this order.',
     };
   }
   if (!PAYMENT_ELIGIBLE_ORDER_STATUSES.has(order.orderStatus)) {
@@ -276,6 +304,12 @@ export function evaluatePaymentEligibility(
   if (!PAYMENT_ELIGIBLE_PAYMENT_STATUSES.has(order.paymentStatus)) {
     if (order.paymentStatus === 'COMPLETED') {
       return { eligible: false, blockingReason: 'Payment has already been completed for this order.' };
+    }
+    if (order.paymentStatus === 'FAILED') {
+      return {
+        eligible: false,
+        blockingReason: 'Payment failed for this order; start a new checkout order to pay again.',
+      };
     }
     if (order.paymentStatus === 'REFUNDED') {
       return { eligible: false, blockingReason: 'This order has been refunded.' };
@@ -344,8 +378,23 @@ export function isSelfCancelEligible(
   if (
     !isKnownOrderStatus(order.orderStatus) ||
     !isKnownOrderPaymentStatus(order.paymentStatus) ||
-    !isKnownOrderInventoryStatus(order.inventoryStatus)
+    !isKnownOrderInventoryStatus(order.inventoryStatus) ||
+    (order.paymentClaimStatus !== undefined && !isKnownOrderPaymentClaimStatus(order.paymentClaimStatus)) ||
+    (order.reconciliationStatus !== undefined && !isKnownOrderReconciliationStatus(order.reconciliationStatus))
   ) {
+    return false;
+  }
+  if (
+    order.paymentClaimStatus === 'ACTIVE' ||
+    order.paymentClaimStatus === 'UNKNOWN' ||
+    order.paymentClaimStatus === 'COMPLETED'
+  ) {
+    return false;
+  }
+  if (order.reconciliationStatus === 'INVENTORY_RECONCILIATION_REQUIRED') {
+    return false;
+  }
+  if (order.inventoryStatus === 'CONFIRMED' || order.inventoryStatus === 'PARTIALLY_CONFIRMED') {
     return false;
   }
   return (
@@ -400,6 +449,10 @@ export function describeInventoryStatus(status: OrderInventoryStatus): string {
       return 'Stock Reserved';
     case 'PARTIALLY_RESERVED':
       return 'Partially Reserved';
+    case 'PARTIALLY_CONFIRMED':
+      return 'Partially Deducted';
+    case 'CONFIRMED':
+      return 'Stock Deducted';
     case 'FAILED':
       return 'Stock Unavailable';
     case 'RELEASED':

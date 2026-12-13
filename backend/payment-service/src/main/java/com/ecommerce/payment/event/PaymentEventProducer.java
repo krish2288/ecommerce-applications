@@ -3,6 +3,7 @@ package com.ecommerce.payment.event;
 import com.ecommerce.payment.entity.Payment;
 import com.ecommerce.payment.entity.PaymentRefund;
 import com.ecommerce.payment.exception.ServiceUnavailableException;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,9 +18,6 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Publishes payment outcome events to the {@code payment-events} Kafka topic keyed by {@code orderId}.
- *
- * <p>Reuses {@link Payment#getLastEventId()} when retrying a failed publication so downstream
- * consumers can correlate logical retries without treating them as new charges.</p>
  */
 @Component
 public class PaymentEventProducer {
@@ -36,47 +34,89 @@ public class PaymentEventProducer {
         this.objectMapper = objectMapper;
     }
 
-    /**
-     * Publishes {@code PAYMENT_COMPLETED} matching Order Service's {@code PaymentEventConsumer} contract.
-     */
     public void publishPaymentCompletedEvent(Payment payment) {
+        sendBlocking(payment.getOrderId(), "PAYMENT_COMPLETED",
+                buildCompletedPayloadMap(payment, resolveEventId(payment.getLastEventId())));
+    }
+
+    public void publishPaymentFailedEvent(Payment payment) {
+        sendBlocking(payment.getOrderId(), "PAYMENT_FAILED",
+                buildFailedPayloadMap(payment, resolveEventId(payment.getLastEventId())));
+    }
+
+    public void publishPaymentRefundedEvent(Payment payment, PaymentRefund refund) {
+        sendBlocking(payment.getOrderId(), "PAYMENT_REFUNDED",
+                buildRefundedPayloadMap(payment, refund, UUID.randomUUID().toString()));
+    }
+
+    public String serializeCompletedEvent(Payment payment, String eventId) {
+        return toJson(buildCompletedPayloadMap(payment, resolveEventId(eventId)));
+    }
+
+    public String serializeFailedEvent(Payment payment, String eventId) {
+        return toJson(buildFailedPayloadMap(payment, resolveEventId(eventId)));
+    }
+
+    public String serializeRefundedEvent(Payment payment, PaymentRefund refund, String eventId) {
+        return toJson(buildRefundedPayloadMap(payment, refund, resolveEventId(eventId)));
+    }
+
+    public void publishRawEvent(String topic, String partitionKey, String eventType, String payloadJson) {
+        if (kafkaTemplate == null) {
+            throw new ServiceUnavailableException("Kafka producer is not configured", "EVENT_PUBLISH_FAILED");
+        }
+        try {
+            kafkaTemplate.send(topic, partitionKey, payloadJson)
+                    .get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            logger.info("Published {} event for key={}", eventType, partitionKey);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            logger.error("Interrupted while publishing {} event for key={}", eventType, partitionKey, ex);
+            throw new ServiceUnavailableException(
+                    "Interrupted while publishing payment event", "EVENT_PUBLISH_FAILED", ex);
+        } catch (Exception ex) {
+            logger.error("Failed to publish {} event for key={}: {}", eventType, partitionKey, ex.getMessage());
+            throw new ServiceUnavailableException(
+                    "Unable to publish payment event to message broker", "EVENT_PUBLISH_FAILED", ex);
+        }
+    }
+
+    private Map<String, Object> buildCompletedPayloadMap(Payment payment, String eventId) {
         Map<String, Object> event = new HashMap<>();
-        event.put("eventId", resolveEventId(payment.getLastEventId()));
+        event.put("eventId", eventId);
         event.put("eventType", "PAYMENT_COMPLETED");
         event.put("timestamp", Instant.now().toString());
         event.put("orderId", payment.getOrderId());
         event.put("customerId", payment.getCustomerId());
         event.put("paymentReference", payment.getPaymentReference());
+        if (payment.getActiveAttemptReference() != null) {
+            event.put("attemptId", payment.getActiveAttemptReference());
+        }
         event.put("amount", payment.getAmount());
         event.put("currency", payment.getCurrency());
         event.put("paymentStatus", payment.getStatus().name());
-
-        sendBlocking(payment.getOrderId(), "PAYMENT_COMPLETED", event);
+        return event;
     }
 
-    /**
-     * Publishes {@code PAYMENT_FAILED} so Order Service can fail the order and release reserved stock.
-     */
-    public void publishPaymentFailedEvent(Payment payment) {
+    private Map<String, Object> buildFailedPayloadMap(Payment payment, String eventId) {
         Map<String, Object> event = new HashMap<>();
-        event.put("eventId", resolveEventId(payment.getLastEventId()));
+        event.put("eventId", eventId);
         event.put("eventType", "PAYMENT_FAILED");
         event.put("timestamp", Instant.now().toString());
         event.put("orderId", payment.getOrderId());
         event.put("customerId", payment.getCustomerId());
         event.put("paymentReference", payment.getPaymentReference());
+        if (payment.getActiveAttemptReference() != null) {
+            event.put("attemptId", payment.getActiveAttemptReference());
+        }
         event.put("failureReason", payment.getFailureReason());
         event.put("paymentStatus", payment.getStatus().name());
-
-        sendBlocking(payment.getOrderId(), "PAYMENT_FAILED", event);
+        return event;
     }
 
-    /**
-     * Publishes {@code PAYMENT_REFUNDED} after an authorized refund settles cleanly.
-     */
-    public void publishPaymentRefundedEvent(Payment payment, PaymentRefund refund) {
+    private Map<String, Object> buildRefundedPayloadMap(Payment payment, PaymentRefund refund, String eventId) {
         Map<String, Object> event = new HashMap<>();
-        event.put("eventId", UUID.randomUUID().toString());
+        event.put("eventId", eventId);
         event.put("eventType", "PAYMENT_REFUNDED");
         event.put("timestamp", Instant.now().toString());
         event.put("orderId", payment.getOrderId());
@@ -86,32 +126,22 @@ public class PaymentEventProducer {
         event.put("refundAmount", refund.getAmount());
         event.put("currency", refund.getCurrency());
         event.put("paymentStatus", payment.getStatus().name());
-
-        sendBlocking(payment.getOrderId(), "PAYMENT_REFUNDED", event);
+        return event;
     }
 
     private String resolveEventId(String storedEventId) {
         return (storedEventId != null && !storedEventId.isBlank()) ? storedEventId : UUID.randomUUID().toString();
     }
 
-    private void sendBlocking(Long orderId, String eventType, Map<String, Object> event) {
-        if (kafkaTemplate == null) {
-            throw new ServiceUnavailableException("Kafka producer is not configured", "EVENT_PUBLISH_FAILED");
-        }
+    private String toJson(Map<String, Object> event) {
         try {
-            String payload = objectMapper.writeValueAsString(event);
-            kafkaTemplate.send(TOPIC, String.valueOf(orderId), payload)
-                    .get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            logger.info("Published {} event for orderId={}", eventType, orderId);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            logger.error("Interrupted while publishing {} event for orderId={}", eventType, orderId, ex);
-            throw new ServiceUnavailableException(
-                    "Interrupted while publishing payment event", "EVENT_PUBLISH_FAILED", ex);
-        } catch (Exception ex) {
-            logger.error("Failed to publish {} event for orderId={}: {}", eventType, orderId, ex.getMessage());
-            throw new ServiceUnavailableException(
-                    "Unable to publish payment event to message broker", "EVENT_PUBLISH_FAILED", ex);
+            return objectMapper.writeValueAsString(event);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize payment outbox payload", ex);
         }
+    }
+
+    private void sendBlocking(Long orderId, String eventType, Map<String, Object> event) {
+        publishRawEvent(TOPIC, String.valueOf(orderId), eventType, toJson(event));
     }
 }

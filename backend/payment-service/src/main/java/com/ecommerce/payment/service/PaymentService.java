@@ -4,6 +4,7 @@ import com.ecommerce.payment.client.OrderClient;
 import com.ecommerce.payment.dto.OrderSummaryResponse;
 import com.ecommerce.payment.dto.PaymentDTO;
 import com.ecommerce.payment.entity.Payment;
+import com.ecommerce.payment.entity.PaymentOutboxEvent;
 import com.ecommerce.payment.entity.PaymentRefund;
 import com.ecommerce.payment.entity.PaymentTransaction;
 import com.ecommerce.payment.event.PaymentEventProducer;
@@ -18,12 +19,16 @@ import com.ecommerce.payment.repository.PaymentTransactionRepository;
 import com.ecommerce.payment.security.AuthenticatedUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -62,6 +67,7 @@ public class PaymentService {
     private final OrderClient orderClient;
     private final PaymentGateway paymentGateway;
     private final PaymentEventProducer eventProducer;
+    private final PaymentOutboxService outboxService;
     private final TransactionTemplate transactionTemplate;
     private final TransactionTemplate requiresNewTransactionTemplate;
     private final String defaultCurrency;
@@ -75,12 +81,28 @@ public class PaymentService {
             PaymentEventProducer eventProducer,
             PlatformTransactionManager transactionManager,
             @Value("${payment.currency:USD}") String defaultCurrency) {
+        this(paymentRepository, transactionRepository, refundRepository, orderClient,
+                paymentGateway, eventProducer, null, transactionManager, defaultCurrency);
+    }
+
+    @Autowired
+    public PaymentService(
+            PaymentRepository paymentRepository,
+            PaymentTransactionRepository transactionRepository,
+            PaymentRefundRepository refundRepository,
+            OrderClient orderClient,
+            PaymentGateway paymentGateway,
+            PaymentEventProducer eventProducer,
+            PaymentOutboxService outboxService,
+            PlatformTransactionManager transactionManager,
+            @Value("${payment.currency:USD}") String defaultCurrency) {
         this.paymentRepository = paymentRepository;
         this.transactionRepository = transactionRepository;
         this.refundRepository = refundRepository;
         this.orderClient = orderClient;
         this.paymentGateway = paymentGateway;
         this.eventProducer = eventProducer;
+        this.outboxService = outboxService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewTransactionTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewTransactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -88,9 +110,8 @@ public class PaymentService {
     }
 
     /**
-     * Initiates or retries a simulated payment after verifying order ownership, inventory readiness,
-     * and the trusted total from Order Service. Database locks are never held across HTTP,
-     * gateway, or Kafka I/O.
+     * Initiates a simulated payment after verifying order ownership, reservation readiness,
+     * durable local idempotency/claim state, and authoritative Order Service payment claim lock.
      */
     public ProcessOutcome processPayment(
             PaymentDTO.ProcessPaymentRequest request,
@@ -111,47 +132,76 @@ public class PaymentService {
                 request.getOrderId() + "|" + paymentMethod.name() + "|" + currency + "|"
                         + (requestedAmount != null ? requestedAmount.toPlainString() : "TRUSTED"));
 
-        // A repeated request returns the original payment outcome instead of charging twice.
+        PreparedCharge prepared = null;
         if (idempotencyKey != null) {
-            Optional<PaymentTransaction> existingTx =
+            Optional<PaymentTransaction> existingTxOpt =
                     transactionRepository.findByCustomerIdAndIdempotencyKey(customerId, idempotencyKey);
-            if (existingTx.isPresent()) {
-                return handleIdempotentPaymentReplay(existingTx.get(), requestHash);
+            if (existingTxOpt.isPresent()) {
+                IdempotentLookupResult lookupResult = resolveExistingIdempotentTx(
+                        existingTxOpt.get(), requestHash, customerId);
+                if (lookupResult.replayOutcome() != null) {
+                    return lookupResult.replayOutcome();
+                }
+                prepared = lookupResult.resumableAttempt();
             }
         }
 
-        // Verify order eligibility and trusted payable total outside any DB write transaction.
-        OrderSummaryResponse order = orderClient.getOrderById(request.getOrderId(), bearerToken);
-        validateOrderEligibility(order, customerId, requestedAmount);
+        if (prepared == null) {
+            OrderSummaryResponse order = orderClient.getOrderById(request.getOrderId(), bearerToken);
+            validateOrderEligibility(order, customerId, requestedAmount);
 
-        BigDecimal trustedAmount = order.getFinalAmount().setScale(2, RoundingMode.HALF_UP);
-
-        PreparedCharge prepared = claimChargeAttempt(
-                order.getId(), customerId, trustedAmount, currency,
-                paymentMethod, idempotencyKey, requestHash);
-        if (prepared.replayOutcome() != null) {
-            return prepared.replayOutcome();
+            BigDecimal trustedAmount = order.getFinalAmount().setScale(2, RoundingMode.HALF_UP);
+            prepared = prepareLocalAttempt(
+                    order.getId(), customerId, trustedAmount, currency,
+                    paymentMethod, idempotencyKey, requestHash);
+            if (prepared.deferredExistingTx() != null) {
+                IdempotentLookupResult lookupResult = resolveExistingIdempotentTx(
+                        prepared.deferredExistingTx(), requestHash, customerId);
+                if (lookupResult.replayOutcome() != null) {
+                    return lookupResult.replayOutcome();
+                }
+                prepared = lookupResult.resumableAttempt();
+            }
+            if (prepared.replayOutcome() != null) {
+                return prepared.replayOutcome();
+            }
+            if (prepared.resumedAttempt() != null) {
+                prepared = prepared.resumedAttempt();
+            }
         }
+
+        // Acquire authoritative claim in Order Service BEFORE promoting to PROCESSING or calling gateway.
+        try {
+            orderClient.acquirePaymentClaim(
+                    prepared.orderId(), customerId, prepared.transactionReference(), prepared.amount());
+        } catch (ServiceUnavailableException ex) {
+            markClaimAcquisitionTimedOut(prepared.orderId(), prepared.transactionReference());
+            throw ex;
+        } catch (PaymentStateException | AccessDeniedException | ResourceNotFoundException | InvalidRequestException ex) {
+            markClaimRejectedBeforeExecution(prepared.orderId(), prepared.transactionId(), prepared.transactionReference(), ex.getMessage());
+            throw ex;
+        }
+
+        promoteAttemptToProcessing(prepared.orderId(), prepared.transactionId(), prepared.transactionReference());
 
         PaymentGateway.GatewayResponse gatewayResponse;
         try {
             gatewayResponse = paymentGateway.charge(new PaymentGateway.ChargeCommand(
-                    order.getId(),
+                    prepared.orderId(),
                     customerId,
                     prepared.transactionReference(),
-                    trustedAmount,
+                    prepared.amount(),
                     currency,
                     paymentMethod,
                     request.getSimulatedOutcome()));
         } catch (ServiceUnavailableException ex) {
-            // Gateway disabled prior to charging: mark FAILED so an eligible retry remains possible.
-            finalizeChargeFailureBeforeExecution(
-                    order.getId(), prepared.transactionId(), ex.getMessage());
+            FinalizedCharge failedBeforeExec = finalizeChargeFailureBeforeExecution(
+                    prepared.orderId(), prepared.transactionId(), ex.getMessage());
+            dispatchOutboxSafely(failedBeforeExec.outboxId(), failedBeforeExec.payment());
             throw ex;
         } catch (RuntimeException ex) {
-            // Unexpected gateway exception leaves the true outcome ambiguous; lock under UNKNOWN.
             finalizeChargeOutcome(
-                    order.getId(),
+                    prepared.orderId(),
                     prepared.transactionId(),
                     new PaymentGateway.GatewayResponse(
                             PaymentGateway.GatewayStatus.UNKNOWN,
@@ -159,27 +209,35 @@ public class PaymentService {
                             "Unexpected gateway error; outcome unknown pending reconciliation",
                             paymentGateway.isSimulated(),
                             paymentGateway.getProviderName()));
+            propagateUnknownOutcomeBestEffort(
+                    prepared.orderId(), customerId, prepared.transactionReference(), ex.getMessage());
             throw new ServiceUnavailableException(
                     "Payment gateway communication failed with an unknown outcome",
                     "GATEWAY_OUTCOME_UNKNOWN",
                     ex);
         }
 
-        Payment finalized = finalizeChargeOutcome(order.getId(), prepared.transactionId(), gatewayResponse);
+        FinalizedCharge finalized = finalizeChargeOutcome(prepared.orderId(), prepared.transactionId(), gatewayResponse);
+        Payment payment = finalized.payment();
 
-        boolean dispatchSucceeded = true;
-        if (finalized.getStatus() == Payment.PaymentStatus.COMPLETED
-                || finalized.getStatus() == Payment.PaymentStatus.FAILED) {
-            dispatchSucceeded = dispatchOutcomeEventSafely(finalized);
+        if (payment.getStatus() == Payment.PaymentStatus.UNKNOWN) {
+            propagateUnknownOutcomeBestEffort(
+                    prepared.orderId(), customerId, prepared.transactionReference(), payment.getFailureReason());
         }
 
-        PaymentDTO dto = getPaymentDtoWithDetails(finalized.getId());
+        boolean dispatchSucceeded = true;
+        if (payment.getStatus() == Payment.PaymentStatus.COMPLETED
+                || payment.getStatus() == Payment.PaymentStatus.FAILED) {
+            dispatchSucceeded = dispatchOutboxSafely(finalized.outboxId(), payment);
+        }
+
+        PaymentDTO dto = getPaymentDtoWithDetails(payment.getId());
         return new ProcessOutcome(dto, false, dispatchSucceeded);
     }
 
     /**
      * Retries Kafka publication for a settled payment whose initial broker publish failed,
-     * reusing the original {@code lastEventId} without charging again.
+     * reusing the original durable outbox event ID without charging again.
      */
     public PaymentDTO retryEventDispatch(Long paymentId, AuthenticatedUser currentUser) {
         Payment payment = paymentRepository.findById(paymentId)
@@ -196,12 +254,16 @@ public class PaymentService {
             return getPaymentDtoWithDetails(payment.getId());
         }
 
-        try {
-            publishPaymentStatusEvent(payment);
-            updateEventDispatchState(payment.getId(), Payment.EventDispatchStatus.SENT, null);
-        } catch (ServiceUnavailableException ex) {
-            updateEventDispatchState(payment.getId(), Payment.EventDispatchStatus.FAILED, ex.getMessage());
-            throw ex;
+        if (outboxService != null) {
+            outboxService.retryPaymentOutcomeEvent(payment);
+        } else {
+            try {
+                publishPaymentStatusEvent(payment);
+                updateEventDispatchState(payment.getId(), Payment.EventDispatchStatus.SENT, null);
+            } catch (ServiceUnavailableException ex) {
+                updateEventDispatchState(payment.getId(), Payment.EventDispatchStatus.FAILED, ex.getMessage());
+                throw ex;
+            }
         }
 
         return getPaymentDtoWithDetails(payment.getId());
@@ -261,12 +323,15 @@ public class PaymentService {
                 paymentId, prepared.refundId(), prepared.priorPaymentStatus(), gatewayResponse);
 
         if (finalized.refund().getStatus() == PaymentRefund.RefundStatus.COMPLETED) {
-            try {
-                eventProducer.publishPaymentRefundedEvent(finalized.payment(), finalized.refund());
-            } catch (ServiceUnavailableException ex) {
-                // Keep settled refund durable; Order/Notification reconciliation is tracked separately.
-                logger.warn("Refund {} succeeded in DB, but PAYMENT_REFUNDED dispatch failed: {}",
-                        finalized.refund().getRefundReference(), ex.getMessage());
+            if (outboxService != null && finalized.outboxId() != null) {
+                outboxService.dispatchByOutboxIdSafely(finalized.outboxId());
+            } else {
+                try {
+                    eventProducer.publishPaymentRefundedEvent(finalized.payment(), finalized.refund());
+                } catch (ServiceUnavailableException ex) {
+                    logger.warn("Refund {} succeeded in DB, but PAYMENT_REFUNDED dispatch failed: {}",
+                            finalized.refund().getRefundReference(), ex.getMessage());
+                }
             }
         }
 
@@ -283,6 +348,20 @@ public class PaymentService {
 
     @Transactional(readOnly = true)
     public PaymentDTO getPaymentByOrderId(Long orderId, AuthenticatedUser currentUser) {
+        return getPaymentByOrderId(orderId, currentUser, null);
+    }
+
+    /**
+     * Authorizes lookup against Order Service first so callers cannot probe whether another
+     * customer's order has an existing payment record (`404` vs `403` isolation).
+     */
+    @Transactional(readOnly = true)
+    public PaymentDTO getPaymentByOrderId(Long orderId, AuthenticatedUser currentUser, String bearerToken) {
+        String effectiveToken = resolveEffectiveBearerToken(bearerToken);
+        OrderSummaryResponse order = orderClient.getOrderById(orderId, effectiveToken);
+        if (!currentUser.isAdmin() && !order.getCustomerId().equals(currentUser.getUserId())) {
+            throw new AccessDeniedException("You are not authorized to access this order's payment");
+        }
         Payment payment = paymentRepository.findByOrderId(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment not found for order: " + orderId, "PAYMENT_NOT_FOUND"));
         enforcePaymentOwnership(payment, currentUser);
@@ -358,25 +437,145 @@ public class PaymentService {
 
     // ===================== Transactional State Helpers =====================
 
+    private IdempotentLookupResult resolveExistingIdempotentTx(
+            PaymentTransaction existingTx,
+            String incomingHash,
+            Long customerId) {
+        if (existingTx.getRequestHash() != null && !existingTx.getRequestHash().equals(incomingHash)) {
+            throw new PaymentStateException(
+                    "Idempotency key has already been used for a different payment request",
+                    "IDEMPOTENCY_CONFLICT");
+        }
+
+        PaymentTransaction currentTx = existingTx;
+        if (currentTx.getStatus() == PaymentTransaction.TransactionStatus.PROCESSING
+                || currentTx.getStatus() == PaymentTransaction.TransactionStatus.INITIATED) {
+            currentTx = waitForInFlightAttemptIfActive(currentTx);
+        }
+
+        if (currentTx.getStatus() == PaymentTransaction.TransactionStatus.SUCCEEDED
+                || currentTx.getStatus() == PaymentTransaction.TransactionStatus.UNKNOWN) {
+            return new IdempotentLookupResult(handleIdempotentPaymentReplay(currentTx, incomingHash), null);
+        }
+
+        if (currentTx.getStatus() == PaymentTransaction.TransactionStatus.FAILED) {
+            Payment payment = paymentRepository.findById(currentTx.getPayment().getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Payment not found", "PAYMENT_NOT_FOUND"));
+            if (payment.getStatus() == Payment.PaymentStatus.INITIATED && !payment.isClaimAcquired()) {
+                throw new PaymentStateException(
+                        currentTx.getFailureReason() != null
+                                ? currentTx.getFailureReason()
+                                : "Previous payment attempt was rejected before charging",
+                        "PAYMENT_ATTEMPT_REJECTED");
+            }
+            return new IdempotentLookupResult(handleIdempotentPaymentReplay(currentTx, incomingHash), null);
+        }
+
+        if (currentTx.getStatus() == PaymentTransaction.TransactionStatus.PROCESSING) {
+            throw new PaymentStateException(
+                    "A payment attempt with this idempotency key is currently processing",
+                    "PAYMENT_IN_PROGRESS");
+        }
+
+        if (currentTx.getStatus() != PaymentTransaction.TransactionStatus.INITIATED) {
+            throw new PaymentStateException(
+                    "Unrecognized payment transaction state pending reconciliation",
+                    "PAYMENT_STATE_INVALID");
+        }
+
+        // INITIATED transaction after interrupted claim acquisition: deterministically resume the SAME attemptId.
+        final PaymentTransaction txToResume = currentTx;
+        return requiresNewTransactionTemplate.execute(status -> {
+            Payment payment = paymentRepository.findByIdForUpdate(txToResume.getPayment().getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Payment not found", "PAYMENT_NOT_FOUND"));
+            if (payment.isClaimAcquired() || payment.getStatus() == Payment.PaymentStatus.PROCESSING) {
+                throw new PaymentStateException(
+                        "A payment attempt is already active for this order",
+                        "PAYMENT_IN_PROGRESS");
+            }
+            PreparedCharge resumed = new PreparedCharge(
+                    payment.getOrderId(),
+                    txToResume.getId(),
+                    txToResume.getTransactionReference(),
+                    txToResume.getAmount(),
+                    null,
+                    null,
+                    null);
+            return new IdempotentLookupResult(null, resumed);
+        });
+    }
+
+    private PaymentTransaction waitForInFlightAttemptIfActive(PaymentTransaction tx) {
+        if (tx.getId() == null) {
+            return tx;
+        }
+        Long paymentId = tx.getPayment() != null ? tx.getPayment().getId() : null;
+        if (paymentId != null) {
+            Boolean isExplicitClaimTimeout = requiresNewTransactionTemplate.execute(status -> {
+                Payment linked = paymentRepository.findById(paymentId).orElse(null);
+                return linked != null
+                        && linked.getStatus() == Payment.PaymentStatus.PENDING
+                        && !linked.isClaimAcquired()
+                        && tx.getStatus() == PaymentTransaction.TransactionStatus.INITIATED;
+            });
+            if (Boolean.TRUE.equals(isExplicitClaimTimeout)) {
+                // Explicit claim-timeout state: resume immediately on same-key replay without polling.
+                return tx;
+            }
+        }
+        for (int i = 0; i < 20; i++) {
+            try {
+                Thread.sleep(100L);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            TxPollSnapshot snapshot = requiresNewTransactionTemplate.execute(status -> {
+                PaymentTransaction refreshed = transactionRepository.findById(tx.getId()).orElse(tx);
+                Long pid = refreshed.getPayment() != null ? refreshed.getPayment().getId() : paymentId;
+                Payment latestPayment = pid != null ? paymentRepository.findById(pid).orElse(null) : null;
+                boolean claimTimeoutPending = latestPayment != null
+                        && latestPayment.getStatus() == Payment.PaymentStatus.PENDING
+                        && !latestPayment.isClaimAcquired();
+                return new TxPollSnapshot(refreshed, claimTimeoutPending);
+            });
+            if (snapshot != null) {
+                PaymentTransaction refreshed = snapshot.tx();
+                if (refreshed.getStatus() != PaymentTransaction.TransactionStatus.PROCESSING
+                        && refreshed.getStatus() != PaymentTransaction.TransactionStatus.INITIATED) {
+                    return refreshed;
+                }
+                if (snapshot.claimTimeoutPending()) {
+                    return refreshed;
+                }
+            }
+        }
+        PaymentTransaction finalRead = requiresNewTransactionTemplate.execute(
+                status -> transactionRepository.findById(tx.getId()).orElse(tx));
+        return finalRead != null ? finalRead : tx;
+    }
+
     private ProcessOutcome handleIdempotentPaymentReplay(PaymentTransaction existingTx, String incomingHash) {
         if (existingTx.getRequestHash() != null && !existingTx.getRequestHash().equals(incomingHash)) {
             throw new PaymentStateException(
                     "Idempotency key has already been used for a different payment request",
                     "IDEMPOTENCY_CONFLICT");
         }
-        Payment payment = paymentRepository.findById(existingTx.getPayment().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Payment not found", "PAYMENT_NOT_FOUND"));
+        Long paymentId = existingTx.getPayment().getId();
+        Payment payment = requiresNewTransactionTemplate.execute(status ->
+                paymentRepository.findById(paymentId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Payment not found", "PAYMENT_NOT_FOUND")));
 
         boolean dispatchOk = payment.getEventDispatchStatus() == Payment.EventDispatchStatus.SENT
                 || payment.getEventDispatchStatus() == Payment.EventDispatchStatus.NOT_REQUIRED;
         if (!dispatchOk && (payment.getStatus() == Payment.PaymentStatus.COMPLETED
                 || payment.getStatus() == Payment.PaymentStatus.FAILED)) {
-            dispatchOk = dispatchOutcomeEventSafely(payment);
+            dispatchOk = retryOrDispatchExistingEvent(payment);
         }
         return new ProcessOutcome(getPaymentDtoWithDetails(payment.getId()), true, dispatchOk);
     }
 
-    private PreparedCharge claimChargeAttempt(
+    private PreparedCharge prepareLocalAttempt(
             Long orderId,
             Long customerId,
             BigDecimal trustedAmount,
@@ -384,81 +583,155 @@ public class PaymentService {
             Payment.PaymentMethod paymentMethod,
             String idempotencyKey,
             String requestHash) {
-        try {
-            return transactionTemplate.execute(status -> {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                return transactionTemplate.execute(status -> {
+                    if (idempotencyKey != null) {
+                        Optional<PaymentTransaction> existingTx =
+                                transactionRepository.findByCustomerIdAndIdempotencyKey(customerId, idempotencyKey);
+                        if (existingTx.isPresent()) {
+                            return new PreparedCharge(
+                                    orderId, null, null, trustedAmount, null, null, existingTx.get());
+                        }
+                    }
+
+                    Payment payment = paymentRepository.findByOrderIdForUpdate(orderId).orElseGet(() -> {
+                        Payment created = new Payment();
+                        created.setPaymentReference(generatePaymentReference());
+                        created.setOrderId(orderId);
+                        created.setCustomerId(customerId);
+                        created.setAmount(trustedAmount);
+                        created.setCurrency(currency);
+                        created.setRefundedAmount(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+                        created.setPaymentMethod(paymentMethod);
+                        created.setStatus(Payment.PaymentStatus.INITIATED);
+                        created.setSimulated(paymentGateway.isSimulated());
+                        created.setEventDispatchStatus(Payment.EventDispatchStatus.PENDING);
+                        created.setClaimAcquired(false);
+                        return paymentRepository.saveAndFlush(created);
+                    });
+
+                    validatePaymentTransitionForCharge(payment);
+
+                    String attemptRef = generateTransactionReference();
+                    payment.setStatus(Payment.PaymentStatus.INITIATED);
+                    payment.setAmount(trustedAmount);
+                    payment.setCurrency(currency);
+                    payment.setPaymentMethod(paymentMethod);
+                    payment.setIdempotencyKey(idempotencyKey);
+                    payment.setRequestHash(requestHash);
+                    payment.setFailureReason(null);
+                    payment.setActiveAttemptReference(attemptRef);
+                    payment.setClaimAcquired(false);
+                    payment.setSimulated(paymentGateway.isSimulated());
+                    payment = paymentRepository.save(payment);
+
+                    int attemptNumber = (int) transactionRepository.countByPaymentId(payment.getId()) + 1;
+                    PaymentTransaction tx = new PaymentTransaction();
+                    tx.setPayment(payment);
+                    tx.setOrderId(orderId);
+                    tx.setCustomerId(customerId);
+                    tx.setTransactionReference(attemptRef);
+                    tx.setTransactionType(PaymentTransaction.TransactionType.CHARGE);
+                    tx.setAttemptNumber(attemptNumber);
+                    tx.setAmount(trustedAmount);
+                    tx.setCurrency(currency);
+                    tx.setPaymentMethod(paymentMethod);
+                    tx.setStatus(PaymentTransaction.TransactionStatus.INITIATED);
+                    tx.setIdempotencyKey(idempotencyKey);
+                    tx.setRequestHash(requestHash);
+                    tx.setSimulated(paymentGateway.isSimulated());
+
+                    tx = transactionRepository.saveAndFlush(tx);
+                    return new PreparedCharge(orderId, tx.getId(), attemptRef, trustedAmount, null, null, null);
+                });
+            } catch (DataIntegrityViolationException | ConcurrencyFailureException ex) {
                 if (idempotencyKey != null) {
-                    Optional<PaymentTransaction> existingTx =
-                            transactionRepository.findByCustomerIdAndIdempotencyKey(customerId, idempotencyKey);
-                    if (existingTx.isPresent()) {
-                        ProcessOutcome replay = handleIdempotentPaymentReplay(existingTx.get(), requestHash);
-                        return new PreparedCharge(null, null, replay);
+                    Optional<PaymentTransaction> existingTx = requiresNewTransactionTemplate.execute(
+                            s -> transactionRepository.findByCustomerIdAndIdempotencyKey(customerId, idempotencyKey));
+                    if (existingTx != null && existingTx.isPresent()) {
+                        return new PreparedCharge(
+                                orderId, null, null, trustedAmount, null, null, existingTx.get());
                     }
                 }
-
-                Payment payment = paymentRepository.findByOrderIdForUpdate(orderId).orElseGet(() -> {
-                    Payment created = new Payment();
-                    created.setPaymentReference(generatePaymentReference());
-                    created.setOrderId(orderId);
-                    created.setCustomerId(customerId);
-                    created.setAmount(trustedAmount);
-                    created.setCurrency(currency);
-                    created.setRefundedAmount(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
-                    created.setPaymentMethod(paymentMethod);
-                    created.setStatus(Payment.PaymentStatus.INITIATED);
-                    created.setSimulated(paymentGateway.isSimulated());
-                    created.setEventDispatchStatus(Payment.EventDispatchStatus.PENDING);
-                    return paymentRepository.saveAndFlush(created);
-                });
-
-                validatePaymentTransitionForCharge(payment);
-
-                // Keep Payment's primary reference current with the active attempt while prior
-                // attempts remain preserved in payment_transactions.
-                payment.setStatus(Payment.PaymentStatus.PROCESSING);
-                payment.setAmount(trustedAmount);
-                payment.setCurrency(currency);
-                payment.setPaymentMethod(paymentMethod);
-                payment.setIdempotencyKey(idempotencyKey);
-                payment.setRequestHash(requestHash);
-                payment.setFailureReason(null);
-                payment.setSimulated(paymentGateway.isSimulated());
-                payment = paymentRepository.save(payment);
-
-                int attemptNumber = (int) transactionRepository.countByPaymentId(payment.getId()) + 1;
-                PaymentTransaction tx = new PaymentTransaction();
-                tx.setPayment(payment);
-                tx.setOrderId(orderId);
-                tx.setCustomerId(customerId);
-                tx.setTransactionReference(generateTransactionReference());
-                tx.setTransactionType(PaymentTransaction.TransactionType.CHARGE);
-                tx.setAttemptNumber(attemptNumber);
-                tx.setAmount(trustedAmount);
-                tx.setCurrency(currency);
-                tx.setPaymentMethod(paymentMethod);
-                tx.setStatus(PaymentTransaction.TransactionStatus.PROCESSING);
-                tx.setIdempotencyKey(idempotencyKey);
-                tx.setRequestHash(requestHash);
-                tx.setSimulated(paymentGateway.isSimulated());
-
-                tx = transactionRepository.saveAndFlush(tx);
-                return new PreparedCharge(tx.getId(), tx.getTransactionReference(), null);
-            });
-        } catch (DataIntegrityViolationException ex) {
-            // Handle concurrent same-order creation or same-key race cleanly without duplicate charges.
-            if (idempotencyKey != null) {
-                Optional<PaymentTransaction> existingTx =
-                        transactionRepository.findByCustomerIdAndIdempotencyKey(customerId, idempotencyKey);
-                if (existingTx.isPresent()) {
-                    return new PreparedCharge(null, null, handleIdempotentPaymentReplay(existingTx.get(), requestHash));
+                if (ex instanceof ConcurrencyFailureException && attempt == 0) {
+                    try {
+                        Thread.sleep(40L);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                    continue;
                 }
+                throw new PaymentStateException(
+                        "Concurrent payment request detected for order: " + orderId,
+                        "CONCURRENT_PAYMENT_CONFLICT");
             }
-            throw new PaymentStateException(
-                    "Concurrent payment request detected for order: " + orderId,
-                    "CONCURRENT_PAYMENT_CONFLICT");
+        }
+        throw new PaymentStateException(
+                "Concurrent payment request detected for order: " + orderId,
+                "CONCURRENT_PAYMENT_CONFLICT");
+    }
+
+    private void markClaimAcquisitionTimedOut(Long orderId, String attemptRef) {
+        requiresNewTransactionTemplate.executeWithoutResult(status ->
+                paymentRepository.findByOrderIdForUpdate(orderId).ifPresent(payment -> {
+                    if (attemptRef.equals(payment.getActiveAttemptReference()) && !payment.isClaimAcquired()) {
+                        payment.setStatus(Payment.PaymentStatus.PENDING);
+                        paymentRepository.save(payment);
+                    }
+                }));
+    }
+
+    private void markClaimRejectedBeforeExecution(
+            Long orderId,
+            Long transactionId,
+            String attemptRef,
+            String reason) {
+        requiresNewTransactionTemplate.executeWithoutResult(status -> {
+            transactionRepository.findById(transactionId).ifPresent(tx -> {
+                tx.setStatus(PaymentTransaction.TransactionStatus.FAILED);
+                tx.setFailureReason(truncateReason(reason));
+                transactionRepository.save(tx);
+            });
+            paymentRepository.findByOrderIdForUpdate(orderId).ifPresent(payment -> {
+                if (attemptRef.equals(payment.getActiveAttemptReference()) && !payment.isClaimAcquired()) {
+                    payment.setActiveAttemptReference(null);
+                    payment.setStatus(Payment.PaymentStatus.INITIATED);
+                    paymentRepository.save(payment);
+                }
+            });
+        });
+    }
+
+    private void promoteAttemptToProcessing(Long orderId, Long transactionId, String attemptRef) {
+        requiresNewTransactionTemplate.executeWithoutResult(status -> {
+            Payment payment = paymentRepository.findByOrderIdForUpdate(orderId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Payment not found for order: " + orderId, "PAYMENT_NOT_FOUND"));
+            payment.setClaimAcquired(true);
+            payment.setActiveAttemptReference(attemptRef);
+            payment.setStatus(Payment.PaymentStatus.PROCESSING);
+            paymentRepository.save(payment);
+
+            transactionRepository.findById(transactionId).ifPresent(tx -> {
+                tx.setStatus(PaymentTransaction.TransactionStatus.PROCESSING);
+                transactionRepository.save(tx);
+            });
+        });
+    }
+
+    private void propagateUnknownOutcomeBestEffort(
+            Long orderId,
+            Long customerId,
+            String attemptRef,
+            String reason) {
+        try {
+            orderClient.recordPaymentClaimOutcome(orderId, customerId, attemptRef, "UNKNOWN", reason);
+        } catch (RuntimeException ex) {
+            logger.warn("Could not immediately sync UNKNOWN claim outcome for orderId={}: {}", orderId, ex.getMessage());
         }
     }
 
-    private Payment finalizeChargeFailureBeforeExecution(Long orderId, Long transactionId, String reason) {
+    private FinalizedCharge finalizeChargeFailureBeforeExecution(Long orderId, Long transactionId, String reason) {
         return finalizeChargeOutcome(
                 orderId,
                 transactionId,
@@ -470,7 +743,7 @@ public class PaymentService {
                         paymentGateway.getProviderName()));
     }
 
-    private Payment finalizeChargeOutcome(
+    private FinalizedCharge finalizeChargeOutcome(
             Long orderId,
             Long transactionId,
             PaymentGateway.GatewayResponse gatewayResponse) {
@@ -483,6 +756,7 @@ public class PaymentService {
             LocalDateTime now = LocalDateTime.now();
             payment.setTransactionDate(now);
             payment.setGatewayTransactionId(gatewayResponse.gatewayReferenceId());
+            payment.setActiveAttemptReference(tx.getTransactionReference());
             tx.setGatewayTransactionId(gatewayResponse.gatewayReferenceId());
 
             switch (gatewayResponse.status()) {
@@ -513,8 +787,34 @@ public class PaymentService {
             }
 
             transactionRepository.save(tx);
-            return paymentRepository.save(payment);
+            Payment savedPayment = paymentRepository.save(payment);
+            Long outboxId = null;
+            if (outboxService != null && (savedPayment.getStatus() == Payment.PaymentStatus.COMPLETED
+                    || savedPayment.getStatus() == Payment.PaymentStatus.FAILED)) {
+                PaymentOutboxEvent outbox = outboxService.enqueuePaymentOutcomeInCurrentTx(savedPayment);
+                outboxId = outbox != null ? outbox.getId() : null;
+            }
+            return new FinalizedCharge(savedPayment, outboxId);
         });
+    }
+
+    private boolean dispatchOutboxSafely(Long outboxId, Payment payment) {
+        if (outboxService != null && outboxId != null) {
+            return outboxService.dispatchByOutboxIdSafely(outboxId);
+        }
+        return dispatchOutcomeEventSafely(payment);
+    }
+
+    private boolean retryOrDispatchExistingEvent(Payment payment) {
+        if (outboxService != null) {
+            try {
+                outboxService.retryPaymentOutcomeEvent(payment);
+                return true;
+            } catch (RuntimeException ex) {
+                return false;
+            }
+        }
+        return dispatchOutcomeEventSafely(payment);
     }
 
     private boolean dispatchOutcomeEventSafely(Payment payment) {
@@ -698,11 +998,27 @@ public class PaymentService {
 
             Payment savedPayment = paymentRepository.save(payment);
             PaymentRefund savedRefund = refundRepository.save(refund);
-            return new RefundFinalizeResult(savedPayment, savedRefund);
+            Long outboxId = null;
+            if (outboxService != null && savedRefund.getStatus() == PaymentRefund.RefundStatus.COMPLETED) {
+                PaymentOutboxEvent outbox = outboxService.enqueueRefundCompletedInCurrentTx(savedPayment, savedRefund);
+                outboxId = outbox != null ? outbox.getId() : null;
+            }
+            return new RefundFinalizeResult(savedPayment, savedRefund, outboxId);
         });
     }
 
     // ===================== Validation & Mapping Helpers =====================
+
+    private String resolveEffectiveBearerToken(String explicitBearerToken) {
+        if (explicitBearerToken != null && !explicitBearerToken.isBlank()) {
+            return explicitBearerToken;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getCredentials() instanceof String token && !token.isBlank()) {
+            return "Bearer " + token;
+        }
+        throw new AccessDeniedException("Missing caller authorization credentials for order ownership check");
+    }
 
     private void validateOrderEligibility(
             OrderSummaryResponse order,
@@ -729,6 +1045,21 @@ public class PaymentService {
         if ("COMPLETED".equalsIgnoreCase(order.getPaymentStatus())) {
             throw new PaymentStateException("Order has already been paid", "ORDER_ALREADY_PAID");
         }
+        if ("FAILED".equalsIgnoreCase(order.getPaymentStatus())) {
+            throw new PaymentStateException(
+                    "Order payment has failed; start a new checkout order to pay again",
+                    "ORDER_PAYMENT_FAILED");
+        }
+        if ("ACTIVE".equalsIgnoreCase(order.getPaymentClaimStatus())) {
+            throw new PaymentStateException(
+                    "Another payment attempt is already active for this order",
+                    "PAYMENT_CLAIM_CONFLICT");
+        }
+        if ("UNKNOWN".equalsIgnoreCase(order.getPaymentClaimStatus())) {
+            throw new PaymentStateException(
+                    "Previous payment outcome is unknown; reconcile before retrying",
+                    "PAYMENT_OUTCOME_UNKNOWN");
+        }
         if (!"PENDING".equalsIgnoreCase(order.getOrderStatus())) {
             throw new PaymentStateException(
                     "Order is not eligible for payment in status: " + order.getOrderStatus(),
@@ -744,9 +1075,17 @@ public class PaymentService {
 
     private void validatePaymentTransitionForCharge(Payment payment) {
         switch (payment.getStatus()) {
-            case INITIATED, FAILED -> {
-                // Allowed: initial execution or eligible retry after prior failure.
+            case INITIATED -> {
+                if (payment.isClaimAcquired() || payment.getActiveAttemptReference() != null) {
+                    throw new PaymentStateException(
+                            "A payment attempt is already in progress for this order",
+                            "PAYMENT_IN_PROGRESS");
+                }
             }
+            case FAILED ->
+                    throw new PaymentStateException(
+                            "Payment attempt has already failed for this order; place a new order to pay again",
+                            "PAYMENT_FAILED_TERMINAL");
             case COMPLETED, REFUND_PENDING, PARTIALLY_REFUNDED, REFUNDED, REFUND_FAILED ->
                     throw new PaymentStateException("Payment has already succeeded for this order", "ORDER_ALREADY_PAID");
             case PENDING, PROCESSING ->
@@ -948,7 +1287,20 @@ public class PaymentService {
 
     public record RefundOutcome(PaymentDTO.RefundDTO refund, boolean idempotentReplay) {}
 
-    private record PreparedCharge(Long transactionId, String transactionReference, ProcessOutcome replayOutcome) {}
+    private record PreparedCharge(
+            Long orderId,
+            Long transactionId,
+            String transactionReference,
+            BigDecimal amount,
+            ProcessOutcome replayOutcome,
+            PreparedCharge resumedAttempt,
+            PaymentTransaction deferredExistingTx) {}
+
+    private record TxPollSnapshot(PaymentTransaction tx, boolean claimTimeoutPending) {}
+
+    private record FinalizedCharge(Payment payment, Long outboxId) {}
+
+    private record IdempotentLookupResult(ProcessOutcome replayOutcome, PreparedCharge resumableAttempt) {}
 
     private record PreparedRefund(
             Long refundId,
@@ -960,5 +1312,5 @@ public class PaymentService {
             Payment.PaymentStatus priorPaymentStatus,
             PaymentDTO.RefundDTO replayDto) {}
 
-    private record RefundFinalizeResult(Payment payment, PaymentRefund refund) {}
+    private record RefundFinalizeResult(Payment payment, PaymentRefund refund, Long outboxId) {}
 }

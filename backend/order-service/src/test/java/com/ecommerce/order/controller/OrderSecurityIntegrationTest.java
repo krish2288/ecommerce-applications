@@ -6,6 +6,7 @@ import com.ecommerce.order.dto.OrderDTO;
 import com.ecommerce.order.entity.Order;
 import com.ecommerce.order.exception.GlobalExceptionHandler;
 import com.ecommerce.order.security.AuthenticatedUser;
+import com.ecommerce.order.security.InternalServiceAuthenticationFilter;
 import com.ecommerce.order.security.JwtAuthenticationFilter;
 import com.ecommerce.order.security.JwtUtil;
 import com.ecommerce.order.service.OrderService;
@@ -38,10 +39,17 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = {CartController.class, OrderController.class})
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class, JwtUtil.class, GlobalExceptionHandler.class})
+@WebMvcTest(controllers = {CartController.class, OrderController.class, InternalOrderController.class})
+@Import({
+        SecurityConfig.class,
+        InternalServiceAuthenticationFilter.class,
+        JwtAuthenticationFilter.class,
+        JwtUtil.class,
+        GlobalExceptionHandler.class
+})
 @TestPropertySource(properties = {
-        "jwt.secret=dGhpcy1pcy1hLXRlc3QtMjU2LWJpdC1zZWNyZXQta2V5LWZvci1qd3QtdGVzdGluZy0xMjM0NTY="
+        "jwt.secret=dGhpcy1pcy1hLXRlc3QtMjU2LWJpdC1zZWNyZXQta2V5LWZvci1qd3QtdGVzdGluZy0xMjM0NTY=",
+        "internal.service.secret=test-internal-service-secret-for-mvc-checks"
 })
 class OrderSecurityIntegrationTest {
 
@@ -163,6 +171,45 @@ class OrderSecurityIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.data.shippingAddress").exists());
+    }
+
+    @Test
+    void internalEndpoints_rejectCustomerAndAdminJwtsAndAllowVerifiedServiceToken() throws Exception {
+        String adminToken = createToken(1L, "admin@example.com", "ADMIN", 300_000L);
+        String body = "{\"customerId\":10,\"attemptId\":\"TXN-ABC123\",\"expectedAmount\":118.00}";
+
+        mockMvc.perform(post("/api/internal/orders/55/payment-claim")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/internal/orders/55/payment-claim")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/internal/orders/55/payment-claim")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .header("X-Internal-Service-Token", "wrong-secret")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnauthorized());
+
+        OrderDTO.PaymentClaimSummaryDTO claimSummary = new OrderDTO.PaymentClaimSummaryDTO();
+        claimSummary.setId(55L);
+        claimSummary.setPaymentClaimStatus("ACTIVE");
+        claimSummary.setPaymentClaimAttemptId("TXN-ABC123");
+        when(orderService.acquirePaymentClaim(eq(55L), eq(10L), eq("TXN-ABC123"), any(BigDecimal.class)))
+                .thenReturn(claimSummary);
+
+        mockMvc.perform(post("/api/internal/orders/55/payment-claim")
+                        .header("X-Internal-Service-Token", "test-internal-service-secret-for-mvc-checks")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.paymentClaimStatus").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.paymentClaimAttemptId").value("TXN-ABC123"));
     }
 
     private String createToken(Long userId, String email, String role, long ttlMillis) {

@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -197,6 +198,16 @@ public class InventoryService {
                     .orElseThrow(() -> new ResourceNotFoundException(
                             "Reservation not found for key: " + effectiveKey, "RESERVATION_NOT_FOUND"));
 
+            if (orderId != null && (reservation.getOrderId() == null || !reservation.getOrderId().equals(orderId))) {
+                throw new InvalidReservationStateException(
+                        "Reservation does not belong to order: " + orderId,
+                        "RESERVATION_OWNERSHIP_MISMATCH");
+            }
+            if (!reservation.getProductId().equals(productId)) {
+                throw new InvalidReservationStateException(
+                        "Reservation product mismatch for key: " + effectiveKey,
+                        "RESERVATION_PRODUCT_MISMATCH");
+            }
             if (reservation.getStatus() == InventoryReservation.ReservationStatus.RELEASED) {
                 logger.info("Idempotent release replay ignored: key={}", effectiveKey);
                 return false;
@@ -254,6 +265,21 @@ public class InventoryService {
                     .orElseThrow(() -> new ResourceNotFoundException(
                             "Reservation not found for key: " + effectiveKey, "RESERVATION_NOT_FOUND"));
 
+            if (orderId != null && (reservation.getOrderId() == null || !reservation.getOrderId().equals(orderId))) {
+                throw new InvalidReservationStateException(
+                        "Reservation does not belong to order: " + orderId,
+                        "RESERVATION_OWNERSHIP_MISMATCH");
+            }
+            if (!reservation.getProductId().equals(productId)) {
+                throw new InvalidReservationStateException(
+                        "Reservation product mismatch for key: " + effectiveKey,
+                        "RESERVATION_PRODUCT_MISMATCH");
+            }
+            if (!reservation.getQuantity().equals(quantity)) {
+                throw new InvalidReservationStateException(
+                        "Reservation quantity mismatch for key: " + effectiveKey,
+                        "RESERVATION_QUANTITY_MISMATCH");
+            }
             if (reservation.getStatus() == InventoryReservation.ReservationStatus.CONFIRMED) {
                 logger.info("Idempotent confirmation replay ignored: key={}", effectiveKey);
                 return false;
@@ -284,11 +310,20 @@ public class InventoryService {
         return true;
     }
 
+    @Transactional(readOnly = true)
     public boolean checkAvailability(Long productId, Integer quantity) {
         requirePositiveQuantity(quantity);
         return inventoryRepository.findByProductId(productId)
                 .map(inv -> inv.getAvailableQuantity() >= quantity)
                 .orElse(false);
+    }
+
+    @Transactional(readOnly = true)
+    public List<InventoryReservation> getReservationsForOrder(Long orderId) {
+        if (orderId == null) {
+            return List.of();
+        }
+        return reservationRepository.findByOrderIdOrderByIdAsc(orderId);
     }
 
     private Inventory lockInventoryByProductId(Long productId) {

@@ -40,6 +40,7 @@ public class CorrelationAndSanitizationFilter implements WebFilter, Ordered {
                     headers.remove("X-User-Id");
                     headers.remove("X-User-Role");
                     headers.remove("X-User-Email");
+                    headers.remove("X-Internal-Service-Token");
                     headers.set(REQUEST_ID_HEADER, requestId);
                 })
                 .build();

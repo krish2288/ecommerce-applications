@@ -53,14 +53,19 @@ public class PaymentEventConsumer {
         switch (eventType) {
             case "PAYMENT_COMPLETED" -> {
                 String paymentRef = textOrNull(event, "paymentReference");
+                String attemptId = textOrNull(event, "attemptId");
                 BigDecimal amount = decimalOrNull(event, "amount");
-                orderService.handlePaymentCompleted(orderId, paymentRef, amount);
+                orderService.handlePaymentCompleted(orderId, paymentRef, amount, attemptId);
             }
             case "PAYMENT_FAILED" -> {
                 String paymentRef = textOrNull(event, "paymentReference");
+                String attemptId = textOrNull(event, "attemptId");
                 String failureReason = textOrNull(event, "failureReason");
-                orderService.handlePaymentFailed(orderId, paymentRef, failureReason);
+                orderService.handlePaymentFailed(orderId, paymentRef, failureReason, attemptId);
             }
+            case "PAYMENT_REFUNDED" -> logger.info("Observed PAYMENT_REFUNDED for orderId={}; "
+                    + "automatic inventory restock and paid-order return lifecycle deferred to return workflow",
+                    orderId);
             default -> logger.debug("Ignoring unsupported payment eventType={}", eventType);
         }
 

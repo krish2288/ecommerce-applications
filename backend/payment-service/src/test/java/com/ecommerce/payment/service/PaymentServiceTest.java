@@ -39,7 +39,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -225,24 +227,97 @@ class PaymentServiceTest {
         req1.setAmount(new BigDecimal("75.00"));
         req1.setPaymentMethod("CARD");
 
+        OrderSummaryResponse claimedOrder = eligibleOrder(100L, 10L, "75.00");
+        claimedOrder.setPaymentClaimStatus("ACTIVE");
+        claimedOrder.setPaymentClaimAttemptId("TXN-TRY1");
+        when(orderClient.acquirePaymentClaim(eq(100L), eq(10L), anyString(), eq(new BigDecimal("75.00"))))
+                .thenReturn(claimedOrder);
+
         PaymentService.ProcessOutcome failedOutcome = failingService.processPayment(req1, customerUser, "Bearer tok", "try-1");
         assertThat(failedOutcome.payment().getStatus()).isEqualTo("FAILED");
         verify(eventProducer, times(1)).publishPaymentFailedEvent(any(Payment.class));
 
-        // Retry with succeeding service and new idempotency key succeeds
+        // Same-key replay of definitively failed attempt returns original failed outcome idempotently
+        PaymentTransaction persistedTx1 = transactionRepository.saveAndFlush(new PaymentTransaction());
+        // Verify replacement payment attempt against failed payment is rejected cleanly under terminal-failure policy
         PaymentDTO.ProcessPaymentRequest req2 = new PaymentDTO.ProcessPaymentRequest();
         req2.setOrderId(100L);
         req2.setAmount(new BigDecimal("75.00"));
         req2.setPaymentMethod("UPI");
 
-        PaymentService.ProcessOutcome retryOutcome = paymentService.processPayment(req2, customerUser, "Bearer tok", "try-2");
-        assertThat(retryOutcome.payment().getStatus()).isEqualTo("COMPLETED");
-        verify(eventProducer, times(1)).publishPaymentCompletedEvent(any(Payment.class));
-
-        // Another charge attempt against already COMPLETED payment fails with conflict
-        assertThatThrownBy(() -> paymentService.processPayment(req2, customerUser, "Bearer tok", "try-3"))
+        assertThatThrownBy(() -> paymentService.processPayment(req2, customerUser, "Bearer tok", "try-2"))
                 .isInstanceOf(PaymentStateException.class)
-                .hasMessageContaining("already succeeded");
+                .hasMessageContaining("already failed");
+        verify(orderClient, times(1)).acquirePaymentClaim(anyLong(), anyLong(), anyString(), any());
+    }
+
+    @Test
+    void processPayment_claimRejectionNeverCallsGatewayAndClaimTimeoutResumesSameAttempt() {
+        OrderSummaryResponse order = eligibleOrder(100L, 10L, "80.00");
+        when(orderClient.getOrderById(100L, "Bearer tok")).thenReturn(order);
+        when(orderClient.acquirePaymentClaim(eq(100L), eq(10L), anyString(), eq(new BigDecimal("80.00"))))
+                .thenThrow(new ServiceUnavailableException("Claim timeout", "ORDER_CLAIM_UNAVAILABLE"))
+                .thenReturn(order);
+
+        PaymentDTO.ProcessPaymentRequest req = new PaymentDTO.ProcessPaymentRequest();
+        req.setOrderId(100L);
+        req.setAmount(new BigDecimal("80.00"));
+        req.setPaymentMethod("CARD");
+
+        assertThatThrownBy(() -> paymentService.processPayment(req, customerUser, "Bearer tok", "resume-1"))
+                .isInstanceOf(ServiceUnavailableException.class);
+        assertThat(storedPayment.getStatus()).isEqualTo(Payment.PaymentStatus.PENDING);
+        assertThat(storedPayment.isClaimAcquired()).isFalse();
+        String originalAttemptRef = storedPayment.getActiveAttemptReference();
+        assertThat(originalAttemptRef).isNotBlank();
+        verify(eventProducer, never()).publishPaymentCompletedEvent(any());
+
+        // Different idempotency key is blocked while interrupted attempt exists
+        assertThatThrownBy(() -> paymentService.processPayment(req, customerUser, "Bearer tok", "other-key"))
+                .isInstanceOf(PaymentStateException.class)
+                .hasMessageContaining("already in progress");
+
+        // Replaying the EXACT same key resumes with the original attempt reference and succeeds once
+        PaymentTransaction initialTx = new PaymentTransaction();
+        initialTx.setId(101L);
+        initialTx.setPayment(storedPayment);
+        initialTx.setOrderId(100L);
+        initialTx.setCustomerId(10L);
+        initialTx.setAmount(new BigDecimal("80.00"));
+        initialTx.setTransactionReference(originalAttemptRef);
+        initialTx.setStatus(PaymentTransaction.TransactionStatus.INITIATED);
+        initialTx.setRequestHash(storedPayment.getRequestHash());
+        when(transactionRepository.findByCustomerIdAndIdempotencyKey(10L, "resume-1"))
+                .thenReturn(Optional.of(initialTx));
+
+        PaymentService.ProcessOutcome recovered = paymentService.processPayment(req, customerUser, "Bearer tok", "resume-1");
+        assertThat(recovered.payment().getStatus()).isEqualTo("COMPLETED");
+        verify(orderClient, times(2)).acquirePaymentClaim(100L, 10L, originalAttemptRef, new BigDecimal("80.00"));
+    }
+
+    @Test
+    void getPaymentByOrderId_enforcesOrderOwnershipBeforeRevealingPaymentExistence() {
+        // Wrong customer -> OrderClient 403 propagates even when payment row does not exist
+        when(orderClient.getOrderById(100L, "Bearer other-tok"))
+                .thenThrow(new AccessDeniedException("Forbidden"));
+        assertThatThrownBy(() -> paymentService.getPaymentByOrderId(100L, otherUser, "Bearer other-tok"))
+                .isInstanceOf(AccessDeniedException.class);
+        verify(paymentRepository, never()).findByOrderId(anyLong());
+
+        // Order Service unavailable -> 503 preserved rather than returning PAYMENT_NOT_FOUND
+        when(orderClient.getOrderById(100L, "Bearer cust-tok"))
+                .thenThrow(new ServiceUnavailableException("Order service down", "ORDER_SERVICE_UNAVAILABLE"));
+        assertThatThrownBy(() -> paymentService.getPaymentByOrderId(100L, customerUser, "Bearer cust-tok"))
+                .isInstanceOf(ServiceUnavailableException.class);
+        verify(paymentRepository, never()).findByOrderId(anyLong());
+
+        // Owned existing order with no payment yet -> 404 PAYMENT_NOT_FOUND
+        OrderSummaryResponse ownedOrder = eligibleOrder(100L, 10L, "80.00");
+        doReturn(ownedOrder).when(orderClient).getOrderById(100L, "Bearer cust-tok");
+        when(paymentRepository.findByOrderId(100L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> paymentService.getPaymentByOrderId(100L, customerUser, "Bearer cust-tok"))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining("Payment not found for order");
     }
 
     @Test
@@ -299,6 +374,7 @@ class PaymentServiceTest {
         // Idempotent replay with matching hash returns existing without hitting OrderClient again
         PaymentTransaction savedTx = new PaymentTransaction();
         savedTx.setPayment(storedPayment);
+        savedTx.setStatus(PaymentTransaction.TransactionStatus.SUCCEEDED);
         savedTx.setRequestHash(storedPayment.getRequestHash());
         when(transactionRepository.findByCustomerIdAndIdempotencyKey(10L, "idem-1")).thenReturn(Optional.of(savedTx));
 

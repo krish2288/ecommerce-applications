@@ -55,6 +55,11 @@ spring:
 jwt:
   secret: ${JWT_SECRET}
 
+app:
+  outbox:
+    scheduling-enabled: ${OUTBOX_SCHEDULING_ENABLED:true}
+    retry-delay-ms: ${OUTBOX_RETRY_DELAY_MS:5000}
+
 management:
   endpoints:
     web:

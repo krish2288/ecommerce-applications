@@ -1,5 +1,6 @@
 package com.ecommerce.inventory.event;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,9 +15,6 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Publishes inventory lifecycle events to the {@code inventory-events} Kafka topic.
- *
- * <p>Note: Database transactions in {@code InventoryService} and Kafka sends here
- * are not atomic across both systems; a Transactional Outbox is deferred to a later phase.</p>
  */
 @Component
 public class InventoryEventProducer {
@@ -34,14 +32,14 @@ public class InventoryEventProducer {
     }
 
     public void publishInventoryReservedEvent(Long orderId, Long productId, Integer quantity, Long customerId) {
-        Map<String, Object> event = baseEvent("INVENTORY_RESERVED", orderId, productId, quantity);
+        Map<String, Object> event = baseEvent("INVENTORY_RESERVED", UUID.randomUUID().toString(), orderId, productId, quantity);
         event.put("customerId", customerId);
         publish(orderId, event);
     }
 
     public void publishInventoryFailedEvent(
             Long orderId, Long productId, Integer quantity, Long customerId, String reason) {
-        Map<String, Object> event = baseEvent("INVENTORY_FAILED", orderId, productId, quantity);
+        Map<String, Object> event = baseEvent("INVENTORY_FAILED", UUID.randomUUID().toString(), orderId, productId, quantity);
         if (customerId != null) {
             event.put("customerId", customerId);
         }
@@ -50,18 +48,61 @@ public class InventoryEventProducer {
     }
 
     public void publishInventoryReleasedEvent(Long orderId, Long productId, Integer quantity) {
-        Map<String, Object> event = baseEvent("INVENTORY_RELEASED", orderId, productId, quantity);
+        Map<String, Object> event = baseEvent("INVENTORY_RELEASED", UUID.randomUUID().toString(), orderId, productId, quantity);
         publish(orderId, event);
     }
 
     public void publishInventoryDeductedEvent(Long orderId, Long productId, Integer quantity) {
-        Map<String, Object> event = baseEvent("INVENTORY_DEDUCTED", orderId, productId, quantity);
+        Map<String, Object> event = baseEvent("INVENTORY_DEDUCTED", UUID.randomUUID().toString(), orderId, productId, quantity);
         publish(orderId, event);
     }
 
-    private Map<String, Object> baseEvent(String eventType, Long orderId, Long productId, Integer quantity) {
+    public void publishInventoryDeductionFailedEvent(
+            Long orderId, Long productId, Integer quantity, String reason) {
+        Map<String, Object> event = baseEvent(
+                "INVENTORY_DEDUCTION_FAILED", UUID.randomUUID().toString(), orderId, productId, quantity);
+        event.put("reason", reason);
+        publish(orderId, event);
+    }
+
+    public String serializeEvent(
+            String eventType,
+            String eventId,
+            Long orderId,
+            Long productId,
+            Integer quantity,
+            Long customerId,
+            String reason) {
+        Map<String, Object> event = baseEvent(eventType, eventId, orderId, productId, quantity);
+        if (customerId != null) {
+            event.put("customerId", customerId);
+        }
+        if (reason != null) {
+            event.put("reason", reason);
+        }
+        try {
+            return objectMapper.writeValueAsString(event);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize inventory outbox event", ex);
+        }
+    }
+
+    public void publishRawEventOrThrow(String topic, String partitionKey, String eventType, String payloadJson) {
+        try {
+            kafkaTemplate.send(topic, partitionKey, payloadJson).get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            logger.info("Published {} event for key={}", eventType, partitionKey);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while publishing " + eventType, ex);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to publish " + eventType + ": " + ex.getMessage(), ex);
+        }
+    }
+
+    private Map<String, Object> baseEvent(
+            String eventType, String eventId, Long orderId, Long productId, Integer quantity) {
         Map<String, Object> event = new HashMap<>();
-        event.put("eventId", UUID.randomUUID().toString());
+        event.put("eventId", eventId);
         event.put("eventType", eventType);
         event.put("timestamp", Instant.now().toString());
         event.put("orderId", orderId);

@@ -144,6 +144,9 @@ public class SecurityConfig {
                     exchanges.pathMatchers(HttpMethod.GET, "/api/notifications/admin").hasRole("ADMIN");
                     exchanges.pathMatchers(HttpMethod.POST, "/api/notifications/*/retry").hasRole("ADMIN");
 
+                    // Never allow external clients to invoke internal service-to-service endpoints.
+                    exchanges.pathMatchers("/api/internal/**").denyAll();
+
                     // Every remaining path requires verified authentication.
                     exchanges.anyExchange().authenticated();
                 })

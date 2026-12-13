@@ -191,6 +191,50 @@ class InventoryAndPaymentEventConsumerTest {
     }
 
     @Test
+    void multiItemDeductionAndFailure_trackPartialConfirmedAndReconciliationWithoutRegressingPaidOrder() {
+        Order order = twoItemOrder(205L);
+        order.setOrderStatus(Order.OrderStatus.CONFIRMED);
+        order.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+        order.setPaymentClaimStatus(Order.PaymentClaimStatus.COMPLETED);
+        order.setPaymentClaimAttemptId("TXN-205");
+        order.setInventoryStatus(Order.InventoryStatus.RESERVED);
+        order.getItems().forEach(i -> i.setReservationStatus(OrderItem.ReservationStatus.RESERVED));
+        when(orderRepository.findByIdForUpdate(205L)).thenReturn(Optional.of(order));
+
+        // First item deducted -> PARTIALLY_CONFIRMED (never marked fully CONFIRMED prematurely)
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_DEDUCTED\",\"orderId\":205,\"productId\":1,\"quantity\":2}",
+                acknowledgment);
+        assertThat(order.getInventoryStatus()).isEqualTo(Order.InventoryStatus.PARTIALLY_CONFIRMED);
+        assertThat(order.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.CONFIRMED);
+
+        // Second item deduction fails -> payment stays COMPLETED & order flagged for reconciliation
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_DEDUCTION_FAILED\",\"orderId\":205,\"productId\":2,\"reason\":\"Missing reservation\"}",
+                acknowledgment);
+        assertThat(order.getPaymentStatus()).isEqualTo(Order.PaymentStatus.COMPLETED);
+        assertThat(order.getOrderStatus()).isEqualTo(Order.OrderStatus.CONFIRMED);
+        assertThat(order.getReconciliationStatus()).isEqualTo(Order.ReconciliationStatus.INVENTORY_RECONCILIATION_REQUIRED);
+
+        // Late PAYMENT_FAILED or PAYMENT_REFUNDED cannot regress completed payment
+        paymentEventConsumer.handlePaymentEvent(
+                "{\"eventType\":\"PAYMENT_FAILED\",\"orderId\":205,\"attemptId\":\"TXN-205\",\"failureReason\":\"Late fail\"}",
+                acknowledgment);
+        paymentEventConsumer.handlePaymentEvent(
+                "{\"eventType\":\"PAYMENT_REFUNDED\",\"orderId\":205,\"refundReference\":\"RFND-1\"}",
+                acknowledgment);
+        assertThat(order.getPaymentStatus()).isEqualTo(Order.PaymentStatus.COMPLETED);
+        assertThat(order.getOrderStatus()).isEqualTo(Order.OrderStatus.CONFIRMED);
+
+        // Once reconciled, item 2 deduction finishes -> CONFIRMED and clears reconciliation flag
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_DEDUCTED\",\"orderId\":205,\"productId\":2,\"quantity\":1}",
+                acknowledgment);
+        assertThat(order.getInventoryStatus()).isEqualTo(Order.InventoryStatus.CONFIRMED);
+        assertThat(order.getReconciliationStatus()).isEqualTo(Order.ReconciliationStatus.NONE);
+    }
+
+    @Test
     void malformedPayloads_acknowledgeSafelyWithoutTouchingDatabase() {
         inventoryEventConsumer.handleInventoryEvent("not-json", acknowledgment);
         paymentEventConsumer.handlePaymentEvent("{\"eventType\":\"PAYMENT_COMPLETED\"}", acknowledgment);

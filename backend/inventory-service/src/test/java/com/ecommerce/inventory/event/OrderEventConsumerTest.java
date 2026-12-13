@@ -127,4 +127,35 @@ class OrderEventConsumerTest {
         assertThrows(RuntimeException.class, () -> consumer.handleOrderEvent(payload, acknowledgment));
         verify(acknowledgment, never()).acknowledge();
     }
+
+    @Test
+    @DisplayName("ORDER_CONFIRMED deducts multi-item stock, ignores duplicates, and reports deduction failures")
+    void handleOrderConfirmed_MultiItemDeductionAndFailure() {
+        String payload = """
+                {
+                  "eventType": "ORDER_CONFIRMED",
+                  "orderId": 205,
+                  "items": [
+                    {"productId": 1, "quantity": 2},
+                    {"productId": 2, "quantity": 3}
+                  ]
+                }
+                """;
+        when(inventoryService.deductInventory(1L, 2, 205L, null)).thenReturn(true, false);
+        when(inventoryService.deductInventory(2L, 3, 205L, null))
+                .thenThrow(new com.ecommerce.inventory.exception.InvalidReservationStateException("Already released"));
+
+        consumer.handleOrderEvent(payload, acknowledgment);
+        verify(eventProducer).publishInventoryDeductedEvent(205L, 1L, 2);
+        verify(eventProducer).publishInventoryDeductionFailedEvent(205L, 2L, 3, "Already released");
+        verify(acknowledgment).acknowledge();
+
+        // Duplicate delivery on item 1 does not emit duplicate INVENTORY_DEDUCTED
+        reset(eventProducer, acknowledgment);
+        doReturn(true).when(inventoryService).deductInventory(2L, 3, 205L, null);
+        consumer.handleOrderEvent(payload, acknowledgment);
+        verify(eventProducer, never()).publishInventoryDeductedEvent(205L, 1L, 2);
+        verify(eventProducer).publishInventoryDeductedEvent(205L, 2L, 3);
+        verify(acknowledgment).acknowledge();
+    }
 }

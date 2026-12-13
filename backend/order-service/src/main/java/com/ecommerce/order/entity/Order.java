@@ -63,8 +63,24 @@ public class Order {
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "payment_claim_status", nullable = false, length = 30)
+    private PaymentClaimStatus paymentClaimStatus = PaymentClaimStatus.NONE;
+
+    @Column(name = "payment_claim_attempt_id", length = 64)
+    private String paymentClaimAttemptId;
+
+    @Column(name = "payment_claim_updated_at")
+    private LocalDateTime paymentClaimUpdatedAt;
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "inventory_status", nullable = false, length = 30)
     private InventoryStatus inventoryStatus = InventoryStatus.PENDING;
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "reconciliation_status", nullable = false, length = 30)
+    private ReconciliationStatus reconciliationStatus = ReconciliationStatus.NONE;
 
     @Column(name = "shipping_address", nullable = false, length = 500)
     private String shippingAddress;
@@ -119,10 +135,24 @@ public class Order {
     }
 
     /**
-     * Aggregated reservation state across all {@link OrderItem} lines in this order.
+     * Authoritative claim tracking preventing concurrent cancellation vs payment settlement races.
+     */
+    public enum PaymentClaimStatus {
+        NONE, ACTIVE, COMPLETED, FAILED, UNKNOWN
+    }
+
+    /**
+     * Aggregated reservation and consumption state across all {@link OrderItem} lines in this order.
      */
     public enum InventoryStatus {
-        PENDING, RESERVED, PARTIALLY_RESERVED, FAILED, RELEASED
+        PENDING, RESERVED, PARTIALLY_RESERVED, PARTIALLY_CONFIRMED, CONFIRMED, FAILED, RELEASED
+    }
+
+    /**
+     * Surfaces inventory reconciliation requirements without falsifying settled payment status.
+     */
+    public enum ReconciliationStatus {
+        NONE, INVENTORY_RECONCILIATION_REQUIRED
     }
 
     public Long getId() { return id; }
@@ -152,8 +182,20 @@ public class Order {
     public PaymentStatus getPaymentStatus() { return paymentStatus; }
     public void setPaymentStatus(PaymentStatus paymentStatus) { this.paymentStatus = paymentStatus; }
 
+    public PaymentClaimStatus getPaymentClaimStatus() { return paymentClaimStatus; }
+    public void setPaymentClaimStatus(PaymentClaimStatus paymentClaimStatus) { this.paymentClaimStatus = paymentClaimStatus; }
+
+    public String getPaymentClaimAttemptId() { return paymentClaimAttemptId; }
+    public void setPaymentClaimAttemptId(String paymentClaimAttemptId) { this.paymentClaimAttemptId = paymentClaimAttemptId; }
+
+    public LocalDateTime getPaymentClaimUpdatedAt() { return paymentClaimUpdatedAt; }
+    public void setPaymentClaimUpdatedAt(LocalDateTime paymentClaimUpdatedAt) { this.paymentClaimUpdatedAt = paymentClaimUpdatedAt; }
+
     public InventoryStatus getInventoryStatus() { return inventoryStatus; }
     public void setInventoryStatus(InventoryStatus inventoryStatus) { this.inventoryStatus = inventoryStatus; }
+
+    public ReconciliationStatus getReconciliationStatus() { return reconciliationStatus; }
+    public void setReconciliationStatus(ReconciliationStatus reconciliationStatus) { this.reconciliationStatus = reconciliationStatus; }
 
     public String getShippingAddress() { return shippingAddress; }
     public void setShippingAddress(String shippingAddress) { this.shippingAddress = shippingAddress; }
