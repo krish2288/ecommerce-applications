@@ -147,6 +147,9 @@ describe('App', () => {
                   timestamp: '',
                 });
               }
+              if (endpoint === '/payments/order/91') {
+                return of({ success: true, message: 'OK', data: null, timestamp: '' });
+              }
               return of({ success: true, message: 'OK', data: [], timestamp: '' });
             }),
           },
@@ -263,6 +266,34 @@ describe('App', () => {
     await router.navigateByUrl('/admin');
     await fixture.whenStable();
     expect(router.url).toBe('/forbidden');
+  });
+
+  it('protects /checkout/payment/:orderId with authGuard and renders lazy PaymentPage inside CheckoutLayout', async () => {
+    const fixture = TestBed.createComponent(App);
+    const router = TestBed.inject(Router);
+    const authStore = TestBed.inject(AuthStore);
+    const compiled = fixture.nativeElement as HTMLElement;
+
+    await router.navigateByUrl('/checkout/payment/91');
+    await fixture.whenStable();
+    expect(router.url).toBe('/auth/login?returnUrl=%2Fcheckout%2Fpayment%2F91');
+
+    const token = createUnsignedJwt('10', 'aria@brevik.test', 'CUSTOMER');
+    authStore.setAuthenticatedSession({
+      token,
+      type: 'Bearer',
+      userId: 10,
+      email: 'aria@brevik.test',
+      firstName: 'Aria',
+      lastName: 'Kerr',
+      role: 'CUSTOMER',
+    });
+
+    await router.navigateByUrl('/checkout/payment/91');
+    await fixture.whenStable();
+    expect(router.url).toBe('/checkout/payment/91');
+    expect(compiled.querySelector('app-checkout-layout')).toBeTruthy();
+    expect(compiled.querySelector('app-payment-page')).toBeTruthy();
   });
 
   it('normalizes /catalog/category/:id to /catalog?categoryId=:id and renders lazy CatalogPage & SearchPage inside StorefrontLayout', async () => {

@@ -1,0 +1,73 @@
+.pay-elig {
+  padding: var(--sp-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+
+  &--warning {
+    border-color: var(--status-warning-border);
+    background-color: var(--status-warning-bg);
+  }
+
+  &--error {
+    border-color: var(--status-error-border);
+    background-color: var(--status-error-bg);
+  }
+}
+
+.pay-elig__eyebrow {
+  margin: 0;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+}
+
+.pay-elig__title {
+  margin: var(--sp-1) 0 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-card-title);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+}
+
+.pay-elig__desc {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-body-sm);
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+
+.pay-elig__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  align-items: center;
+}
+
+.pay-elig__primary,
+.pay-elig__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--radius-md);
+  text-decoration: none;
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+}
+
+.pay-elig__primary {
+  background-color: var(--bg-obsidian);
+  color: var(--text-inverse);
+}
+
+.pay-elig__link {
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+
+  &:hover {
+    background-color: var(--bg-canvas);
+  }
+}

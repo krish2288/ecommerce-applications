@@ -1,0 +1,89 @@
+<aside class="pay-summary surface-card" aria-labelledby="pay-summary-heading">
+  <div class="pay-summary__top">
+    <h2 id="pay-summary-heading" class="pay-summary__title">Authoritative Order Summary</h2>
+    <span class="pay-summary__currency">USD · Server Locked</span>
+  </div>
+
+  <p class="pay-summary__subtitle text-secondary">
+    Order {{ order().orderNumber }} · Quantities and payable total verified by Order Service.
+  </p>
+
+  <ul class="pay-summary__items" aria-label="Order items to pay">
+    @for (item of order().items; track item.id) {
+      <li class="pay-summary__item">
+        <span class="pay-summary__item-name">
+          {{ item.productName }}
+          <span class="text-muted tabular-nums">× {{ item.quantity }}</span>
+        </span>
+        <span class="tabular-nums">{{ item.subtotal | currency: 'USD' : 'symbol' : '1.2-2' }}</span>
+      </li>
+    }
+  </ul>
+
+  <dl class="pay-summary__totals">
+    <div class="pay-summary__row">
+      <dt>Items Subtotal</dt>
+      <dd class="tabular-nums">
+        {{ order().totalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+      </dd>
+    </div>
+    <div class="pay-summary__row">
+      <dt>Standard Shipping</dt>
+      <dd class="tabular-nums">
+        {{ order().shippingAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+      </dd>
+    </div>
+    <div class="pay-summary__row">
+      <dt>Tax</dt>
+      <dd class="tabular-nums">
+        {{ order().taxAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+      </dd>
+    </div>
+    <div class="pay-summary__row pay-summary__row--grand">
+      <dt>Authoritative Total (USD)</dt>
+      <dd class="tabular-nums">
+        {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+      </dd>
+    </div>
+  </dl>
+
+  <div class="pay-summary__dest">
+    <span class="pay-summary__dest-label text-muted">Shipping Destination</span>
+    <p class="pay-summary__dest-value">{{ order().shippingAddress }}</p>
+  </div>
+
+  <div
+    class="pay-summary__status"
+    [class.pay-summary__status--ready]="gateState().kind === 'eligible-ready'"
+    role="status"
+  >
+    @if (gateState().kind === 'eligible-ready') {
+      Eligible for simulated {{ selectedMethod() }} settlement. Authoritative order and reservation
+      verified with no prior payment record.
+    } @else {
+      {{ gateState().blockingReason ?? gateState().message }}
+    }
+  </div>
+
+  <div class="pay-summary__actions">
+    <app-button
+      variant="primary"
+      size="md"
+      type="button"
+      [fullWidth]="true"
+      [disabled]="true"
+      ariaLabel="Payment submission disabled in Phase 9.9.1"
+    >
+      Pay {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+    </app-button>
+
+    <p class="pay-summary__phase-note text-secondary" id="pay-boundary-disclosure">
+      Payment submission is disabled in this Phase 9.9.1 verification build. No charge or mutation is
+      dispatched; live simulated processing activates in Phase 9.9.2.
+    </p>
+
+    <a class="pay-summary__back" [routerLink]="['/checkout/order', order().id]">
+      Return to Order Review
+    </a>
+  </div>
+</aside>

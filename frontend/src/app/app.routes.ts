@@ -57,18 +57,11 @@ export const routes: Routes = [
       },
       {
         path: 'payment/:orderId',
-        loadComponent: loadRouteStatus,
-        title: 'Payment — BREVIK',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'PAYMENT',
-          title: 'Payment Processing',
-          description:
-            'Authoritative order payment processing is scheduled for Phase 9.9.',
-          scheduledPhase: 'Phase 9.9',
-          primaryActionLabel: 'Return to Shopping Bag',
-          primaryActionRoute: '/cart',
-        } satisfies RouteStatusData,
+        loadComponent: () =>
+          import('./features/payments/pages/payment/payment').then(
+            (m) => m.PaymentPage,
+          ),
+        title: 'Complete Payment — BREVIK',
       },
     ],
   },

@@ -1,0 +1,64 @@
+<section class="pay-methods surface-card" aria-labelledby="pay-methods-heading">
+  <div class="pay-methods__header">
+    <div>
+      <h2 id="pay-methods-heading" class="pay-methods__title">1. Select Payment Method</h2>
+      <p class="pay-methods__subtitle text-secondary">
+        Simulated local development payment environment — no real money or card/banking
+        credentials are collected.
+      </p>
+    </div>
+    <span class="pay-methods__env-badge">Simulated Environment</span>
+  </div>
+
+  <div class="pay-methods__notice" role="note">
+    <app-icon name="info" size="sm" />
+    <span>
+      Only verified immediate simulated methods are enabled. Payment execution and transaction
+      settlement activate in Phase 9.9.2.
+    </span>
+  </div>
+
+  <fieldset
+    class="pay-methods__group"
+    role="radiogroup"
+    aria-labelledby="pay-methods-heading"
+    [disabled]="disabled()"
+  >
+    @for (opt of options; track opt.value) {
+      @let radioId = 'brevik-pay-method-' + opt.value;
+      @let checked = selectedMethod() === opt.value;
+      <label
+        class="pay-method-card"
+        [class.pay-method-card--selected]="checked"
+        [class.pay-method-card--disabled]="disabled()"
+        [for]="radioId"
+      >
+        <input
+          class="pay-method-card__input"
+          type="radio"
+          name="brevik-payment-method"
+          [id]="radioId"
+          [value]="opt.value"
+          [checked]="checked"
+          [disabled]="disabled()"
+          (change)="onSelect(opt.value)"
+        />
+        <span class="pay-method-card__radio" [class.pay-method-card__radio--checked]="checked" aria-hidden="true">
+          <span class="pay-method-card__dot"></span>
+        </span>
+        <span class="pay-method-card__icon" aria-hidden="true">
+          <app-icon [name]="opt.icon" size="md" />
+        </span>
+        <span class="pay-method-card__body">
+          <span class="pay-method-card__label">{{ opt.label }}</span>
+          <span class="pay-method-card__desc text-secondary">{{ opt.description }}</span>
+        </span>
+      </label>
+    }
+  </fieldset>
+
+  <p class="pay-methods__footnote text-muted">
+    Cash on Delivery is unavailable because BREVIK currently settles orders immediately upon
+    confirmation without deferred courier collection.
+  </p>
+</section>

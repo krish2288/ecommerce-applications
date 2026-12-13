@@ -1,0 +1,84 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.payment-page {
+  padding-block: var(--sp-6) var(--sp-10);
+}
+
+.payment-page__topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-5);
+}
+
+.payment-page__return {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding-inline: var(--sp-1);
+  color: var(--text-primary);
+  text-decoration: none;
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+}
+
+.payment-page__header {
+  margin-bottom: var(--sp-6);
+}
+
+.payment-page__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-page-title);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.payment-page__subtitle {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-body);
+}
+
+.payment-page__skeleton,
+.payment-page__grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-6);
+  align-items: start;
+
+  @include mx.respond-above('lg') {
+    grid-template-columns: minmax(0, 1fr) 360px;
+  }
+}
+
+.payment-page__skel-card {
+  padding: var(--sp-5);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.payment-page__left,
+.payment-page__right {
+  min-width: 0;
+}
+
+.payment-page__links {
+  margin-top: var(--sp-3);
+}
+
+.payment-page__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--text-primary);
+  text-decoration: underline;
+  font-size: var(--fs-body-sm);
+}

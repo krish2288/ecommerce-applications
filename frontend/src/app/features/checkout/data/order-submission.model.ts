@@ -101,4 +101,5 @@ export interface PaymentHandoffCheckResult {
   readonly eligible: boolean;
   readonly blockingReason: string | null;
   readonly view: AuthoritativeOrderView | null;
+  readonly errorStatus?: number | null;
 }

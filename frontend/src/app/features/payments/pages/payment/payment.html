@@ -1,0 +1,115 @@
+<div class="payment-page">
+  <div class="container">
+    <div class="payment-page__topbar">
+      <a class="payment-page__return" [routerLink]="returnOrderLink()">
+        <app-icon name="chevron-left" size="xs" />
+        <span>Return to Order Status</span>
+      </a>
+
+      <app-checkout-progress [activeStep]="3" />
+    </div>
+
+    <header class="payment-page__header">
+      <h1 tabindex="-1" class="payment-page__title">{{ pageTitle() }}</h1>
+      <p class="payment-page__subtitle text-secondary">
+        Authoritative order total and simulated payment readiness check via BREVIK Gateway.
+      </p>
+    </header>
+
+    @if (store.loadState() === 'loading' || store.loadState() === 'idle') {
+      <section class="payment-page__skeleton" aria-busy="true" aria-label="Verifying order and payment eligibility">
+        <div class="payment-page__skel-card surface-card">
+          <app-skeleton width="44%" height="26px" />
+          <app-skeleton width="100%" height="64px" />
+          <app-skeleton width="100%" height="64px" />
+        </div>
+        <div class="payment-page__skel-card surface-card">
+          <app-skeleton width="56%" height="24px" />
+          <app-skeleton width="100%" height="120px" />
+        </div>
+      </section>
+    } @else if (store.loadState() === 'invalid-id') {
+      <app-empty-state
+        icon="alert"
+        title="Invalid order link"
+        description="The requested payment link does not contain a valid positive order identifier."
+        actionLabel="View Shopping Bag"
+        (actionClick)="goToBag()"
+      >
+        <div class="payment-page__links">
+          <a class="payment-page__link" routerLink="/catalog">Browse Catalog</a>
+        </div>
+      </app-empty-state>
+    } @else if (store.loadState() === 'error') {
+      @if (store.errorStatus() === 404 || store.errorStatus() === 400) {
+        <app-empty-state
+          icon="alert"
+          title="Order not found"
+          [description]="store.errorMessage() ?? 'We could not locate that order under your account.'"
+          actionLabel="View Shopping Bag"
+          (actionClick)="goToBag()"
+        >
+          <div class="payment-page__links">
+            <a class="payment-page__link" routerLink="/catalog">Browse Catalog</a>
+          </div>
+        </app-empty-state>
+      } @else if (store.errorStatus() === 403) {
+        <app-empty-state
+          icon="alert"
+          title="Payment access restricted"
+          description="You are not authorized to access or pay for this order under the active session."
+          actionLabel="Browse Catalog"
+          (actionClick)="goToCatalog()"
+        >
+          <div class="payment-page__links">
+            <a class="payment-page__link" routerLink="/cart">Return to Shopping Bag</a>
+          </div>
+        </app-empty-state>
+      } @else {
+        <app-error-state
+          title="Unable to verify order for payment"
+          [message]="store.errorMessage() ?? 'Order Service could not be reached right now. Retry verification below.'"
+          retryLabel="Retry Payment Verification"
+          (retry)="onRefresh()"
+        />
+      }
+    } @else if (store.order(); as order) {
+      @if (store.gateState(); as gate) {
+        <div class="payment-page__grid">
+          <div class="payment-page__left">
+            @if (store.existingPayment(); as payment) {
+              <app-payment-existing-state
+                [payment]="payment"
+                [order]="order"
+                [gateState]="gate"
+                [refreshing]="store.loadState() === 'loading'"
+                (refreshStatus)="onRefresh()"
+              />
+            } @else if (gate.kind === 'eligible-ready') {
+              <app-payment-method-selector
+                [selectedMethod]="store.selectedMethod()"
+                [disabled]="false"
+                (methodSelected)="onMethodSelected($event)"
+              />
+            } @else {
+              <app-payment-eligibility-state
+                [order]="order"
+                [gateState]="gate"
+                [refreshing]="store.loadState() === 'loading'"
+                (refreshStatus)="onRefresh()"
+              />
+            }
+          </div>
+
+          <div class="payment-page__right">
+            <app-payment-order-summary
+              [order]="order"
+              [gateState]="gate"
+              [selectedMethod]="store.selectedMethod()"
+            />
+          </div>
+        </div>
+      }
+    }
+  </div>
+</div>

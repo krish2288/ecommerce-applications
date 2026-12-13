@@ -20,7 +20,10 @@ export type IconName =
   | 'plus'
   | 'filter'
   | 'bell'
-  | 'logout';
+  | 'logout'
+  | 'credit-card'
+  | 'smartphone'
+  | 'landmark';
 
 export type IconSize = 'xs' | 'sm' | 'md' | 'lg' | number;
 
@@ -120,6 +123,24 @@ const ICON_DEFINITIONS: Readonly<Record<IconName, SvgIconDefinition>> = {
       'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4',
       'M16 17l5-5-5-5',
       'M21 12H9',
+    ],
+  },
+  'credit-card': {
+    rects: [{ x: 2.5, y: 5, width: 19, height: 14, rx: 2 }],
+    paths: ['M2.5 10h19', 'M6.5 15h4'],
+  },
+  smartphone: {
+    rects: [{ x: 6, y: 2.5, width: 12, height: 19, rx: 2 }],
+    paths: ['M11 18h2'],
+  },
+  landmark: {
+    paths: [
+      'M3 10h18L12 3 3 10Z',
+      'M6 10v8',
+      'M10 10v8',
+      'M14 10v8',
+      'M18 10v8',
+      'M3 20h18',
     ],
   },
 };

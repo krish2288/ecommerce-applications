@@ -1,0 +1,80 @@
+<section class="pay-existing surface-card" [class]="toneClass()" role="status">
+  <div class="pay-existing__top">
+    <div>
+      <p class="pay-existing__ref text-secondary tabular-nums">
+        PAYMENT {{ payment().paymentReference }} · {{ payment().paymentMethod }}
+      </p>
+      <h2 class="pay-existing__title">{{ gateState().headline }}</h2>
+    </div>
+
+    <div class="pay-existing__badges">
+      <span class="pay-existing__pill">{{ gatewayStatusText() }}</span>
+      @if (payment().simulated) {
+        <span class="pay-existing__pill">Simulated Record</span>
+      }
+    </div>
+  </div>
+
+  <p class="pay-existing__desc">{{ gateState().message }}</p>
+
+  <dl class="pay-existing__facts tabular-nums">
+    <div class="pay-existing__fact">
+      <dt>Payment Service Amount</dt>
+      <dd>{{ payment().amount | currency: payment().currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+    <div class="pay-existing__fact">
+      <dt>Order Service State</dt>
+      <dd>{{ orderStatusText() }} · {{ orderPaymentText() }}</dd>
+    </div>
+    <div class="pay-existing__fact">
+      <dt>Event Synchronization</dt>
+      <dd>{{ eventStatusText() }}</dd>
+    </div>
+    @if (payment().refundedAmount > 0 || (payment().refunds && payment().refunds.length > 0)) {
+      <div class="pay-existing__fact">
+        <dt>Refunded / Remaining Balance</dt>
+        <dd>
+          {{ payment().refundedAmount | currency: payment().currency : 'symbol' : '1.2-2' }} /
+          {{ payment().refundableBalance | currency: payment().currency : 'symbol' : '1.2-2' }}
+        </dd>
+      </div>
+    }
+    @if (payment().createdAt; as createdAt) {
+      <div class="pay-existing__fact">
+        <dt>Recorded</dt>
+        <dd>{{ createdAt | date: 'medium' }}</dd>
+      </div>
+    }
+  </dl>
+
+  @if (payment().refunds && payment().refunds.length > 0) {
+    <div class="pay-existing__refunds">
+      <p class="pay-existing__subhead">Recorded Refunds</p>
+      <ul class="pay-existing__refund-list tabular-nums">
+        @for (rfnd of payment().refunds; track rfnd.id) {
+          <li>
+            <span>{{ rfnd.refundReference }} · {{ rfnd.status }}</span>
+            <span>{{ rfnd.amount | currency: rfnd.currency : 'symbol' : '1.2-2' }}</span>
+          </li>
+        }
+      </ul>
+    </div>
+  }
+
+  <div class="pay-existing__actions">
+    <app-button
+      variant="outline"
+      size="md"
+      type="button"
+      [loading]="refreshing()"
+      [disabled]="refreshing()"
+      (pressed)="refreshStatus.emit()"
+    >
+      Refresh Payment Status
+    </app-button>
+
+    <a class="pay-existing__link" [routerLink]="['/checkout/order', order().id]">
+      Return to Order Review
+    </a>
+  </div>
+</section>

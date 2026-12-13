@@ -1,0 +1,36 @@
+<section class="pay-elig surface-card" [class]="bannerClass()" role="alert">
+  <div class="pay-elig__copy">
+    <p class="pay-elig__eyebrow text-secondary tabular-nums">
+      ORDER {{ order().orderNumber }} · {{ order().orderStatus }} · STOCK {{ order().inventoryStatus }}
+    </p>
+    <h2 class="pay-elig__title">{{ gateState().headline }}</h2>
+    <p class="pay-elig__desc">{{ gateState().message }}</p>
+  </div>
+
+  <div class="pay-elig__actions">
+    @if (gateState().kind === 'requires-order-review') {
+      <a class="pay-elig__primary" [routerLink]="['/checkout/order', order().id]">
+        Review &amp; Confirm Order Details
+      </a>
+    }
+
+    <app-button
+      variant="outline"
+      size="md"
+      type="button"
+      [loading]="refreshing()"
+      [disabled]="refreshing()"
+      (pressed)="refreshStatus.emit()"
+    >
+      Refresh Order &amp; Payment Status
+    </app-button>
+
+    @if (gateState().kind !== 'requires-order-review') {
+      <a class="pay-elig__link" [routerLink]="['/checkout/order', order().id]">
+        View Order Status
+      </a>
+    }
+
+    <a class="pay-elig__link" routerLink="/catalog">Browse Catalog</a>
+  </div>
+</section>

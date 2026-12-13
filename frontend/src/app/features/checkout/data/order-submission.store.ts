@@ -785,11 +785,19 @@ export class OrderSubmissionStore {
 
   /**
    * Reusable Phase 9.8.3 / 9.9 eligibility boundary: always refreshes the authoritative
-   * order from Gateway (`GET /api/orders/{id}`) before authorizing handoff to `/checkout/payment/:orderId`.
+   * order from Gateway (`GET /api/orders/{id}`) before authorizing handoff or payment activation.
    */
-  async verifyPaymentHandoffEligibility(orderId: number): Promise<PaymentHandoffCheckResult> {
+  async verifyPaymentHandoffEligibility(
+    orderId: number,
+    options?: { readonly startReservationPolling?: boolean },
+  ): Promise<PaymentHandoffCheckResult> {
     if (!Number.isSafeInteger(orderId) || orderId < 1) {
-      return { eligible: false, blockingReason: 'Invalid order identifier.', view: null };
+      return {
+        eligible: false,
+        blockingReason: 'Invalid order identifier.',
+        view: null,
+        errorStatus: 400,
+      };
     }
     const session = this.captureSession();
     if (!session) {
@@ -797,7 +805,12 @@ export class OrderSubmissionStore {
         eligible: false,
         blockingReason: 'Sign in with your customer account before continuing to payment.',
         view: null,
+        errorStatus: 401,
       };
+    }
+
+    if (this._orderView()?.order.id !== orderId) {
+      this._orderView.set(null);
     }
 
     this._proceedingToPayment.set(true);
@@ -811,6 +824,7 @@ export class OrderSubmissionStore {
           eligible: false,
           blockingReason: 'Session changed while verifying order eligibility.',
           view: null,
+          errorStatus: 401,
         };
       }
       if (freshOrder.customerId !== session.userId) {
@@ -819,13 +833,16 @@ export class OrderSubmissionStore {
           eligible: false,
           blockingReason: 'You are not authorized to pay for this order.',
           view: null,
+          errorStatus: 403,
         };
       }
 
       this.activeReviewOrderId = orderId;
       this.applyAuthoritativeOrder(freshOrder, session);
       this._orderLoadState.set('loaded');
-      this.syncReservationMonitoringIfNeeded(freshOrder, session);
+      if (options?.startReservationPolling !== false) {
+        this.syncReservationMonitoringIfNeeded(freshOrder, session);
+      }
       const updatedView = this._orderView();
       this._proceedingToPayment.set(false);
 
@@ -836,19 +853,26 @@ export class OrderSubmissionStore {
             updatedView?.paymentEligibility.blockingReason ??
             'Order is not eligible for payment right now.',
           view: updatedView,
+          errorStatus: null,
         };
       }
 
-      return { eligible: true, blockingReason: null, view: updatedView };
+      return { eligible: true, blockingReason: null, view: updatedView, errorStatus: null };
     } catch (err: unknown) {
       if (!this.isStaleSession(session)) {
         this._proceedingToPayment.set(false);
       }
+      const errorStatus = err instanceof ApiError ? err.status || null : null;
       const message =
         err instanceof ApiError
           ? err.message
           : 'Unable to verify authoritative order eligibility before payment. Retry checking order status.';
-      return { eligible: false, blockingReason: message, view: this._orderView() };
+      return {
+        eligible: false,
+        blockingReason: message,
+        view: errorStatus === 403 || errorStatus === 404 ? null : this._orderView(),
+        errorStatus,
+      };
     }
   }
 
