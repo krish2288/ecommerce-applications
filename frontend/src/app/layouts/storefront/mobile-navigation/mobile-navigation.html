@@ -66,11 +66,15 @@
 
         <nav class="mobile-nav__links" aria-label="Customer account links">
           <a class="mobile-nav__link" routerLink="/account" (click)="closeDrawer()">
-            <span>Account Overview</span>
+            <span>My Account</span>
             <app-icon name="chevron-right" size="xs" />
           </a>
           <a class="mobile-nav__link" routerLink="/account/orders" (click)="closeDrawer()">
             <span>My Orders</span>
+            <app-icon name="chevron-right" size="xs" />
+          </a>
+          <a class="mobile-nav__link" routerLink="/account/profile" (click)="closeDrawer()">
+            <span>My Profile</span>
             <app-icon name="chevron-right" size="xs" />
           </a>
           <a class="mobile-nav__link" routerLink="/account/notifications" (click)="closeDrawer()">

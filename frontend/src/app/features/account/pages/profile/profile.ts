@@ -30,6 +30,7 @@ import {
   trimmedRequiredValidator,
 } from '../../../auth/auth-validators';
 import { ProfileStore } from '../../data/profile.store';
+import { CanDeactivateAccountForm, IN_ACCOUNT_SHELL } from '../../data/profile-unsaved.guard';
 
 @Component({
   selector: 'app-profile-page',
@@ -50,10 +51,11 @@ import { ProfileStore } from '../../data/profile.store';
   templateUrl: './profile.html',
   styleUrl: './profile.scss',
 })
-export class ProfilePage implements OnInit {
+export class ProfilePage implements OnInit, CanDeactivateAccountForm {
   private readonly fb = inject(FormBuilder);
   protected readonly authStore = inject(AuthStore);
   protected readonly profileStore = inject(ProfileStore);
+  protected readonly inAccountShell = inject(IN_ACCOUNT_SHELL);
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
@@ -176,6 +178,19 @@ export class ProfilePage implements OnInit {
 
   protected fieldError(field: 'firstName' | 'lastName'): string | null {
     return this.profileStore.fieldErrors()[field] ?? null;
+  }
+
+  confirmDeactivateWhenDirty() {
+    if (!this.form.dirty || !this.authStore.isAuthenticated()) {
+      return true;
+    }
+    return this.confirmDialog.confirm({
+      title: 'Discard unsaved profile changes?',
+      message: 'You have unsaved edits to your profile details. Leave without saving?',
+      confirmLabel: 'Leave page',
+      cancelLabel: 'Keep editing',
+      variant: 'destructive',
+    });
   }
 
   protected retryLoad(): void {

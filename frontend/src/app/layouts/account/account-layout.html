@@ -1,0 +1,17 @@
+<div class="account-shell container">
+  <app-account-header [user]="authStore.user()" [sectionLabel]="sectionLabel()" />
+
+  <div class="account-shell__body">
+    <aside class="account-shell__sidebar" aria-label="Account navigation sidebar">
+      <app-account-navigation
+        [isAdmin]="authStore.isAdmin()"
+        [activePath]="currentPath()"
+        (signOutRequested)="onSignOut()"
+      />
+    </aside>
+
+    <section class="account-shell__content" aria-label="Account workspace">
+      <router-outlet />
+    </section>
+  </div>
+</div>

@@ -1,0 +1,53 @@
+<nav class="account-nav surface-card" aria-label="Account sections">
+  <ul class="account-nav__list" role="list">
+    @for (item of destinations; track item.id) {
+      <li class="account-nav__item">
+        <a
+          class="account-nav__link"
+          [class.account-nav__link--active]="isActive(item.route)"
+          [routerLink]="item.route"
+          [attr.aria-current]="isActive(item.route) ? 'page' : null"
+        >
+          <span class="account-nav__link-main">
+            <app-icon [name]="item.icon" size="sm" />
+            <span>{{ item.label }}</span>
+          </span>
+          @if (item.statusTag) {
+            <app-badge variant="neutral">{{ item.statusTag }}</app-badge>
+          } @else {
+            <app-icon class="account-nav__chevron" name="chevron-right" size="xs" />
+          }
+        </a>
+      </li>
+    }
+    @if (isAdmin()) {
+      <li class="account-nav__item account-nav__item--admin">
+        <a
+          class="account-nav__link"
+          [class.account-nav__link--active]="isActive('/admin')"
+          routerLink="/admin"
+          [attr.aria-current]="isActive('/admin') ? 'page' : null"
+        >
+          <span class="account-nav__link-main">
+            <app-icon name="filter" size="sm" />
+            <span>Admin Workspace</span>
+          </span>
+          <app-icon class="account-nav__chevron" name="chevron-right" size="xs" />
+        </a>
+      </li>
+    }
+  </ul>
+
+  <div class="account-nav__footer">
+    <app-button
+      variant="outline"
+      size="md"
+      type="button"
+      [fullWidth]="true"
+      leadingIcon="logout"
+      (pressed)="signOutRequested.emit()"
+    >
+      Sign Out
+    </app-button>
+  </div>
+</nav>

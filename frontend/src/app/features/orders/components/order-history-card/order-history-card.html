@@ -1,0 +1,98 @@
+<article
+  class="oh-card surface-card"
+  [attr.aria-labelledby]="'order-title-' + vm().order.id"
+>
+  <header class="oh-card__top">
+    <div class="oh-card__identity">
+      <p class="oh-card__eyebrow text-muted">ORDER REFERENCE</p>
+      <h2 [id]="'order-title-' + vm().order.id" class="oh-card__number tabular-nums">
+        {{ vm().order.orderNumber }}
+      </h2>
+      <p class="oh-card__date text-secondary tabular-nums">
+        @if (vm().order.createdAt; as createdAt) {
+          Placed {{ createdAt | date: 'medium' }}
+        } @else {
+          Placement date unavailable
+        }
+      </p>
+    </div>
+
+    <div class="oh-card__total-wrap">
+      <span class="oh-card__total-label text-muted">Order Total</span>
+      <span class="oh-card__total tabular-nums">
+        {{ vm().order.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+      </span>
+      <span class="oh-card__counts text-secondary tabular-nums">
+        @if (vm().itemsSummary.hasEmbeddedItems) {
+          {{ vm().itemsSummary.lineCount }}
+          {{ vm().itemsSummary.lineCount === 1 ? 'line' : 'lines' }}
+          ·
+          {{ vm().itemsSummary.totalUnits }}
+          {{ vm().itemsSummary.totalUnits === 1 ? 'unit' : 'units' }}
+        } @else {
+          Item breakdown unavailable
+        }
+      </span>
+    </div>
+  </header>
+
+  <app-order-history-status
+    [lifecycleBadge]="vm().lifecycleBadge"
+    [paymentBadge]="vm().paymentBadge"
+    [attentionNotice]="vm().attentionNotice"
+  />
+
+  <div class="oh-card__items">
+    @if (vm().itemsSummary.hasEmbeddedItems) {
+      <ul class="oh-card__item-list" role="list">
+        @for (entry of vm().itemsSummary.previewItems; track entry.item.id) {
+          <li class="oh-card__item">
+            <div class="oh-card__thumb">
+              <app-product-image
+                [src]="entry.imageSrc"
+                [fallbackSrc]="fallbackImage"
+                [alt]="entry.item.productName"
+                aspectRatio="1 / 1"
+              />
+            </div>
+
+            <div class="oh-card__item-info">
+              <p class="oh-card__item-name">{{ entry.item.productName }}</p>
+              <p class="oh-card__item-meta text-secondary tabular-nums">
+                @if (entry.item.productSku) {
+                  SKU {{ entry.item.productSku }} ·
+                }
+                Qty {{ entry.item.quantity }} ×
+                {{ entry.item.unitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+              </p>
+            </div>
+
+            <span class="oh-card__item-subtotal tabular-nums">
+              {{ entry.item.subtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+            </span>
+          </li>
+        }
+      </ul>
+
+      @if (vm().itemsSummary.remainingLinesCount > 0) {
+        <p class="oh-card__more text-secondary tabular-nums">
+          +{{ vm().itemsSummary.remainingLinesCount }} more
+          {{ vm().itemsSummary.remainingLinesCount === 1 ? 'item' : 'items' }}
+        </p>
+      }
+    } @else {
+      <p class="oh-card__no-items text-secondary">
+        Line-item snapshots were not included in this list response. Open the order link to view item details.
+      </p>
+    }
+  </div>
+
+  <footer class="oh-card__footer">
+    <a
+      [routerLink]="vm().primaryAction.route"
+      [class]="vm().primaryAction.isPrimary ? 'oh-card__cta oh-card__cta--primary' : 'oh-card__cta oh-card__cta--secondary'"
+    >
+      {{ vm().primaryAction.label }}
+    </a>
+  </footer>
+</article>

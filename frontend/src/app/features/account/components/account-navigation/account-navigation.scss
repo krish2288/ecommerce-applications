@@ -1,0 +1,102 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.account-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+}
+
+.account-nav__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  @include mx.respond-above('lg') {
+    flex-direction: column;
+    gap: var(--sp-1);
+  }
+}
+
+.account-nav__item {
+  flex: 1 1 auto;
+
+  @include mx.respond-above('lg') {
+    flex: initial;
+  }
+}
+
+.account-nav__link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+  background-color: var(--surface-white);
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+
+  @include mx.respond-above('lg') {
+    border-color: transparent;
+    border-left: 3px solid transparent;
+    border-radius: var(--radius-sm);
+  }
+
+  &:hover {
+    background-color: var(--surface-stone-soft);
+    color: var(--text-primary);
+  }
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+
+  &--active {
+    background-color: var(--surface-stone-soft);
+    border-color: var(--accent-bronze);
+    font-weight: var(--fw-semibold);
+    color: var(--text-primary);
+
+    @include mx.respond-above('lg') {
+      border-color: transparent;
+      border-left-color: var(--accent-bronze);
+    }
+  }
+}
+
+.account-nav__link-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.account-nav__chevron {
+  display: none;
+  color: var(--text-muted);
+
+  @include mx.respond-above('lg') {
+    display: inline-flex;
+  }
+}
+
+.account-nav__footer {
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border-default);
+
+  @include mx.respond-below('lg') {
+    display: none;
+  }
+}

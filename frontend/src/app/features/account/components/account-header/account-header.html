@@ -1,0 +1,21 @@
+<header class="account-header">
+  <div class="account-header__breadcrumb">
+    <app-breadcrumb [items]="breadcrumbs()" />
+  </div>
+
+  <div class="account-header__summary surface-card">
+    <div class="account-header__identity">
+      <p class="type-eyebrow">CUSTOMER ACCOUNT</p>
+      <p class="account-header__name">{{ displayName() }}</p>
+      @if (user(); as currentUser) {
+        <p class="account-header__email text-secondary">{{ currentUser.email }}</p>
+      }
+    </div>
+
+    @if (isAdmin()) {
+      <div class="account-header__role">
+        <app-badge variant="info">Administrator</app-badge>
+      </div>
+    }
+  </div>
+</header>

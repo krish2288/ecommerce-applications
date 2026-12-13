@@ -11,7 +11,7 @@ import { ToastService } from '../../../shared/ui/toast/toast.service';
 import { CategoryMenu } from '../category-menu/category-menu';
 import { SearchBar } from '../search-bar/search-bar';
 
-type AccountMenuAction = 'overview' | 'orders' | 'notifications' | 'admin' | 'logout';
+type AccountMenuAction = 'overview' | 'orders' | 'profile' | 'notifications' | 'admin' | 'logout';
 
 @Component({
   selector: 'app-storefront-header',
@@ -46,8 +46,9 @@ export class StorefrontHeader {
 
   protected readonly accountItems = computed<readonly DropdownItem<AccountMenuAction>[]>(() => {
     const items: DropdownItem<AccountMenuAction>[] = [
-      { id: 'overview', label: 'Account Overview', icon: 'user', value: 'overview' },
+      { id: 'overview', label: 'My Account', icon: 'user', value: 'overview' },
       { id: 'orders', label: 'My Orders', icon: 'cart', value: 'orders' },
+      { id: 'profile', label: 'My Profile', icon: 'user', value: 'profile' },
       {
         id: 'notifications',
         label: 'Notifications',
@@ -130,6 +131,9 @@ export class StorefrontHeader {
         break;
       case 'orders':
         void this.router.navigate(['/account/orders']);
+        break;
+      case 'profile':
+        void this.router.navigate(['/account/profile']);
         break;
       case 'notifications':
         void this.router.navigate(['/account/notifications']);

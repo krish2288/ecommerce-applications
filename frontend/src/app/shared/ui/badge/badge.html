@@ -6,6 +6,7 @@
   [class.ui-badge--error]="variant() === 'error'"
   [class.ui-badge--info]="variant() === 'info'"
   [class.ui-badge--sm]="size() === 'sm'"
+  [class.ui-badge--wrap]="wrap()"
 >
   @if (iconName(); as icon) {
     <app-icon [name]="icon" size="xs" />

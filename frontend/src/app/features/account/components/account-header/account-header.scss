@@ -1,0 +1,45 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.account-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-6);
+}
+
+.account-header__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-4) clamp(var(--sp-4), 3vw, var(--sp-6));
+}
+
+.account-header__identity {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+
+  p {
+    margin: 0;
+  }
+}
+
+.account-header__name {
+  font-family: var(--font-display);
+  font-size: var(--fs-h3);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.account-header__email {
+  font-size: var(--fs-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.account-header__role {
+  flex-shrink: 0;
+}

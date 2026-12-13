@@ -2,6 +2,10 @@
 
 .profile-page {
   padding-block: clamp(var(--sp-6), 4vw, var(--sp-10)) clamp(var(--sp-10), 6vw, var(--sp-14));
+
+  &--embedded {
+    padding-block: 0;
+  }
 }
 
 .profile-page__breadcrumb {

@@ -1,0 +1,71 @@
+.oh-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+.oh-page__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.oh-page__title-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-width: 64ch;
+
+  h1,
+  p {
+    margin: 0;
+  }
+}
+
+.oh-page__title {
+  font-family: var(--font-display);
+  font-size: var(--fs-page-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-page-title);
+  letter-spacing: var(--ls-page-title);
+  color: var(--text-primary);
+}
+
+.oh-page__subtitle {
+  font-size: var(--fs-body);
+}
+
+.oh-page__count {
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+}
+
+.oh-page__actions {
+  flex-shrink: 0;
+}
+
+.oh-page__skeletons,
+.oh-page__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.oh-page__skel-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-5);
+}
+
+.oh-page__skel-top {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.oh-page__pagination {
+  padding-top: var(--sp-2);
+}

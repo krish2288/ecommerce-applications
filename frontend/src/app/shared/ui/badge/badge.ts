@@ -18,12 +18,16 @@ const BADGE_ICON_MAP: Readonly<Record<Exclude<BadgeVariant, 'neutral'>, IconName
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './badge.html',
   styleUrl: './badge.scss',
+  host: {
+    '[class.ui-badge-host--wrap]': 'wrap()',
+  },
 })
 export class Badge {
   readonly variant = input<BadgeVariant>('neutral');
   readonly size = input<BadgeSize>('md');
   readonly showIcon = input<boolean>(true);
   readonly prefixLabel = input<string | null>(null);
+  readonly wrap = input<boolean>(false);
 
   protected readonly iconName = computed<IconName | null>(() => {
     const v = this.variant();

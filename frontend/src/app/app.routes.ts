@@ -3,6 +3,7 @@ import { Router, Routes } from '@angular/router';
 import { adminRoleGuard } from './core/guards/admin-role.guard';
 import { authGuard } from './core/guards/auth.guard';
 import { guestGuard } from './core/guards/guest.guard';
+import { profileUnsavedGuard } from './features/account/data/profile-unsaved.guard';
 import { RouteStatusData } from './features/system/route-status/route-status';
 
 const loadRouteStatus = () =>
@@ -145,47 +146,76 @@ export const routes: Routes = [
       },
       {
         path: 'account',
-        pathMatch: 'full',
-        redirectTo: 'account/profile',
-      },
-      {
-        path: 'account/profile',
         canActivate: [authGuard],
         loadComponent: () =>
-          import('./features/account/pages/profile/profile').then((m) => m.ProfilePage),
-        title: 'My Profile — BREVIK',
-      },
-      {
-        path: 'account/orders',
-        canActivate: [authGuard],
-        loadComponent: loadRouteStatus,
-        title: 'My Orders — BREVIK',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'ORDER HISTORY',
-          title: 'My Orders',
-          description:
-            'Order tracking, status details, and cancellation options are scheduled for Phase 9.8.',
-          scheduledPhase: 'Phase 9.8',
-          primaryActionLabel: 'Return to Storefront Home',
-          primaryActionRoute: '/',
-        } satisfies RouteStatusData,
-      },
-      {
-        path: 'account/notifications',
-        canActivate: [authGuard],
-        loadComponent: loadRouteStatus,
-        title: 'Notifications — BREVIK',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'NOTIFICATIONS',
-          title: 'Notification Center',
-          description:
-            'Account notifications and read-status management are scheduled for Phase 9.8.',
-          scheduledPhase: 'Phase 9.8',
-          primaryActionLabel: 'Return to Storefront Home',
-          primaryActionRoute: '/',
-        } satisfies RouteStatusData,
+          import('./layouts/account/account-layout').then((m) => m.AccountLayout),
+        children: [
+          {
+            path: '',
+            pathMatch: 'full',
+            redirectTo: 'orders',
+          },
+          {
+            path: 'profile',
+            canDeactivate: [profileUnsavedGuard],
+            loadComponent: () =>
+              import('./features/account/pages/profile/profile').then((m) => m.ProfilePage),
+            title: 'My Profile — BREVIK',
+          },
+          {
+            path: 'orders',
+            loadComponent: () =>
+              import('./features/orders/pages/order-history/order-history').then(
+                (m) => m.OrderHistoryPage,
+              ),
+            title: 'My Orders — BREVIK',
+          },
+          {
+            path: 'orders/:id',
+            loadComponent: loadRouteStatus,
+            title: 'Order Details — BREVIK',
+            data: {
+              kind: 'upcoming',
+              eyebrow: 'ORDER DETAILS',
+              title: 'Order Details & Tracking',
+              description:
+                'Detailed order lifecycle timeline and direct cancellation controls are scheduled for Phase 9.10.2. Use My Orders to open order review or confirmed receipts.',
+              scheduledPhase: 'Phase 9.10.2',
+              primaryActionLabel: 'Return to My Orders',
+              primaryActionRoute: '/account/orders',
+            } satisfies RouteStatusData,
+          },
+          {
+            path: 'payments',
+            loadComponent: loadRouteStatus,
+            title: 'Payment History — BREVIK',
+            data: {
+              kind: 'upcoming',
+              eyebrow: 'PAYMENT HISTORY',
+              title: 'Payment History',
+              description:
+                'Customer payment ledger and transaction lookup are scheduled for Phase 9.10.3.',
+              scheduledPhase: 'Phase 9.10.3',
+              primaryActionLabel: 'Return to My Orders',
+              primaryActionRoute: '/account/orders',
+            } satisfies RouteStatusData,
+          },
+          {
+            path: 'notifications',
+            loadComponent: loadRouteStatus,
+            title: 'Notifications — BREVIK',
+            data: {
+              kind: 'upcoming',
+              eyebrow: 'NOTIFICATIONS',
+              title: 'Notification Center',
+              description:
+                'Account notifications and read-status management are scheduled for Phase 9.11.',
+              scheduledPhase: 'Phase 9.11',
+              primaryActionLabel: 'Return to My Orders',
+              primaryActionRoute: '/account/orders',
+            } satisfies RouteStatusData,
+          },
+        ],
       },
       {
         path: 'forbidden',

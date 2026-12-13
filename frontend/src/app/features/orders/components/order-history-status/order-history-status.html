@@ -1,0 +1,24 @@
+<div class="oh-status">
+  <div class="oh-status__badges">
+    <div class="oh-status__group">
+      <span class="oh-status__key">Order</span>
+      <app-badge [variant]="lifecycleBadge().variant" [wrap]="true">
+        {{ lifecycleBadge().label }}
+      </app-badge>
+    </div>
+
+    <div class="oh-status__group">
+      <span class="oh-status__key">Payment</span>
+      <app-badge [variant]="paymentBadge().variant" [wrap]="true">
+        {{ paymentBadge().label }}
+      </app-badge>
+    </div>
+  </div>
+
+  @if (attentionNotice(); as notice) {
+    <p class="oh-status__notice" [class]="'oh-status__notice oh-status__notice--' + notice.variant">
+      <app-icon [name]="notice.variant === 'info' ? 'info' : 'alert'" size="xs" />
+      <span>{{ notice.message }}</span>
+    </p>
+  }
+</div>

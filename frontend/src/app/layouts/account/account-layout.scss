@@ -1,0 +1,26 @@
+@use '../../../styles/abstracts/mixins' as mx;
+
+.account-shell {
+  padding-block: clamp(var(--sp-5), 4vw, var(--sp-8)) clamp(var(--sp-12), 6vw, var(--sp-16));
+}
+
+.account-shell__body {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-6);
+  align-items: start;
+  min-width: 0;
+
+  @include mx.respond-above('lg') {
+    grid-template-columns: 256px minmax(0, 1fr);
+    gap: clamp(var(--sp-6), 2.5vw, var(--sp-8));
+  }
+}
+
+.account-shell__sidebar {
+  min-width: 0;
+}
+
+.account-shell__content {
+  min-width: 0;
+}

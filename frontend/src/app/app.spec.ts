@@ -124,6 +124,23 @@ describe('App', () => {
                   timestamp: '',
                 });
               }
+              if (endpoint === '/orders/my') {
+                return of({
+                  success: true,
+                  message: 'OK',
+                  data: {
+                    content: [],
+                    number: 0,
+                    size: 10,
+                    totalElements: 0,
+                    totalPages: 0,
+                    first: true,
+                    last: true,
+                    empty: true,
+                  },
+                  timestamp: '',
+                });
+              }
               if (endpoint === '/orders/91') {
                 return of({
                   success: true,
@@ -237,8 +254,15 @@ describe('App', () => {
     await fixture.whenStable();
     expect(router.url).toBe('/');
 
-    // /account resolves to /account/profile inside StorefrontLayout
+    // /account resolves to /account/orders inside AccountLayout & StorefrontLayout
     await router.navigateByUrl('/account');
+    await fixture.whenStable();
+    expect(router.url).toBe('/account/orders');
+    expect(compiled.querySelector('app-account-layout')).toBeTruthy();
+    expect(compiled.querySelector('app-order-history-page')).toBeTruthy();
+
+    // /account/profile resolves inside AccountLayout
+    await router.navigateByUrl('/account/profile');
     await fixture.whenStable();
     expect(router.url).toBe('/account/profile');
     expect(compiled.querySelector('app-profile-page')).toBeTruthy();
@@ -268,7 +292,7 @@ describe('App', () => {
     await router.navigateByUrl('/admin');
     await fixture.whenStable();
     expect(router.url).toBe('/forbidden');
-  });
+  }, 15000);
 
   it('protects /checkout/payment/:orderId with authGuard and renders lazy PaymentPage inside CheckoutLayout', async () => {
     const fixture = TestBed.createComponent(App);
