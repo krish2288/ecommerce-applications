@@ -1,0 +1,91 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.order-review-page {
+  padding-block: var(--sp-5) var(--sp-14);
+  background-color: var(--bg-canvas);
+
+  @include mx.respond-above('lg') {
+    padding-block: var(--sp-6) var(--sp-16);
+  }
+}
+
+.order-review-page__topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+}
+
+.order-review-page__return,
+.order-review-page__link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 44px;
+  padding-inline: var(--sp-2);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  color: var(--text-primary);
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+
+  &:hover {
+    color: var(--accent-bronze);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+}
+
+.order-review-page__links {
+  margin-top: var(--sp-2);
+}
+
+.order-review-page__header {
+  margin-bottom: var(--sp-6);
+}
+
+.order-review-page__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.65rem, 3vw, 2.25rem);
+  font-weight: var(--fw-semibold);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+}
+
+.order-review-page__subtitle {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-body);
+}
+
+.order-review-page__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+}
+
+.order-review-page__stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+.order-review-page__alert {
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--status-warning-border);
+  border-radius: var(--radius-md);
+  background-color: var(--status-warning-bg);
+  color: var(--status-warning);
+  font-size: var(--fs-body);
+}

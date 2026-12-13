@@ -1,0 +1,146 @@
+<div class="auth-order-grid">
+  <div class="auth-order-left">
+    @if (comparison(); as comp) {
+      @if (comp.hasItemDiscrepancy) {
+        <section class="auth-alert auth-alert--error surface-card" role="alert">
+          <strong>Ordered Items Differ From Checkout Review</strong>
+          <p>
+            The persisted server order items or quantities do not match what you reviewed. Payment
+            progression is blocked so you can verify the exact order contents below.
+          </p>
+          <ul class="auth-alert__list tabular-nums">
+            @for (diff of comp.lineDifferences; track diff.productId) {
+              <li>
+                {{ diff.name }} — Reviewed Qty {{ diff.reviewedQuantity ?? 0 }} vs Ordered Qty
+                {{ diff.actualQuantity ?? 0 }}
+              </li>
+            }
+          </ul>
+        </section>
+      } @else if (comp.hasAmountChanged && !amountChangeAcknowledged()) {
+        <section class="auth-alert auth-alert--warning surface-card" role="alert">
+          <div class="auth-alert__row">
+            <div>
+              <strong>Final Authoritative Order Total Updated</strong>
+              <p class="tabular-nums">
+                Estimated total at submission:
+                {{ comp.reviewedFinalCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }} ·
+                Authoritative server total:
+                {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}.
+              </p>
+            </div>
+            <app-button
+              variant="outline"
+              size="md"
+              type="button"
+              (pressed)="acknowledgeAmountChange.emit()"
+            >
+              Confirm Updated Total
+            </app-button>
+          </div>
+        </section>
+      }
+    }
+
+    <section class="auth-section surface-card" aria-labelledby="auth-dest-heading">
+      <h2 id="auth-dest-heading" class="auth-section__title">Shipping Destination</h2>
+      <p class="auth-section__address">{{ order().shippingAddress }}</p>
+    </section>
+
+    <section class="auth-section surface-card" aria-labelledby="auth-items-heading">
+      <div class="auth-section__header">
+        <h2 id="auth-items-heading" class="auth-section__title">Ordered Items</h2>
+        <span class="text-secondary auth-section__count tabular-nums">
+          {{ order().items.length }} line(s)
+        </span>
+      </div>
+
+      <ul class="auth-items" aria-label="Authoritative order line items">
+        @for (item of order().items; track item.id) {
+          <li class="auth-item">
+            <div class="auth-item__info">
+              <p class="auth-item__name">{{ item.productName }}</p>
+              <p class="auth-item__meta text-secondary tabular-nums">
+                @if (item.productSku) {
+                  SKU {{ item.productSku }} ·
+                }
+                Qty {{ item.quantity }} ×
+                {{ item.unitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+              </p>
+            </div>
+
+            <div class="auth-item__right">
+              <span class="order-item-badge" [class]="itemStatusTone(item.reservationStatus)">
+                {{ itemStatusLabel(item.reservationStatus) }}
+              </span>
+              <span class="auth-item__subtotal tabular-nums">
+                {{ item.subtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+              </span>
+            </div>
+          </li>
+        }
+      </ul>
+    </section>
+  </div>
+
+  <aside class="auth-summary surface-card" aria-labelledby="auth-summary-heading">
+    <div class="auth-summary__top">
+      <h2 id="auth-summary-heading" class="auth-summary__title">Authoritative Order Total</h2>
+      <span class="auth-summary__currency">USD · Server Locked</span>
+    </div>
+
+    <p class="auth-summary__subtitle text-secondary">
+      Totals computed and stored by Order Service for {{ order().orderNumber }}.
+    </p>
+
+    <dl class="auth-summary__totals">
+      <div class="auth-summary__row">
+        <dt>Items Subtotal</dt>
+        <dd class="tabular-nums">
+          {{ order().totalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </dd>
+      </div>
+      <div class="auth-summary__row">
+        <dt>Standard Shipping</dt>
+        <dd class="tabular-nums">
+          {{ order().shippingAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </dd>
+      </div>
+      <div class="auth-summary__row">
+        <dt>Tax</dt>
+        <dd class="tabular-nums">
+          {{ order().taxAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </dd>
+      </div>
+      <div class="auth-summary__row auth-summary__row--grand">
+        <dt>Payable Total (USD)</dt>
+        <dd class="tabular-nums">
+          {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </dd>
+      </div>
+    </dl>
+
+    <div
+      class="auth-summary__eligibility"
+      [class.auth-summary__eligibility--ready]="paymentEligibility().eligible"
+      role="status"
+    >
+      @if (paymentEligibility().eligible) {
+        All items are reserved and totals are confirmed. You may proceed to payment.
+      } @else {
+        {{ paymentEligibility().blockingReason ?? 'Payment is not currently available.' }}
+      }
+    </div>
+
+    <app-button
+      variant="primary"
+      size="md"
+      type="button"
+      [fullWidth]="true"
+      [disabled]="!paymentEligibility().eligible"
+      (pressed)="proceedToPayment.emit()"
+    >
+      Continue to Payment
+    </app-button>
+  </aside>
+</div>

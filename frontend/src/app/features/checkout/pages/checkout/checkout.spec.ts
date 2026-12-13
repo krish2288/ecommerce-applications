@@ -1,3 +1,4 @@
+import { HttpHeaders } from '@angular/common/http';
 import { computed, provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { convertToParamMap, ParamMap, provideRouter } from '@angular/router';
@@ -6,12 +7,15 @@ import { BehaviorSubject, of } from 'rxjs';
 import { vi } from 'vitest';
 import { AuthUser } from '../../../../core/auth/auth.model';
 import { AuthStore } from '../../../../core/auth/auth.store';
+import { ConfirmDialogService } from '../../../../shared/ui/confirm-dialog/confirm-dialog.service';
 import { ProfileStore } from '../../../account/data/profile.store';
+import { CartApiService } from '../../../cart/data/cart-api.service';
 import { CartItemDto, CartLoadStatus } from '../../../cart/data/cart.model';
 import { CartStore } from '../../../cart/data/cart.store';
 import { CatalogApiService } from '../../../catalog/data/catalog-api.service';
 import { ProductDto } from '../../../catalog/data/product.model';
 import { InventoryApiService } from '../../../inventory/data/inventory-api.service';
+import { OrderApiService } from '../../../orders/data/order-api.service';
 import { CheckoutPage } from './checkout';
 
 const PRODUCT_1: ProductDto = {
@@ -109,8 +113,32 @@ describe('CheckoutPage', () => {
             isMutating: signal(false).asReadonly(),
             errorMessage: signal<string | null>(null).asReadonly(),
             refresh: vi.fn(),
+            setCheckoutLocked: vi.fn(),
           },
         },
+        {
+          provide: CartApiService,
+          useValue: {
+            getCart: vi.fn().mockReturnValue(
+              of({ id: 1, customerId: 10, items: options?.cartItems ?? [], subtotal: 0, totalItems: 0 }),
+            ),
+          },
+        },
+        {
+          provide: OrderApiService,
+          useValue: {
+            createOrder: vi.fn().mockReturnValue(
+              of({
+                status: 201,
+                headers: new HttpHeaders(),
+                requestId: null,
+                body: { success: true, message: 'OK', data: { id: 1, customerId: 10 } },
+              }),
+            ),
+            getMyOrders: vi.fn().mockReturnValue(of({ content: [], totalElements: 0 })),
+          },
+        },
+        { provide: ConfirmDialogService, useValue: { confirm: vi.fn().mockReturnValue(of(true)) } },
         { provide: CatalogApiService, useValue: { getProductById } },
         {
           provide: InventoryApiService,
@@ -233,5 +261,49 @@ describe('CheckoutPage', () => {
     expect(deliveryRate).toBe('Shipping estimate pending');
     expect(deliveryPolicy).toContain('$9.99 under $100.00');
     expect(deliveryPolicy).toContain('Complimentary at $100.00+');
+  });
+
+  it('retains unresolved outcome-unknown recovery banner cleanly even when cart refresh returns empty', async () => {
+    sessionStorage.setItem(
+      'brevik.order.submission.v1',
+      JSON.stringify({
+        version: 1,
+        customerId: 10,
+        sourceMode: 'cart',
+        idempotencyKey: '550e8400-e29b-41d4-a716-446655440000',
+        requestPayload: { shippingAddress: '420 Mercer Street, NY 10013' },
+        reviewedLines: [
+          {
+            productId: 1,
+            sku: 'ELEC-001',
+            name: 'Wireless Bluetooth Headphones',
+            quantity: 1,
+            unitPriceCents: 13499,
+          },
+        ],
+        reviewedEstimateCents: {
+          totalItems: 1,
+          itemsSubtotalCents: 13499,
+          shippingCents: 0,
+          taxCents: 2430,
+          finalAmountCents: 15929,
+        },
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+        attemptState: 'outcome-unknown',
+        orderId: null,
+        orderNumber: null,
+        failureMessage: 'We lost connection before confirming your order outcome.',
+      }),
+    );
+
+    const { fixture } = setup({ cartItems: [] });
+    await fixture.whenStable();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Previous Order Outcome Unconfirmed');
+    expect(el.textContent).toContain('Retry Order Placement');
+    expect(el.textContent).not.toContain('550e8400-e29b-41d4-a716-446655440000');
+    expect(el.textContent).not.toContain('Your shopping bag is empty');
   });
 });

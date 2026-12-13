@@ -25,6 +25,21 @@
       </p>
     </header>
 
+    @if (submissionStore.submissionState() !== 'idle') {
+      <app-order-placement-state
+        [state]="submissionStore.submissionState()"
+        [message]="submissionStore.statusMessage()"
+        [frozenAttempt]="submissionStore.frozenAttempt()"
+        [isConflict]="submissionStore.isIdempotencyConflict()"
+        [isBusy]="submissionStore.isBusy()"
+        [recentOrders]="submissionStore.recentOrders()"
+        [recentOrdersLoading]="submissionStore.recentOrdersLoading()"
+        (retrySubmission)="onRetrySubmission()"
+        (lookupRecentOrders)="onLookupRecentOrders()"
+        (discardAttempt)="onDiscardUnresolvedAttempt()"
+      />
+    }
+
     @if (store.status() === 'loading' || store.status() === 'idle') {
       <section class="checkout-page__skeleton" aria-busy="true" aria-label="Preparing checkout">
         <div class="checkout-page__skeleton-col surface-card">
@@ -52,17 +67,19 @@
         </div>
       </app-empty-state>
     } @else if (store.status() === 'empty-cart') {
-      <app-empty-state
-        icon="cart"
-        title="Your shopping bag is empty"
-        description="Add items to your shopping bag before starting checkout."
-        actionLabel="Browse Catalog"
-        (actionClick)="goToCatalog()"
-      >
-        <div class="checkout-page__state-links">
-          <a class="checkout-page__state-link" routerLink="/cart">Return to Shopping Bag</a>
-        </div>
-      </app-empty-state>
+      @if (!submissionStore.hasUnresolvedAttempt()) {
+        <app-empty-state
+          icon="cart"
+          title="Your shopping bag is empty"
+          description="Add items to your shopping bag before starting checkout."
+          actionLabel="Browse Catalog"
+          (actionClick)="goToCatalog()"
+        >
+          <div class="checkout-page__state-links">
+            <a class="checkout-page__state-link" routerLink="/cart">Return to Shopping Bag</a>
+          </div>
+        </app-empty-state>
+      }
     } @else if (store.status() === 'error') {
       <app-error-state
         title="Unable to prepare checkout"
@@ -86,6 +103,7 @@
       <div class="checkout-page__grid">
         <div class="checkout-page__left">
           <app-shipping-address-form
+            [locked]="isSubmissionLocked()"
             (addressStateChange)="onAddressStateChange($event)"
           />
 
@@ -113,6 +131,9 @@
             [addressValid]="store.addressValid()"
             [cartNeedsRevalidation]="store.cartNeedsRevalidation()"
             [isReady]="store.isReadyForOrderSubmission()"
+            [isSubmitting]="submissionStore.isBusy()"
+            [hasUnresolvedAttempt]="submissionStore.hasUnresolvedAttempt()"
+            (placeOrder)="onPlaceOrder()"
           />
         </div>
       </div>

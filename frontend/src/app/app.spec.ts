@@ -124,6 +124,29 @@ describe('App', () => {
                   timestamp: '',
                 });
               }
+              if (endpoint === '/orders/91') {
+                return of({
+                  success: true,
+                  message: 'OK',
+                  data: {
+                    id: 91,
+                    orderNumber: 'ORD-091',
+                    customerId: 10,
+                    totalAmount: 100,
+                    taxAmount: 18,
+                    shippingAmount: 0,
+                    finalAmount: 118,
+                    orderStatus: 'PENDING',
+                    paymentStatus: 'PENDING',
+                    inventoryStatus: 'RESERVED',
+                    shippingAddress: '420 Mercer Street, NY',
+                    failureReason: null,
+                    items: [],
+                    createdAt: '2026-12-13T12:00:00Z',
+                  },
+                  timestamp: '',
+                });
+              }
               return of({ success: true, message: 'OK', data: [], timestamp: '' });
             }),
           },
@@ -181,6 +204,11 @@ describe('App', () => {
     expect(router.url).toContain('/auth/login?returnUrl=');
     expect(decodeURIComponent(router.url)).toContain('/checkout?mode=buyNow&productId=5&qty=2');
 
+    // Anonymous /checkout/order/91 redirects to login with returnUrl
+    await router.navigateByUrl('/checkout/order/91');
+    await fixture.whenStable();
+    expect(router.url).toBe('/auth/login?returnUrl=%2Fcheckout%2Forder%2F91');
+
     // Register route uses AuthLayout
     await router.navigateByUrl('/auth/register');
     await fixture.whenStable();
@@ -223,6 +251,13 @@ describe('App', () => {
     expect(router.url).toBe('/checkout');
     expect(compiled.querySelector('app-checkout-layout')).toBeTruthy();
     expect(compiled.querySelector('app-checkout-page')).toBeTruthy();
+
+    // /checkout/order/91 renders OrderReviewPage inside CheckoutLayout when authenticated
+    await router.navigateByUrl('/checkout/order/91');
+    await fixture.whenStable();
+    expect(router.url).toBe('/checkout/order/91');
+    expect(compiled.querySelector('app-checkout-layout')).toBeTruthy();
+    expect(compiled.querySelector('app-order-review-page')).toBeTruthy();
 
     // CUSTOMER blocked from /admin -> /forbidden
     await router.navigateByUrl('/admin');

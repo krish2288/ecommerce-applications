@@ -1,7 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 import { Button } from '../../../../shared/ui/button/button';
+import { ConfirmDialogService } from '../../../../shared/ui/confirm-dialog/confirm-dialog.service';
 import { EmptyState } from '../../../../shared/ui/empty-state/empty-state';
 import { ErrorState } from '../../../../shared/ui/error-state/error-state';
 import { Icon } from '../../../../shared/ui/icon/icon';
@@ -9,9 +11,11 @@ import { Skeleton } from '../../../../shared/ui/skeleton/skeleton';
 import { CheckoutItems } from '../../components/checkout-items/checkout-items';
 import { CheckoutProgress } from '../../components/checkout-progress/checkout-progress';
 import { CheckoutSummary } from '../../components/checkout-summary/checkout-summary';
+import { OrderPlacementState } from '../../components/order-placement-state/order-placement-state';
 import { ShippingAddressForm } from '../../components/shipping-address-form/shipping-address-form';
 import { parseCheckoutRouteIntent } from '../../data/checkout-query.utils';
 import { CheckoutStore } from '../../data/checkout.store';
+import { OrderSubmissionStore } from '../../data/order-submission.store';
 
 @Component({
   selector: 'app-checkout-page',
@@ -24,6 +28,7 @@ import { CheckoutStore } from '../../data/checkout.store';
     Icon,
     Skeleton,
     CheckoutProgress,
+    OrderPlacementState,
     ShippingAddressForm,
     CheckoutItems,
     CheckoutSummary,
@@ -36,14 +41,21 @@ import { CheckoutStore } from '../../data/checkout.store';
 export class CheckoutPage {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly confirmDialog = inject(ConfirmDialogService);
   protected readonly store = inject(CheckoutStore);
+  protected readonly submissionStore = inject(OrderSubmissionStore);
 
   protected readonly buyNowProductId = computed(() => {
     const intent = this.store.intent();
     return intent.mode === 'buyNow' ? intent.productId : null;
   });
 
+  protected readonly isSubmissionLocked = computed(
+    () => this.submissionStore.isBusy() || this.submissionStore.hasUnresolvedAttempt(),
+  );
+
   constructor() {
+    this.submissionStore.restoreSavedAttemptForActiveCheckout();
     this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
       const intent = parseCheckoutRouteIntent(params);
       this.store.loadIntent(intent);
@@ -55,6 +67,45 @@ export class CheckoutPage {
     readonly serializedAddress: string;
   }): void {
     this.store.updateShippingAddressState(event.valid, event.serializedAddress);
+  }
+
+  protected async onPlaceOrder(): Promise<void> {
+    const submissionIntent = this.store.submissionIntentPreview();
+    const estimate = this.store.pricingEstimate();
+    const items = this.store.items();
+    if (!submissionIntent || !estimate || items.length === 0) {
+      return;
+    }
+
+    const outcome = await this.submissionStore.placeOrder(submissionIntent, items, estimate);
+    if (outcome.reason === 'precheck-drift') {
+      this.store.revalidate();
+    }
+  }
+
+  protected onRetrySubmission(): void {
+    void this.submissionStore.retryUnresolvedAttempt();
+  }
+
+  protected onLookupRecentOrders(): void {
+    this.submissionStore.lookupRecentOrdersForRecovery();
+  }
+
+  protected async onDiscardUnresolvedAttempt(): Promise<void> {
+    const confirmed = await firstValueFrom(
+      this.confirmDialog.confirm({
+        title: 'Discard frozen order attempt?',
+        message:
+          'Only discard if Check Recent Orders confirms no order was saved. Clearing local recovery stops exact-key replay for that attempt.',
+        variant: 'destructive',
+        confirmLabel: 'Discard Attempt',
+        cancelLabel: 'Keep Recovery',
+      }),
+    );
+    if (confirmed) {
+      this.submissionStore.discardUnresolvedAttempt();
+      this.store.revalidate();
+    }
   }
 
   protected goToBag(): void {

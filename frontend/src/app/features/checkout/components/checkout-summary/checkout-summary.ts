@@ -1,5 +1,5 @@
 import { CurrencyPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Button } from '../../../../shared/ui/button/button';
 import {
@@ -26,8 +26,18 @@ export class CheckoutSummary {
   readonly addressValid = input<boolean>(false);
   readonly cartNeedsRevalidation = input<boolean>(false);
   readonly isReady = input<boolean>(false);
+  readonly isSubmitting = input<boolean>(false);
+  readonly hasUnresolvedAttempt = input<boolean>(false);
+
+  readonly placeOrder = output<void>();
 
   protected readonly readinessReason = computed(() => {
+    if (this.hasUnresolvedAttempt()) {
+      return 'Resolve the pending order recovery notice above before placing another order.';
+    }
+    if (this.isSubmitting()) {
+      return 'Submitting your order and checking live inventory and pricing...';
+    }
     if (this.cartNeedsRevalidation()) {
       return 'Shopping bag changed — revalidate items before proceeding.';
     }
@@ -41,7 +51,7 @@ export class CheckoutSummary {
       return 'Complete all required shipping address fields to prepare your order.';
     }
     if (this.isReady()) {
-      return 'Shipping address format, live prices, and stock checks are ready. Order placement activates in Phase 9.8.3.';
+      return 'Shipping address format, live prices, and stock checks are ready. Click Place Order to continue.';
     }
     return 'Review all checkout details above.';
   });

@@ -1,0 +1,121 @@
+@if (state() === 'validating' || state() === 'submitting' || state() === 'recovering') {
+  <section class="placement-banner placement-banner--progress surface-card" role="status" aria-live="polite">
+    <div class="placement-banner__copy">
+      <strong class="placement-banner__title">
+        @if (state() === 'validating') {
+          Confirming Final Checkout Details
+        } @else if (state() === 'recovering') {
+          Recovering Previous Order Attempt
+        } @else {
+          Submitting Your Order
+        }
+      </strong>
+      <p class="placement-banner__desc text-secondary">
+        {{ message() ?? 'Checking live availability and securing your order...' }}
+      </p>
+    </div>
+  </section>
+} @else if (
+  frozenAttempt() &&
+  (state() === 'outcome-unknown' || isConflict())
+) {
+  <section
+    class="placement-banner surface-card"
+    [class.placement-banner--warning]="!isConflict()"
+    [class.placement-banner--error]="isConflict()"
+    role="alert"
+  >
+    <div class="placement-banner__copy">
+      <strong class="placement-banner__title">
+        @if (isConflict()) {
+          Previous Order Attempt Conflict
+        } @else {
+          Previous Order Outcome Unconfirmed
+        }
+      </strong>
+      <p class="placement-banner__desc">
+        {{ message() ?? 'We could not confirm whether your earlier order was created.' }}
+      </p>
+
+      @if (frozenAttempt(); as attempt) {
+        <p class="placement-banner__meta text-secondary tabular-nums">
+          Frozen {{ attempt.sourceMode === 'buyNow' ? 'direct purchase' : 'shopping bag' }} selection ·
+          {{ attempt.reviewedEstimateCents.totalItems }} item(s) · Estimated
+          {{ attempt.reviewedEstimateCents.finalAmountCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}
+          · Captured {{ attempt.createdAt | date: 'shortTime' }}
+        </p>
+      }
+    </div>
+
+    <div class="placement-banner__actions">
+      @if (!isConflict()) {
+        <app-button
+          variant="primary"
+          size="md"
+          type="button"
+          [loading]="isBusy()"
+          [disabled]="isBusy()"
+          (pressed)="retrySubmission.emit()"
+        >
+          Retry Order Placement
+        </app-button>
+      }
+
+      <app-button
+        variant="outline"
+        size="md"
+        type="button"
+        [loading]="recentOrdersLoading()"
+        [disabled]="recentOrdersLoading() || isBusy()"
+        (pressed)="lookupRecentOrders.emit()"
+      >
+        Check Recent Orders
+      </app-button>
+
+      <app-button
+        variant="ghost"
+        size="md"
+        type="button"
+        [disabled]="isBusy()"
+        (pressed)="discardAttempt.emit()"
+      >
+        Discard &amp; Start Over
+      </app-button>
+    </div>
+
+    @if (recentOrders(); as orders) {
+      <div class="placement-recent">
+        <p class="placement-recent__heading">Recent Account Orders (Read-Only Check)</p>
+        @if (orders.length === 0) {
+          <p class="placement-recent__empty text-secondary">
+            No saved orders appear on your account yet.
+          </p>
+        } @else {
+          <ul class="placement-recent__list">
+            @for (order of orders; track order.id) {
+              <li class="placement-recent__item">
+                <div class="placement-recent__info">
+                  <span class="placement-recent__num">{{ order.orderNumber }}</span>
+                  <span class="placement-recent__sub text-secondary tabular-nums">
+                    {{ orderStatusLabel(order) }} ·
+                    {{ order.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+                  </span>
+                </div>
+                <a class="placement-recent__link" [routerLink]="['/checkout/order', order.id]">
+                  Inspect Order
+                </a>
+              </li>
+            }
+          </ul>
+        }
+      </div>
+    }
+  </section>
+} @else if (state() === 'rejected' && message()) {
+  <section class="placement-banner placement-banner--error surface-card" role="alert">
+    <div class="placement-banner__copy">
+      <strong class="placement-banner__title">Order Could Not Be Placed</strong>
+      <p class="placement-banner__desc">{{ message() }}</p>
+    </div>
+  </section>
+}

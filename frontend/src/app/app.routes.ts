@@ -48,6 +48,14 @@ export const routes: Routes = [
         title: 'Checkout — BREVIK',
       },
       {
+        path: 'order/:orderId',
+        loadComponent: () =>
+          import('./features/checkout/pages/order-review/order-review').then(
+            (m) => m.OrderReviewPage,
+          ),
+        title: 'Order Status & Reservation — BREVIK',
+      },
+      {
         path: 'payment/:orderId',
         loadComponent: loadRouteStatus,
         title: 'Payment — BREVIK',

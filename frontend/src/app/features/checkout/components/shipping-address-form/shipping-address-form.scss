@@ -60,6 +60,13 @@
   font-size: var(--fs-body-sm);
 }
 
+.shipping-card__fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
 .shipping-card__grid {
   display: grid;
   grid-template-columns: 1fr;

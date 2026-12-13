@@ -4,8 +4,8 @@
       <h2 id="shipping-heading" class="shipping-card__title">1. Shipping Address</h2>
       <p class="shipping-card__subtitle text-secondary">
         Enter your delivery details. This step validates required fields and formatting only (not
-        postal deliverability); details remain in session memory and are not saved to browser
-        storage.
+        postal deliverability). Details stay in memory while reviewing, and are temporarily retained
+        in tab session storage only while an active order submission settles.
       </p>
     </div>
 
@@ -34,7 +34,8 @@
     </div>
   }
 
-  <form [formGroup]="form" class="shipping-card__grid" novalidate>
+  <form [formGroup]="form" novalidate>
+    <fieldset [disabled]="locked()" class="shipping-card__fieldset shipping-card__grid">
     <div class="shipping-card__field">
       <app-input
         formControlName="fullName"
@@ -131,6 +132,7 @@
         [error]="controlError('country', 'Country')"
       />
     </div>
+    </fieldset>
   </form>
 
   @if (serializedPreview(); as formattedAddress) {
@@ -145,6 +147,7 @@
       variant="outline"
       size="md"
       type="button"
+      [disabled]="locked()"
       (pressed)="validateForReview()"
     >
       Review Shipping Address

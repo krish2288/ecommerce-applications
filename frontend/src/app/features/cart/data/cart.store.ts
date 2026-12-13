@@ -77,6 +77,7 @@ export class CartStore {
   private readonly _mutationMessage = signal<string | null>(null);
   private readonly _activeOperation = signal<ActiveCartOperation | null>(null);
   private readonly _pendingAddIds = signal<ReadonlySet<number>>(new Set());
+  private readonly _checkoutLocked = signal(false);
 
   private activeReadSubscription: Subscription | null = null;
   private lastSyncedEpoch: number | null = null;
@@ -97,6 +98,7 @@ export class CartStore {
   readonly hasError = computed(() => this._status() === 'error');
   readonly isMutating = computed(() => this._mutationStatus() === 'mutating');
   readonly isUncertain = computed(() => this._mutationStatus() === 'uncertain');
+  readonly isCheckoutLocked = this._checkoutLocked.asReadonly();
 
   readonly items = computed(() => {
     if (!this.authStore.isAuthenticated() || this._status() === 'error') {
@@ -166,6 +168,10 @@ export class CartStore {
       this._mutationStatus.set('idle');
       this._mutationMessage.set(null);
     }
+  }
+
+  setCheckoutLocked(locked: boolean): void {
+    this._checkoutLocked.set(locked);
   }
 
   refresh(options: { readonly silentIfLoaded?: boolean } = {}): void {
@@ -601,6 +607,14 @@ export class CartStore {
       if (this.disposed || this.isStaleSession(capturedSession)) {
         return this.abortedSessionResult();
       }
+      if (this._checkoutLocked()) {
+        return {
+          ok: false,
+          outcome: 'rejected',
+          message: 'Shopping bag changes are paused while checkout order placement is in progress.',
+          errorCode: 'CHECKOUT_LOCKED',
+        };
+      }
 
       this._activeOperation.set(operation);
       this._mutationStatus.set('mutating');
@@ -790,6 +804,7 @@ export class CartStore {
     this._mutationMessage.set(null);
     this._activeOperation.set(null);
     this._pendingAddIds.set(new Set());
+    this._checkoutLocked.set(false);
   }
 
   private resetLocalState(): void {
@@ -805,5 +820,6 @@ export class CartStore {
     this._mutationMessage.set(null);
     this._activeOperation.set(null);
     this._pendingAddIds.set(new Set());
+    this._checkoutLocked.set(false);
   }
 }

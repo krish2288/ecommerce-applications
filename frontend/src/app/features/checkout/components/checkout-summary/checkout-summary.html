@@ -72,11 +72,14 @@
     <app-button
       variant="primary"
       size="md"
+      type="button"
       [fullWidth]="true"
-      [disabled]="true"
-      ariaLabel="Place Order & Reserve Stock (activates in Phase 9.8.3)"
+      [loading]="isSubmitting()"
+      [disabled]="!isReady() || isSubmitting() || hasUnresolvedAttempt()"
+      ariaLabel="Place order and begin inventory reservation"
+      (pressed)="placeOrder.emit()"
     >
-      Place Order (Phase 9.8.3)
+      {{ isSubmitting() ? 'Placing Order...' : 'Place Order' }}
     </app-button>
 
     @if (isBuyNow() && buyNowProductId()) {

@@ -1,0 +1,88 @@
+<div class="order-review-page">
+  <div class="container">
+    <div class="order-review-page__topbar">
+      <a class="order-review-page__return" routerLink="/cart">
+        <app-icon name="chevron-left" size="xs" />
+        <span>Return to Shopping Bag</span>
+      </a>
+
+      <app-checkout-progress [activeStep]="progressStep()" />
+    </div>
+
+    <header class="order-review-page__header">
+      <h1 tabindex="-1" class="order-review-page__title">{{ pageTitle() }}</h1>
+      <p class="order-review-page__subtitle text-secondary">
+        Review authoritative server order details and live warehouse reservation confirmation.
+      </p>
+    </header>
+
+    @if (submissionStore.orderLoadState() === 'loading' || submissionStore.orderLoadState() === 'idle') {
+      <section class="order-review-page__skeleton surface-card" aria-busy="true" aria-label="Loading order details">
+        <app-skeleton width="38%" height="26px" />
+        <app-skeleton width="100%" height="56px" />
+        <app-skeleton width="100%" height="140px" />
+      </section>
+    } @else if (submissionStore.orderLoadState() === 'error') {
+      @if (submissionStore.orderLoadStatus() === 404 || submissionStore.orderLoadStatus() === 400) {
+        <app-empty-state
+          icon="alert"
+          title="Order not found"
+          [description]="submissionStore.orderLoadError() ?? 'We could not locate that order under your account.'"
+          actionLabel="View Shopping Bag"
+          (actionClick)="goToBag()"
+        >
+          <div class="order-review-page__links">
+            <a class="order-review-page__link" routerLink="/catalog">Browse Catalog</a>
+          </div>
+        </app-empty-state>
+      } @else if (submissionStore.orderLoadStatus() === 403) {
+        <app-empty-state
+          icon="alert"
+          title="Order access restricted"
+          description="You are not authorized to view this order under the active session."
+          actionLabel="Browse Catalog"
+          (actionClick)="goToCatalog()"
+        >
+          <div class="order-review-page__links">
+            <a class="order-review-page__link" routerLink="/cart">Return to Shopping Bag</a>
+          </div>
+        </app-empty-state>
+      } @else {
+        <app-error-state
+          title="Unable to load order status"
+          [message]="submissionStore.orderLoadError() ?? 'Order Service could not be reached. Retry loading your order.'"
+          retryLabel="Retry Order Lookup"
+          (retry)="onRefreshStatus()"
+        />
+      }
+    } @else if (submissionStore.orderView(); as view) {
+      <div class="order-review-page__stack">
+        @if (submissionStore.statusMessage(); as notice) {
+          <div class="order-review-page__alert" role="alert">
+            {{ notice }}
+          </div>
+        }
+
+        <app-reservation-status
+          [order]="view.order"
+          [submissionState]="submissionStore.submissionState()"
+          [pollingOutcome]="view.pollingOutcome"
+          [statusMessage]="view.reservationStatusMessage"
+          [canCancel]="submissionStore.canSelfCancelOrder()"
+          [isCancelling]="submissionStore.isCancelling()"
+          (refreshStatus)="onRefreshStatus()"
+          (cancelOrder)="onCancelUnpaidOrder()"
+        />
+
+        <app-authoritative-order-summary
+          [order]="view.order"
+          [comparison]="view.comparison"
+          [paymentEligibility]="view.paymentEligibility"
+          [amountChangeAcknowledged]="view.amountChangeAcknowledged"
+          (acknowledgeAmountChange)="submissionStore.acknowledgeOrderAmountChange()"
+          (proceedToPayment)="onProceedToPayment()"
+        />
+      </div>
+    }
+  </div>
+</div>

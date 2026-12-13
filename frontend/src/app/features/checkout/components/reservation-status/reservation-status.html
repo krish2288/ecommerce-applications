@@ -1,0 +1,62 @@
+<section class="res-card surface-card" [class]="toneClass()" aria-labelledby="res-status-heading">
+  <span class="sr-only" role="status" aria-live="polite">{{ announcementText() }}</span>
+
+  <div class="res-card__top">
+    <div>
+      <p class="res-card__order-ref tabular-nums">Order {{ order().orderNumber }}</p>
+      <h2 id="res-status-heading" class="res-card__title">{{ headline() }}</h2>
+    </div>
+
+    <div class="res-card__pills">
+      <span class="res-card__pill">{{ orderStatusLabel() }}</span>
+      <span class="res-card__pill">{{ inventoryStatusLabel() }}</span>
+      <span class="res-card__pill">{{ paymentStatusLabel() }}</span>
+    </div>
+  </div>
+
+  <p class="res-card__summary">{{ summaryCopy() }}</p>
+
+  @if (pollingOutcome() === 'active' && (order().inventoryStatus === 'PENDING' || order().inventoryStatus === 'PARTIALLY_RESERVED')) {
+    <p class="res-card__monitoring text-secondary">
+      Automatically checking reservation updates every few seconds...
+    </p>
+  }
+
+  @if (order().orderStatus === 'FAILED' || order().inventoryStatus === 'FAILED') {
+    <p class="res-card__note text-secondary">
+      If items from your shopping bag were converted when this order was created, they are not
+      automatically returned to your bag. You may review the catalog or return to your bag.
+    </p>
+  }
+
+  @if (order().orderStatus === 'CANCELLED') {
+    <p class="res-card__note text-secondary">
+      Reserved items are released asynchronously. Items converted from your shopping bag are not
+      automatically restored.
+    </p>
+  }
+
+  <div class="res-card__actions">
+    <app-button variant="outline" size="md" type="button" (pressed)="refreshStatus.emit()">
+      Refresh Order Status
+    </app-button>
+
+    @if (canCancel()) {
+      <app-button
+        variant="ghost"
+        size="md"
+        type="button"
+        [loading]="isCancelling()"
+        [disabled]="isCancelling()"
+        (pressed)="cancelOrder.emit()"
+      >
+        {{ isCancelling() ? 'Cancelling...' : 'Cancel Unpaid Order' }}
+      </app-button>
+    }
+
+    @if (order().orderStatus === 'CANCELLED' || order().orderStatus === 'FAILED') {
+      <a class="res-card__link" routerLink="/catalog">Browse Catalog</a>
+      <a class="res-card__link" routerLink="/cart">Return to Shopping Bag</a>
+    }
+  </div>
+</section>

@@ -4,6 +4,7 @@ import {
   computed,
   effect,
   inject,
+  input,
   OnInit,
   output,
   signal,
@@ -34,6 +35,8 @@ const PHONE_PATTERN = /^[+]?[\d\s().-]{7,25}$/;
 export class ShippingAddressForm implements OnInit {
   private readonly authStore = inject(AuthStore);
   private readonly profileStore = inject(ProfileStore);
+
+  readonly locked = input<boolean>(false);
 
   readonly addressStateChange = output<{
     readonly valid: boolean;
@@ -164,6 +167,9 @@ export class ShippingAddressForm implements OnInit {
   }
 
   validateForReview(): boolean {
+    if (this.locked()) {
+      return this.isOverallValid();
+    }
     this.validationAttempted.set(true);
     this.form.markAllAsTouched();
     this.syncOutputState();
