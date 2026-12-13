@@ -54,12 +54,16 @@
 
   <div
     class="pay-summary__status"
-    [class.pay-summary__status--ready]="gateState().kind === 'eligible-ready'"
+    [class.pay-summary__status--ready]="gateState().kind === 'eligible-ready' && canPay()"
     role="status"
   >
-    @if (gateState().kind === 'eligible-ready') {
-      Eligible for simulated {{ selectedMethod() }} settlement. Authoritative order and reservation
-      verified with no prior payment record.
+    @if (submissionState() === 'payment-completed') {
+      Simulated payment completed and confirmed cleanly with inventory deducted.
+    } @else if (submissionState() === 'synchronization-pending') {
+      Simulated payment succeeded; order and inventory synchronization is completing.
+    } @else if (gateState().kind === 'eligible-ready' && canPay()) {
+      Eligible for simulated {{ methodDisplay() }} payment. No real money is charged in this
+      development environment.
     } @else {
       {{ gateState().blockingReason ?? gateState().message }}
     }
@@ -71,15 +75,27 @@
       size="md"
       type="button"
       [fullWidth]="true"
-      [disabled]="true"
-      ariaLabel="Payment submission disabled in Phase 9.9.1"
+      [loading]="submitting()"
+      [disabled]="!canPay() || submitting()"
+      [ariaLabel]="
+        submitting()
+          ? 'Processing simulated payment'
+          : canPay()
+            ? 'Pay ' + (order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2') + ' simulated payment'
+            : 'Payment action unavailable'
+      "
+      (pressed)="onPayClick()"
     >
-      Pay {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+      @if (submitting()) {
+        Processing Simulated Payment...
+      } @else {
+        Pay {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }} — Simulated Payment
+      }
     </app-button>
 
     <p class="pay-summary__phase-note text-secondary" id="pay-boundary-disclosure">
-      Payment submission is disabled in this Phase 9.9.1 verification build. No charge or mutation is
-      dispatched; live simulated processing activates in Phase 9.9.2.
+      Simulated development payment only: submitting settles one idempotent simulated payment against
+      the authoritative order total without charging real funds.
     </p>
 
     <a class="pay-summary__back" [routerLink]="['/checkout/order', order().id]">

@@ -14,7 +14,9 @@ function makeOrder(overrides: Partial<OrderDto> = {}): OrderDto {
     finalAmount: 118,
     orderStatus: 'PENDING',
     paymentStatus: 'PENDING',
+    paymentClaimStatus: 'NONE',
     inventoryStatus: 'RESERVED',
+    reconciliationStatus: 'NONE',
     shippingAddress: '420 Mercer Street, NY',
     failureReason: null,
     items: [
@@ -123,7 +125,7 @@ describe('payment-status.utils', () => {
       10,
     );
     expect(completedPendingSync.kind).toBe('existing-completed');
-    expect(completedPendingSync.message).toContain('synchronization is pending');
+    expect(completedPendingSync.message).toContain('synchronization is in progress');
     expect(completedPendingSync.canInitiateInFuturePhase).toBe(false);
 
     expect(
@@ -197,5 +199,42 @@ describe('payment-status.utils', () => {
         10,
       ).kind,
     ).toBe('forbidden');
+
+    expect(
+      deriveCombinedPaymentGateState(
+        makeView({ orderStatus: 'CANCELLED', inventoryStatus: 'RELEASED' }),
+        {
+          kind: 'found',
+          payment: makePayment({
+            status: 'INITIATED',
+            eventDispatchStatus: 'NOT_REQUIRED',
+            failureReason: 'Cannot acquire payment claim for a cancelled order',
+          }),
+        },
+        10,
+      ).kind,
+    ).toBe('existing-abandoned');
+
+    expect(
+      deriveCombinedPaymentGateState(
+        makeView({
+          orderStatus: 'CONFIRMED',
+          paymentStatus: 'COMPLETED',
+          paymentClaimStatus: 'COMPLETED',
+          inventoryStatus: 'PARTIALLY_CONFIRMED',
+          reconciliationStatus: 'INVENTORY_RECONCILIATION_REQUIRED',
+        }),
+        { kind: 'found', payment: makePayment({ status: 'COMPLETED', eventDispatchStatus: 'SENT' }) },
+        10,
+      ).kind,
+    ).toBe('existing-reconciliation-required');
+
+    expect(
+      deriveCombinedPaymentGateState(
+        makeView({ paymentClaimStatus: 'ACTIVE' }),
+        { kind: 'not-found' },
+        10,
+      ).kind,
+    ).toBe('existing-in-progress');
   });
 });

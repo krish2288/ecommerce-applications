@@ -513,6 +513,113 @@ class PaymentServiceTest {
         assertThat(storedPayment.getStatus()).isEqualTo(Payment.PaymentStatus.FAILED);
     }
 
+    @Test
+    void abandonedInitiatedRecord_claimRejectedBeforeChargeSetsReasonNotRequiredAndNeverCharges() {
+        OrderSummaryResponse order = eligibleOrder(100L, 10L, "85.00");
+        when(orderClient.getOrderById(100L, "Bearer tok")).thenReturn(order);
+        when(orderClient.acquirePaymentClaim(eq(100L), eq(10L), anyString(), eq(new BigDecimal("85.00"))))
+                .thenThrow(new PaymentStateException("Cannot acquire payment claim for a cancelled order", "ORDER_CANCELLED"));
+
+        PaymentDTO.ProcessPaymentRequest req = new PaymentDTO.ProcessPaymentRequest();
+        req.setOrderId(100L);
+        req.setAmount(new BigDecimal("85.00"));
+        req.setPaymentMethod("CARD");
+
+        assertThatThrownBy(() -> paymentService.processPayment(req, customerUser, "Bearer tok", "abandoned-1"))
+                .isInstanceOf(PaymentStateException.class)
+                .hasMessageContaining("cancelled order");
+
+        assertThat(storedPayment.getStatus()).isEqualTo(Payment.PaymentStatus.INITIATED);
+        assertThat(storedPayment.isClaimAcquired()).isFalse();
+        assertThat(storedPayment.getActiveAttemptReference()).isNull();
+        assertThat(storedPayment.getEventDispatchStatus()).isEqualTo(Payment.EventDispatchStatus.NOT_REQUIRED);
+        assertThat(storedPayment.getFailureReason()).contains("cancelled order");
+        verify(eventProducer, never()).publishPaymentCompletedEvent(any());
+        verify(eventProducer, never()).publishPaymentFailedEvent(any());
+
+        // Replaying the abandoned pre-claim idempotency key fails cleanly without charging
+        PaymentTransaction abandonedTx = new PaymentTransaction();
+        abandonedTx.setId(201L);
+        abandonedTx.setPayment(storedPayment);
+        abandonedTx.setOrderId(100L);
+        abandonedTx.setCustomerId(10L);
+        abandonedTx.setTransactionReference("TXN-ABANDONED");
+        abandonedTx.setAmount(new BigDecimal("85.00"));
+        abandonedTx.setStatus(PaymentTransaction.TransactionStatus.FAILED);
+        abandonedTx.setFailureReason("Cannot acquire payment claim for a cancelled order");
+        when(transactionRepository.findByCustomerIdAndIdempotencyKey(10L, "abandoned-1"))
+                .thenReturn(Optional.of(abandonedTx));
+
+        assertThatThrownBy(() -> paymentService.processPayment(req, customerUser, "Bearer tok", "abandoned-1"))
+                .isInstanceOf(PaymentStateException.class)
+                .hasMessageContaining("cancelled order");
+    }
+
+    @Test
+    void interruptedProcessingAttempt_failsClosedWithoutReExecutingGateway() {
+        PaymentGateway spyGateway = org.mockito.Mockito.spy(new SimulatedPaymentGateway(true, "SUCCEEDED"));
+        PaymentService interruptedService = new PaymentService(
+                paymentRepository, transactionRepository, refundRepository, orderClient,
+                spyGateway, eventProducer, transactionManager, "USD");
+
+        storedPayment = new Payment();
+        storedPayment.setId(50L);
+        storedPayment.setOrderId(100L);
+        storedPayment.setCustomerId(10L);
+        storedPayment.setPaymentReference("PAY-50");
+        storedPayment.setAmount(new BigDecimal("95.00"));
+        storedPayment.setCurrency("USD");
+        storedPayment.setPaymentMethod(Payment.PaymentMethod.CARD);
+        storedPayment.setStatus(Payment.PaymentStatus.PROCESSING);
+        storedPayment.setClaimAcquired(true);
+        storedPayment.setActiveAttemptReference("TXN-INFLIGHT");
+
+        PaymentTransaction inflightTx = new PaymentTransaction();
+        inflightTx.setId(301L);
+        inflightTx.setPayment(storedPayment);
+        inflightTx.setOrderId(100L);
+        inflightTx.setCustomerId(10L);
+        inflightTx.setTransactionReference("TXN-INFLIGHT");
+        inflightTx.setAmount(new BigDecimal("95.00"));
+        inflightTx.setStatus(PaymentTransaction.TransactionStatus.PROCESSING);
+        when(transactionRepository.findById(301L)).thenReturn(Optional.of(inflightTx));
+        when(transactionRepository.findByCustomerIdAndIdempotencyKey(10L, "crash-key"))
+                .thenReturn(Optional.of(inflightTx));
+
+        PaymentDTO.ProcessPaymentRequest req = new PaymentDTO.ProcessPaymentRequest();
+        req.setOrderId(100L);
+        req.setAmount(new BigDecimal("95.00"));
+        req.setPaymentMethod("CARD");
+
+        assertThatThrownBy(() -> interruptedService.processPayment(req, customerUser, "Bearer tok", "crash-key"))
+                .isInstanceOf(PaymentStateException.class)
+                .hasMessageContaining("currently processing");
+        verify(spyGateway, never()).charge(any());
+    }
+
+    @Test
+    void blankInternalSecret_failsClosedBeforeGatewayExecution() {
+        OrderClient misconfiguredClient = org.mockito.Mockito.spy(new OrderClient(
+                org.springframework.web.client.RestClient.builder(),
+                "http://localhost:8084"));
+        doReturn(eligibleOrder(100L, 10L, "50.00"))
+                .when(misconfiguredClient).getOrderById(100L, "Bearer tok");
+        PaymentGateway spyGateway = org.mockito.Mockito.spy(new SimulatedPaymentGateway(true, "SUCCEEDED"));
+        PaymentService strictService = new PaymentService(
+                paymentRepository, transactionRepository, refundRepository, misconfiguredClient,
+                spyGateway, eventProducer, transactionManager, "USD");
+
+        PaymentDTO.ProcessPaymentRequest req = new PaymentDTO.ProcessPaymentRequest();
+        req.setOrderId(100L);
+        req.setAmount(new BigDecimal("50.00"));
+        req.setPaymentMethod("CARD");
+
+        assertThatThrownBy(() -> strictService.processPayment(req, customerUser, "Bearer tok", "secret-missing-1"))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessageContaining("Internal service authentication secret is not configured");
+        verify(spyGateway, never()).charge(any());
+    }
+
     private OrderSummaryResponse eligibleOrder(Long orderId, Long customerId, String finalAmount) {
         OrderSummaryResponse order = new OrderSummaryResponse();
         order.setId(orderId);

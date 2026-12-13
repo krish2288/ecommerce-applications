@@ -185,4 +185,52 @@ class InventoryServiceMySqlConcurrencyTest {
         assertThat(after.getAvailableQuantity()).isEqualTo(50);
         assertThat(after.getReservedQuantity()).isEqualTo(0);
     }
+
+    @Test
+    void flywayV2ToV3Upgrade_preservesReservedAndConfirmedInventoryAndCreatesOutbox() throws Exception {
+        String host = System.getProperty("qa.mysql.host", "127.0.0.1");
+        String port = System.getProperty("qa.mysql.port", "3307");
+        String user = System.getProperty("qa.mysql.user", "root");
+        String pass = System.getProperty("qa.mysql.password", "BrevikQaMysql2026!");
+        String url = "jdbc:mysql://" + host + ":" + port
+                + "/ecommerce_inventory_v2_qa?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";
+
+        try (var conn = java.sql.DriverManager.getConnection(url, user, pass);
+             var stmt = conn.createStatement()) {
+            stmt.execute("DROP TABLE IF EXISTS inventory_outbox_events, inventory_reservations, inventory, flyway_schema_history");
+        }
+
+        org.flywaydb.core.Flyway.configure()
+                .dataSource(url, user, pass)
+                .locations("classpath:db/migration")
+                .target("2")
+                .load()
+                .migrate();
+
+        try (var conn = java.sql.DriverManager.getConnection(url, user, pass);
+             var stmt = conn.createStatement()) {
+            stmt.executeUpdate("INSERT INTO inventory (id, product_id, sku, available_quantity, reserved_quantity) VALUES (9001, 901, 'V2-RES', 20, 4)");
+            stmt.executeUpdate("INSERT INTO inventory (id, product_id, sku, available_quantity, reserved_quantity) VALUES (9002, 902, 'V2-CONF', 15, 0)");
+            stmt.executeUpdate("INSERT INTO inventory_reservations (reservation_key, order_id, product_id, quantity, status) VALUES ('9101:901', 9101, 901, 4, 'RESERVED')");
+            stmt.executeUpdate("INSERT INTO inventory_reservations (reservation_key, order_id, product_id, quantity, status) VALUES ('9102:902', 9102, 902, 2, 'CONFIRMED')");
+        }
+
+        org.flywaydb.core.Flyway.configure()
+                .dataSource(url, user, pass)
+                .locations("classpath:db/migration")
+                .load()
+                .migrate();
+
+        try (var conn = java.sql.DriverManager.getConnection(url, user, pass);
+             var stmt = conn.createStatement()) {
+            try (var rs = stmt.executeQuery("SELECT COUNT(*) FROM inventory_reservations WHERE status IN ('RESERVED', 'CONFIRMED')")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isEqualTo(2);
+            }
+            try (var rs = stmt.executeQuery("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'ecommerce_inventory_v2_qa' AND table_name = 'inventory_outbox_events'")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isEqualTo(1);
+            }
+        }
+    }
 }

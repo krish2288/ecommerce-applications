@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import { Button } from '../../../../shared/ui/button/button';
 import { OrderDto } from '../../../orders/data/order.model';
 import {
+  describeInventoryStatus,
   describeOrderStatus,
   describePaymentStatus,
 } from '../../../orders/data/order-status.utils';
@@ -11,6 +12,7 @@ import {
   CombinedPaymentGateState,
   describeEventDispatchStatus,
   describePaymentGatewayStatus,
+  isPaymentAndOrderFullySynchronized,
 } from '../../data/payment-status.utils';
 import { PaymentDto } from '../../data/payment.model';
 
@@ -27,6 +29,8 @@ export class PaymentExistingState {
   readonly order = input.required<OrderDto>();
   readonly gateState = input.required<CombinedPaymentGateState>();
   readonly refreshing = input<boolean>(false);
+  readonly pollingActive = input<boolean>(false);
+  readonly pollingTimedOut = input<boolean>(false);
 
   readonly refreshStatus = output<void>();
 
@@ -35,11 +39,21 @@ export class PaymentExistingState {
     if (k === 'existing-completed') {
       return 'pay-existing--success';
     }
-    if (k === 'existing-unknown' || k === 'existing-in-progress' || k === 'existing-refund') {
+    if (
+      k === 'existing-unknown' ||
+      k === 'existing-in-progress' ||
+      k === 'existing-refund' ||
+      k === 'existing-reconciliation-required' ||
+      k === 'existing-abandoned'
+    ) {
       return 'pay-existing--warning';
     }
     return 'pay-existing--error';
   });
+
+  protected readonly isFullySynchronized = computed(() =>
+    isPaymentAndOrderFullySynchronized(this.order(), this.payment()),
+  );
 
   protected readonly gatewayStatusText = computed(() =>
     describePaymentGatewayStatus(this.payment().status),
@@ -55,5 +69,9 @@ export class PaymentExistingState {
 
   protected readonly orderPaymentText = computed(() =>
     describePaymentStatus(this.order().paymentStatus),
+  );
+
+  protected readonly inventoryStatusText = computed(() =>
+    describeInventoryStatus(this.order().inventoryStatus),
   );
 }

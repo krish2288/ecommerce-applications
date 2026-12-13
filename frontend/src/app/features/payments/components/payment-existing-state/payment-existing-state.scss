@@ -60,11 +60,15 @@
   color: var(--text-primary);
 }
 
-.pay-existing__desc {
+.pay-existing__desc,
+.pay-existing__sync {
   margin: 0;
   font-size: var(--fs-body-sm);
-  color: var(--text-primary);
   line-height: 1.5;
+}
+
+.pay-existing__desc {
+  color: var(--text-primary);
 }
 
 .pay-existing__facts {

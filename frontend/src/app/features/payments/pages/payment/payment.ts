@@ -10,6 +10,7 @@ import { PaymentEligibilityState } from '../../components/payment-eligibility-st
 import { PaymentExistingState } from '../../components/payment-existing-state/payment-existing-state';
 import { PaymentMethodSelector } from '../../components/payment-method-selector/payment-method-selector';
 import { PaymentOrderSummary } from '../../components/payment-order-summary/payment-order-summary';
+import { PaymentProcessingState } from '../../components/payment-processing-state/payment-processing-state';
 import { SupportedPaymentMethod } from '../../data/payment.model';
 import { PaymentStore } from '../../data/payment.store';
 
@@ -27,6 +28,7 @@ import { PaymentStore } from '../../data/payment.store';
     PaymentOrderSummary,
     PaymentExistingState,
     PaymentEligibilityState,
+    PaymentProcessingState,
   ],
   providers: [PaymentStore],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -38,11 +40,37 @@ export class PaymentPage {
   private readonly router = inject(Router);
   protected readonly store = inject(PaymentStore);
 
+  protected readonly showProcessingPanel = computed(() => {
+    const subState = this.store.submissionState();
+    if (subState === 'validating' || subState === 'submitting') {
+      return true;
+    }
+    if (this.store.existingPayment() !== null) {
+      return false;
+    }
+    return (
+      subState === 'outcome-unconfirmed' ||
+      subState === 'session-ended' ||
+      subState === 'reconciliation-required' ||
+      this.store.frozenAttempt() !== null
+    );
+  });
+
   protected readonly pageTitle = computed(() => {
     const order = this.store.order();
     const gate = this.store.gateState();
+    const subState = this.store.submissionState();
     if (!order) {
       return 'Order Payment';
+    }
+    if (subState === 'validating' || subState === 'submitting') {
+      return `Processing Payment — ${order.orderNumber}`;
+    }
+    if (subState === 'payment-completed') {
+      return `Payment Completed — ${order.orderNumber}`;
+    }
+    if (subState === 'synchronization-pending') {
+      return `Payment Recorded — ${order.orderNumber}`;
     }
     if (gate?.kind === 'existing-completed') {
       return `Payment Recorded — ${order.orderNumber}`;
@@ -66,6 +94,14 @@ export class PaymentPage {
 
   protected onMethodSelected(method: SupportedPaymentMethod): void {
     this.store.selectPaymentMethod(method);
+  }
+
+  protected onPayConfirmed(): void {
+    void this.store.submitSimulatedPayment();
+  }
+
+  protected onResumeAttempt(): void {
+    void this.store.resumeProtectedAttempt();
   }
 
   protected onRefresh(): void {

@@ -1,0 +1,95 @@
+<section
+  class="pay-proc surface-card"
+  [class]="toneClass()"
+  [attr.aria-busy]="isInFlightSpinner() ? 'true' : null"
+  role="status"
+>
+  <div class="pay-proc__header">
+    @if (isInFlightSpinner()) {
+      <app-spinner size="md" label="Processing simulated payment" />
+    } @else {
+      <span class="pay-proc__icon" aria-hidden="true">
+        <app-icon name="info" size="md" />
+      </span>
+    }
+
+    <div>
+      <p class="pay-proc__eyebrow text-secondary tabular-nums">
+        ORDER {{ order().orderNumber }} · {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+      </p>
+      <h2 class="pay-proc__title">{{ headline() }}</h2>
+    </div>
+  </div>
+
+  @if (statusMessage(); as msg) {
+    <p class="pay-proc__message">{{ msg }}</p>
+  }
+
+  @if (frozenAttempt(); as attempt) {
+    <dl class="pay-proc__facts tabular-nums">
+      <div class="pay-proc__fact">
+        <dt>Protected Method</dt>
+        <dd>{{ methodLabel() }}</dd>
+      </div>
+      <div class="pay-proc__fact">
+        <dt>Locked Amount</dt>
+        <dd>{{ attempt.request.amount | currency: 'USD' : 'symbol' : '1.2-2' }} USD</dd>
+      </div>
+      <div class="pay-proc__fact">
+        <dt>Order &amp; Stock State</dt>
+        <dd>{{ orderStatusText() }} · {{ inventoryStatusText() }}</dd>
+      </div>
+    </dl>
+  }
+
+  @if (storageUnavailableAfterDispatch()) {
+    <p class="pay-proc__storage-note text-secondary">
+      Browser recovery storage could not be updated in this session. Refresh payment status rather than starting a second payment.
+    </p>
+  }
+
+  @if (pollingActive()) {
+    <p class="pay-proc__sync-note text-secondary">
+      Monitoring authoritative order and payment confirmation automatically...
+    </p>
+  } @else if (pollingTimedOut()) {
+    <p class="pay-proc__sync-note text-secondary">
+      Synchronization is still finishing on the server. Check status again without creating another payment.
+    </p>
+  }
+
+  @if (!isInFlightSpinner()) {
+    <div class="pay-proc__actions">
+      @if (canResumeAttempt()) {
+        <app-button
+          variant="primary"
+          size="md"
+          type="button"
+          [loading]="busy()"
+          [disabled]="busy()"
+          (pressed)="resumeAttempt.emit()"
+        >
+          Resume Protected Payment Attempt
+        </app-button>
+      }
+
+      <app-button
+        variant="outline"
+        size="md"
+        type="button"
+        [loading]="busy()"
+        [disabled]="busy()"
+        (pressed)="refreshStatus.emit()"
+      >
+        Check Payment Status
+      </app-button>
+
+      @if (submissionState() === 'session-ended') {
+        <a class="pay-proc__link" routerLink="/auth/login">Sign In Again</a>
+      }
+      <a class="pay-proc__link" [routerLink]="['/checkout/order', order().id]">
+        View Order Details
+      </a>
+    </div>
+  }
+</section>

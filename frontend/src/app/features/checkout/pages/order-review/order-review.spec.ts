@@ -24,7 +24,9 @@ function makeOrder(overrides: Partial<OrderDto> = {}): OrderDto {
     finalAmount: 159.29,
     orderStatus: 'PENDING',
     paymentStatus: 'PENDING',
+    paymentClaimStatus: 'NONE',
     inventoryStatus: 'PENDING',
+    reconciliationStatus: 'NONE',
     shippingAddress: '420 Mercer Street, NY 10013',
     failureReason: null,
     items: [

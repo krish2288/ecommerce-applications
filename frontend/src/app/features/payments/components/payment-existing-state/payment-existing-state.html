@@ -9,6 +9,11 @@
 
     <div class="pay-existing__badges">
       <span class="pay-existing__pill">{{ gatewayStatusText() }}</span>
+      @if (gateState().kind === 'existing-completed') {
+        <span class="pay-existing__pill">
+          {{ isFullySynchronized() ? 'Order & Stock Confirmed' : 'Sync Pending' }}
+        </span>
+      }
       @if (payment().simulated) {
         <span class="pay-existing__pill">Simulated Record</span>
       }
@@ -17,14 +22,24 @@
 
   <p class="pay-existing__desc">{{ gateState().message }}</p>
 
+  @if (pollingActive()) {
+    <p class="pay-existing__sync text-secondary">
+      Waiting for automatic order and inventory confirmation to finish...
+    </p>
+  } @else if (pollingTimedOut()) {
+    <p class="pay-existing__sync text-secondary">
+      Confirmation sync is still running on the server. Select Refresh Payment Status to check again without paying twice.
+    </p>
+  }
+
   <dl class="pay-existing__facts tabular-nums">
     <div class="pay-existing__fact">
       <dt>Payment Service Amount</dt>
       <dd>{{ payment().amount | currency: payment().currency : 'symbol' : '1.2-2' }}</dd>
     </div>
     <div class="pay-existing__fact">
-      <dt>Order Service State</dt>
-      <dd>{{ orderStatusText() }} · {{ orderPaymentText() }}</dd>
+      <dt>Order &amp; Stock State</dt>
+      <dd>{{ orderStatusText() }} · {{ orderPaymentText() }} · {{ inventoryStatusText() }}</dd>
     </div>
     <div class="pay-existing__fact">
       <dt>Event Synchronization</dt>
@@ -73,8 +88,13 @@
       Refresh Payment Status
     </app-button>
 
+    @if (gateState().kind === 'existing-failed' || gateState().kind === 'existing-abandoned') {
+      <a class="pay-existing__link" routerLink="/catalog">Start Fresh Checkout</a>
+      <a class="pay-existing__link" routerLink="/cart">View Shopping Bag</a>
+    }
+
     <a class="pay-existing__link" [routerLink]="['/checkout/order', order().id]">
-      Return to Order Review
+      {{ gateState().kind === 'existing-completed' ? 'View Order Summary' : 'Return to Order Review' }}
     </a>
   </div>
 </section>

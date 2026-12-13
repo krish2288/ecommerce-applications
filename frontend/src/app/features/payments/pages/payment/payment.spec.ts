@@ -7,9 +7,10 @@ import { AuthUser } from '../../../../core/auth/auth.model';
 import { AuthStore } from '../../../../core/auth/auth.store';
 import { PaymentHandoffCheckResult } from '../../../checkout/data/order-submission.model';
 import { OrderSubmissionStore } from '../../../checkout/data/order-submission.store';
+import { OrderApiService } from '../../../orders/data/order-api.service';
 import { OrderDto } from '../../../orders/data/order.model';
 import { PaymentApiService } from '../../data/payment-api.service';
-import { PaymentDto, PaymentLookupOutcome } from '../../data/payment.model';
+import { PaymentDto, PaymentLookupOutcome, PaymentProcessOutcome } from '../../data/payment.model';
 import { PaymentPage } from './payment';
 
 function makeOrder(overrides: Partial<OrderDto> = {}): OrderDto {
@@ -23,7 +24,9 @@ function makeOrder(overrides: Partial<OrderDto> = {}): OrderDto {
     finalAmount: 159.29,
     orderStatus: 'PENDING',
     paymentStatus: 'PENDING',
+    paymentClaimStatus: 'NONE',
     inventoryStatus: 'RESERVED',
+    reconciliationStatus: 'NONE',
     shippingAddress: 'Aria Kerr (+1 555 010 9900), 420 Mercer Street, New York, NY 10013',
     failureReason: null,
     items: [
@@ -70,10 +73,20 @@ function makePayment(overrides: Partial<PaymentDto> = {}): PaymentDto {
 }
 
 describe('PaymentPage', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    sessionStorage.clear();
+  });
+
   function setup(options?: {
     orderIdParam?: string;
     handoff?: PaymentHandoffCheckResult;
     lookupOutcome?: PaymentLookupOutcome;
+    processOutcome?: PaymentProcessOutcome;
+    freshOrderAfterPay?: OrderDto;
   }) {
     const param$ = new BehaviorSubject<ParamMap>(
       convertToParamMap({ orderId: options?.orderIdParam ?? '91' }),
@@ -98,6 +111,28 @@ describe('PaymentPage', () => {
     const lookupPaymentByOrderId = vi
       .fn()
       .mockReturnValue(of<PaymentLookupOutcome>(options?.lookupOutcome ?? { kind: 'not-found' }));
+    const processPayment = vi.fn().mockReturnValue(
+      of<PaymentProcessOutcome>(
+        options?.processOutcome ?? {
+          kind: 'settled',
+          httpStatus: 201,
+          idempotentReplay: false,
+          message: 'Payment processed',
+          payment: makePayment({ status: 'COMPLETED', eventDispatchStatus: 'SENT' }),
+        },
+      ),
+    );
+    const getOrderById = vi.fn().mockReturnValue(
+      of(
+        options?.freshOrderAfterPay ??
+          makeOrder({
+            orderStatus: 'CONFIRMED',
+            paymentStatus: 'COMPLETED',
+            paymentClaimStatus: 'COMPLETED',
+            inventoryStatus: 'CONFIRMED',
+          }),
+      ),
+    );
 
     TestBed.configureTestingModule({
       imports: [PaymentPage],
@@ -124,18 +159,27 @@ describe('PaymentPage', () => {
           useValue: { verifyPaymentHandoffEligibility },
         },
         {
+          provide: OrderApiService,
+          useValue: { getOrderById },
+        },
+        {
           provide: PaymentApiService,
-          useValue: { lookupPaymentByOrderId },
+          useValue: { lookupPaymentByOrderId, processPayment },
         },
       ],
     });
 
     const fixture = TestBed.createComponent(PaymentPage);
-    return { fixture, verifyPaymentHandoffEligibility, lookupPaymentByOrderId };
+    return {
+      fixture,
+      verifyPaymentHandoffEligibility,
+      lookupPaymentByOrderId,
+      processPayment,
+    };
   }
 
-  it('renders eligible reserved order, verified payment methods without credential fields, and disabled Pay CTA', async () => {
-    const { fixture } = setup();
+  it('renders eligible reserved order, verified payment methods without credential fields, and active Pay CTA', async () => {
+    const { fixture, processPayment } = setup();
     await fixture.whenStable();
 
     const el = fixture.nativeElement as HTMLElement;
@@ -156,12 +200,53 @@ describe('PaymentPage', () => {
     upiRadio.click();
     upiRadio.dispatchEvent(new Event('change'));
     await fixture.whenStable();
-    expect(el.textContent).toContain('Eligible for simulated UPI settlement');
+    expect(el.textContent).toContain('Eligible for simulated Unified Payments Interface (UPI) payment');
 
     const payBtn = Array.from(el.querySelectorAll('app-payment-order-summary button')).find((b) =>
       b.textContent?.includes('Pay $159.29'),
     ) as HTMLButtonElement;
-    expect(payBtn?.disabled).toBe(true);
+    expect(payBtn?.disabled).toBe(false);
+    expect(payBtn?.textContent).toContain('Simulated Payment');
+
+    // Click Pay -> dispatches single protected simulated payment and locks completed state
+    payBtn.click();
+    await fixture.whenStable();
+    expect(processPayment).toHaveBeenCalledTimes(1);
+    expect(el.textContent).toContain('PAY-99887766');
+  });
+
+  it('renders abandoned INITIATED record attached to cancelled order honestly without in-progress spinner', async () => {
+    const { fixture } = setup({
+      handoff: {
+        eligible: false,
+        blockingReason: 'Cancelled',
+        errorStatus: null,
+        view: {
+          order: makeOrder({ orderStatus: 'CANCELLED', inventoryStatus: 'RELEASED' }),
+          comparison: null,
+          comparisonMissing: false,
+          baselineReviewConfirmed: true,
+          paymentEligibility: { eligible: false, blockingReason: 'Cancelled' },
+          amountChangeAcknowledged: false,
+          pollingOutcome: 'terminal',
+          reservationStatusMessage: null,
+        },
+      },
+      lookupOutcome: {
+        kind: 'found',
+        payment: makePayment({
+          status: 'INITIATED',
+          eventDispatchStatus: 'NOT_REQUIRED',
+          failureReason: 'Cannot acquire payment claim for a cancelled order',
+        }),
+      },
+    });
+    await fixture.whenStable();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Previous Checkout Attempt Cancelled');
+    expect(el.textContent).not.toContain('Attempt Already In Progress');
+    expect(el.querySelector('input[type="radio"]')).toBeNull();
   });
 
   it('displays read-only existing payment states and lookup 503 unavailability cleanly', async () => {

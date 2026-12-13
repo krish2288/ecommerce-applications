@@ -94,6 +94,60 @@ export interface PaymentDto {
   readonly refunds: readonly PaymentRefundDto[];
 }
 
+export interface ProcessPaymentRequestDto {
+  readonly orderId: number;
+  readonly amount: number;
+  readonly currency: 'USD';
+  readonly paymentMethod: SupportedPaymentMethod;
+}
+
+export type PaymentProcessOutcome =
+  | {
+      readonly kind: 'settled';
+      readonly httpStatus: 200 | 201;
+      readonly idempotentReplay: boolean;
+      readonly message: string;
+      readonly payment: PaymentDto;
+    }
+  | {
+      readonly kind: 'sync-pending';
+      readonly httpStatus: 202;
+      readonly message: string;
+      readonly payment: PaymentDto;
+    }
+  | {
+      readonly kind: 'conflict';
+      readonly httpStatus: 409;
+      readonly errorCode: string | null;
+      readonly message: string;
+    }
+  | {
+      readonly kind: 'auth-error';
+      readonly httpStatus: 401 | 403;
+      readonly errorCode: string | null;
+      readonly message: string;
+    }
+  | {
+      readonly kind: 'rejected';
+      readonly httpStatus: 400 | 404;
+      readonly errorCode: string | null;
+      readonly message: string;
+    }
+  | {
+      readonly kind: 'unavailable';
+      readonly httpStatus: number | null;
+      readonly errorCode: string | null;
+      readonly message: string;
+      readonly outcomeUnconfirmed: true;
+    };
+
+export interface PaymentConfirmationHandoff {
+  readonly orderId: number;
+  readonly orderNumber: string;
+  readonly paymentReference: string;
+  readonly routeCommands: readonly ['/orders', number, 'confirmation'];
+}
+
 export type PaymentLookupOutcome =
   | { readonly kind: 'found'; readonly payment: PaymentDto }
   | { readonly kind: 'not-found' }
@@ -122,4 +176,33 @@ export function isKnownEventDispatchStatus(
     typeof value === 'string' &&
     (PAYMENT_EVENT_DISPATCH_STATUS_VALUES as readonly string[]).includes(value)
   );
+}
+
+/**
+ * Identifies a pre-claim `INITIATED` payment attempt that was rejected before reaching
+ * any simulated provider settlement (for example when order cancellation won the race).
+ */
+export function isAbandonedPreClaimPayment(
+  payment: PaymentDto,
+  orderStatus?: string | null,
+): boolean {
+  if (payment.status !== 'INITIATED') {
+    return false;
+  }
+  if (orderStatus === 'CANCELLED' || orderStatus === 'FAILED') {
+    return true;
+  }
+  if (payment.eventDispatchStatus === 'NOT_REQUIRED' && Boolean(payment.failureReason)) {
+    return true;
+  }
+  if (payment.transactions.length > 0) {
+    const hasActiveOrSettledTx = payment.transactions.some(
+      (tx) => tx.status === 'SUCCEEDED' || tx.status === 'PROCESSING' || tx.status === 'INITIATED',
+    );
+    const allFailedPreClaim = payment.transactions.every((tx) => tx.status === 'FAILED');
+    if (!hasActiveOrSettledTx && allFailedPreClaim) {
+      return true;
+    }
+  }
+  return false;
 }

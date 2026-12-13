@@ -96,9 +96,9 @@ export interface OrderDto {
   readonly finalAmount: number;
   readonly orderStatus: OrderStatus;
   readonly paymentStatus: OrderPaymentStatus;
-  readonly paymentClaimStatus?: OrderPaymentClaimStatus;
+  readonly paymentClaimStatus?: OrderPaymentClaimStatus | null;
   readonly inventoryStatus: OrderInventoryStatus;
-  readonly reconciliationStatus?: OrderReconciliationStatus;
+  readonly reconciliationStatus?: OrderReconciliationStatus | null;
   readonly shippingAddress: string;
   readonly failureReason: string | null;
   readonly items: readonly OrderItemDto[];
@@ -124,15 +124,21 @@ export function isKnownOrderItemReservationStatus(
 }
 
 export function isKnownOrderPaymentClaimStatus(
-  value: string,
+  value: unknown,
 ): value is KnownOrderPaymentClaimStatus {
-  return (ORDER_PAYMENT_CLAIM_STATUS_VALUES as readonly string[]).includes(value);
+  return (
+    typeof value === 'string' &&
+    (ORDER_PAYMENT_CLAIM_STATUS_VALUES as readonly string[]).includes(value)
+  );
 }
 
 export function isKnownOrderReconciliationStatus(
-  value: string,
+  value: unknown,
 ): value is KnownOrderReconciliationStatus {
-  return (ORDER_RECONCILIATION_STATUS_VALUES as readonly string[]).includes(value);
+  return (
+    typeof value === 'string' &&
+    (ORDER_RECONCILIATION_STATUS_VALUES as readonly string[]).includes(value)
+  );
 }
 
 /**

@@ -621,6 +621,7 @@ public class PaymentService {
                     payment.setIdempotencyKey(idempotencyKey);
                     payment.setRequestHash(requestHash);
                     payment.setFailureReason(null);
+                    payment.setEventDispatchStatus(Payment.EventDispatchStatus.PENDING);
                     payment.setActiveAttemptReference(attemptRef);
                     payment.setClaimAcquired(false);
                     payment.setSimulated(paymentGateway.isSimulated());
@@ -697,6 +698,8 @@ public class PaymentService {
                 if (attemptRef.equals(payment.getActiveAttemptReference()) && !payment.isClaimAcquired()) {
                     payment.setActiveAttemptReference(null);
                     payment.setStatus(Payment.PaymentStatus.INITIATED);
+                    payment.setFailureReason(truncateReason(reason));
+                    payment.setEventDispatchStatus(Payment.EventDispatchStatus.NOT_REQUIRED);
                     paymentRepository.save(payment);
                 }
             });

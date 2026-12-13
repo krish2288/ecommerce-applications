@@ -12,7 +12,7 @@
     <header class="payment-page__header">
       <h1 tabindex="-1" class="payment-page__title">{{ pageTitle() }}</h1>
       <p class="payment-page__subtitle text-secondary">
-        Authoritative order total and simulated payment readiness check via BREVIK Gateway.
+        Authoritative order total and simulated payment settlement via BREVIK Gateway.
       </p>
     </header>
 
@@ -77,18 +77,34 @@
       @if (store.gateState(); as gate) {
         <div class="payment-page__grid">
           <div class="payment-page__left">
-            @if (store.existingPayment(); as payment) {
+            @if (showProcessingPanel()) {
+              <app-payment-processing-state
+                [order]="order"
+                [submissionState]="store.submissionState()"
+                [statusMessage]="store.submissionMessage()"
+                [frozenAttempt]="store.frozenAttempt()"
+                [canResumeAttempt]="store.canResumeExactAttempt()"
+                [storageUnavailableAfterDispatch]="store.storageUnavailableAfterDispatch()"
+                [pollingActive]="store.pollingActive()"
+                [pollingTimedOut]="store.pollingTimedOut()"
+                [busy]="store.loadState() === 'loading' || store.paymentCoordinator.isBusy()"
+                (refreshStatus)="onRefresh()"
+                (resumeAttempt)="onResumeAttempt()"
+              />
+            } @else if (store.existingPayment(); as payment) {
               <app-payment-existing-state
                 [payment]="payment"
                 [order]="order"
                 [gateState]="gate"
                 [refreshing]="store.loadState() === 'loading'"
+                [pollingActive]="store.pollingActive()"
+                [pollingTimedOut]="store.pollingTimedOut()"
                 (refreshStatus)="onRefresh()"
               />
-            } @else if (gate.kind === 'eligible-ready') {
+            } @else if (gate.kind === 'eligible-ready' && store.submissionState() === 'idle') {
               <app-payment-method-selector
                 [selectedMethod]="store.selectedMethod()"
-                [disabled]="false"
+                [disabled]="store.methodSelectionLocked()"
                 (methodSelected)="onMethodSelected($event)"
               />
             } @else {
@@ -106,6 +122,10 @@
               [order]="order"
               [gateState]="gate"
               [selectedMethod]="store.selectedMethod()"
+              [canPay]="store.canSubmitPayment()"
+              [submitting]="store.paymentCoordinator.isBusy()"
+              [submissionState]="store.submissionState()"
+              (payPressed)="onPayConfirmed()"
             />
           </div>
         </div>

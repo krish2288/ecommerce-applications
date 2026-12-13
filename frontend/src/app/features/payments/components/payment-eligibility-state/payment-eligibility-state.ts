@@ -21,7 +21,10 @@ export class PaymentEligibilityState {
 
   protected readonly bannerClass = computed(() => {
     const kind = this.gateState().kind;
-    return kind === 'requires-order-review' || kind === 'lookup-unavailable'
+    return kind === 'requires-order-review' ||
+      kind === 'lookup-unavailable' ||
+      kind === 'existing-in-progress' ||
+      kind === 'existing-unknown'
       ? 'pay-elig--warning'
       : 'pay-elig--error';
   });

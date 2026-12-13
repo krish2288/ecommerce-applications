@@ -1,8 +1,17 @@
 import { IconName } from '../../../shared/ui/icon/icon';
 import { toCentsHalfUp } from '../../checkout/data/checkout-pricing.utils';
 import { AuthoritativeOrderView } from '../../checkout/data/order-submission.model';
-import { OrderDto } from '../../orders/data/order.model';
 import {
+  isKnownOrderInventoryStatus,
+  isKnownOrderPaymentClaimStatus,
+  isKnownOrderPaymentStatus,
+  isKnownOrderReconciliationStatus,
+  isKnownOrderStatus,
+  OrderDto,
+} from '../../orders/data/order.model';
+import {
+  isAbandonedPreClaimPayment,
+  isKnownEventDispatchStatus,
   isKnownPaymentRecordStatus,
   PaymentDto,
   PaymentEventDispatchStatus,
@@ -10,6 +19,7 @@ import {
   PaymentRecordStatus,
   SupportedPaymentMethod,
 } from './payment.model';
+import { PaymentSubmissionState } from './payment-submission.model';
 
 export interface SupportedPaymentMethodMeta {
   readonly value: SupportedPaymentMethod;
@@ -23,21 +33,21 @@ export const SUPPORTED_PAYMENT_METHOD_OPTIONS: readonly SupportedPaymentMethodMe
     value: 'CARD',
     label: 'Debit or Credit Card',
     description:
-      'Instant simulated card authorization in development mode — no real card numbers or CVV are collected.',
+      'Instant simulated card authorization — no real card numbers or CVV are collected.',
     icon: 'credit-card',
   },
   {
     value: 'UPI',
     label: 'Unified Payments Interface (UPI)',
     description:
-      'Instant simulated UPI settlement in development mode — no VPA handle or UPI PIN is collected.',
+      'Instant simulated UPI settlement — no VPA handle or UPI PIN is collected.',
     icon: 'smartphone',
   },
   {
     value: 'NET_BANKING',
     label: 'Online Bank Transfer',
     description:
-      'Simulated domestic bank transfer in development mode — no banking credentials or OTPs are collected.',
+      'Simulated domestic bank transfer — no banking credentials or OTPs are collected.',
     icon: 'landmark',
   },
 ];
@@ -47,7 +57,9 @@ export type CombinedPaymentGateKind =
   | 'requires-order-review'
   | 'order-ineligible'
   | 'existing-completed'
+  | 'existing-reconciliation-required'
   | 'existing-in-progress'
+  | 'existing-abandoned'
   | 'existing-failed'
   | 'existing-unknown'
   | 'existing-refund'
@@ -82,6 +94,45 @@ const IN_PROGRESS_PAYMENT_STATUSES = new Set<PaymentRecordStatus>([
   'PROCESSING',
 ]);
 
+const CONFIRMED_ORDER_LIFECYCLE_STATUSES = new Set([
+  'CONFIRMED',
+  'PROCESSING',
+  'SHIPPED',
+  'OUT_FOR_DELIVERY',
+  'DELIVERED',
+]);
+
+export function describePaymentMethodLabel(method: string | null | undefined): string {
+  const found = SUPPORTED_PAYMENT_METHOD_OPTIONS.find((opt) => opt.value === method);
+  if (found) {
+    return found.label;
+  }
+  return method === 'CASH_ON_DELIVERY' ? 'Cash on Delivery (Unsupported)' : 'Simulated Payment';
+}
+
+export function isPaymentAndOrderFullySynchronized(
+  order: OrderDto,
+  payment: PaymentDto,
+): boolean {
+  if (
+    !isKnownOrderStatus(order.orderStatus) ||
+    !isKnownOrderPaymentStatus(order.paymentStatus) ||
+    !isKnownOrderPaymentClaimStatus(order.paymentClaimStatus) ||
+    !isKnownOrderInventoryStatus(order.inventoryStatus) ||
+    !isKnownOrderReconciliationStatus(order.reconciliationStatus)
+  ) {
+    return false;
+  }
+  return (
+    payment.status === 'COMPLETED' &&
+    order.paymentStatus === 'COMPLETED' &&
+    order.paymentClaimStatus === 'COMPLETED' &&
+    CONFIRMED_ORDER_LIFECYCLE_STATUSES.has(order.orderStatus) &&
+    order.inventoryStatus === 'CONFIRMED' &&
+    order.reconciliationStatus === 'NONE'
+  );
+}
+
 export function validateExistingPaymentConsistency(
   payment: PaymentDto,
   order: OrderDto,
@@ -111,6 +162,16 @@ export function validateExistingPaymentConsistency(
       blockingReason: 'Unrecognized payment status received from Payment Service.',
     };
   }
+  if (
+    payment.eventDispatchStatus !== null &&
+    payment.eventDispatchStatus !== undefined &&
+    !isKnownEventDispatchStatus(payment.eventDispatchStatus)
+  ) {
+    return {
+      consistent: false,
+      blockingReason: 'Unrecognized event synchronization status received from Payment Service.',
+    };
+  }
   if ((payment.currency ?? '').trim().toUpperCase() !== 'USD') {
     return {
       consistent: false,
@@ -127,6 +188,49 @@ export function validateExistingPaymentConsistency(
     };
   }
   return { consistent: true, blockingReason: null };
+}
+
+/**
+ * Maps an authoritative `(OrderDto, PaymentDto)` pair into the submission coordinator's
+ * typed operational state (`PaymentSubmissionState`), never collapsing completed payment
+ * with completed inventory confirmation.
+ */
+export function classifyOrderAndPaymentState(
+  order: OrderDto,
+  payment: PaymentDto,
+  expectedCustomerId: number | null,
+): PaymentSubmissionState {
+  if (!isKnownPaymentRecordStatus(payment.status)) {
+    return 'blocked';
+  }
+  const consistency = validateExistingPaymentConsistency(payment, order, expectedCustomerId);
+  if (!consistency.consistent) {
+    return 'blocked';
+  }
+  if (order.reconciliationStatus === 'INVENTORY_RECONCILIATION_REQUIRED') {
+    return 'reconciliation-required';
+  }
+  if (payment.status === 'UNKNOWN' || order.paymentClaimStatus === 'UNKNOWN') {
+    return 'outcome-unknown';
+  }
+  if (isAbandonedPreClaimPayment(payment, order.orderStatus)) {
+    return 'blocked';
+  }
+  if (payment.status === 'COMPLETED') {
+    return isPaymentAndOrderFullySynchronized(order, payment)
+      ? 'payment-completed'
+      : 'synchronization-pending';
+  }
+  if (payment.status === 'FAILED') {
+    return 'definitive-failure';
+  }
+  if (IN_PROGRESS_PAYMENT_STATUSES.has(payment.status)) {
+    return 'existing-in-progress';
+  }
+  if (REFUND_PAYMENT_STATUSES.has(payment.status)) {
+    return 'blocked';
+  }
+  return 'blocked';
 }
 
 /**
@@ -156,7 +260,7 @@ export function deriveCombinedPaymentGateState(
       kind: 'lookup-unavailable',
       headline: 'Payment Service Temporarily Unavailable',
       message:
-        'We could not verify whether a payment already exists for this order. Retry checking payment status before continuing.',
+        'We could not verify whether a payment already exists for this order. Refresh status before taking any payment action.',
       canInitiateInFuturePhase: false,
       blockingReason: paymentLookup.message,
     };
@@ -186,17 +290,32 @@ export function deriveCombinedPaymentGateState(
       };
     }
 
+    if (
+      payment.status === 'COMPLETED' &&
+      order.reconciliationStatus === 'INVENTORY_RECONCILIATION_REQUIRED'
+    ) {
+      return {
+        kind: 'existing-reconciliation-required',
+        headline: 'Payment Recorded — Inventory Reconciliation Required',
+        message: `Payment ${payment.paymentReference} succeeded, but final inventory allocation requires reconciliation. Do not attempt another payment.`,
+        canInitiateInFuturePhase: false,
+        blockingReason: 'Order requires inventory reconciliation; do not pay again.',
+      };
+    }
+
     if (payment.status === 'COMPLETED') {
-      const dispatchNote =
-        payment.eventDispatchStatus === 'FAILED' || payment.eventDispatchStatus === 'PENDING'
-          ? ' Your payment succeeded in Payment Service; order confirmation event synchronization is pending.'
-          : order.orderStatus === 'PENDING'
-            ? ' Payment Service confirms settlement; Order Service confirmation is still syncing.'
-            : ' Both Payment Service settlement and Order Service confirmation are recorded.';
+      const fullySynced = isPaymentAndOrderFullySynchronized(order, payment);
+      const syncDetail = fullySynced
+        ? 'Your payment, order confirmation, and inventory deduction are completely synchronized.'
+        : payment.eventDispatchStatus === 'FAILED' || payment.eventDispatchStatus === 'PENDING'
+          ? 'Your payment succeeded and order confirmation synchronization is in progress. Do not pay again.'
+          : order.inventoryStatus === 'PARTIALLY_CONFIRMED'
+            ? 'Your payment succeeded and remaining order inventory confirmation is finishing.'
+            : 'Your payment succeeded and final order/inventory synchronization is completing.';
       return {
         kind: 'existing-completed',
-        headline: 'Payment Already Completed',
-        message: `Payment ${payment.paymentReference} is marked Completed.${dispatchNote} Do not pay again.`,
+        headline: fullySynced ? 'Simulated Payment Completed' : 'Payment Completed — Synchronizing Order',
+        message: `Payment ${payment.paymentReference} is recorded as Completed. ${syncDetail}`,
         canInitiateInFuturePhase: false,
         blockingReason: 'Payment has already been completed for this order.',
       };
@@ -207,18 +326,29 @@ export function deriveCombinedPaymentGateState(
         kind: 'existing-unknown',
         headline: 'Previous Payment Outcome Unconfirmed',
         message:
-          payment.failureReason ??
-          'An earlier payment attempt left an UNKNOWN outcome in Payment Service. Any new payment attempt is blocked pending reconciliation.',
+          "We couldn't confirm the outcome of your previous payment. Please check the payment status before attempting another purchase.",
         canInitiateInFuturePhase: false,
-        blockingReason: 'Previous payment outcome is UNKNOWN.',
+        blockingReason: 'Previous payment outcome is unconfirmed; new payments and cancellations are blocked.',
+      };
+    }
+
+    if (isAbandonedPreClaimPayment(payment, order.orderStatus)) {
+      return {
+        kind: 'existing-abandoned',
+        headline: 'Previous Checkout Attempt Cancelled',
+        message:
+          payment.failureReason ??
+          'Your earlier payment attempt did not begin because this order is no longer active. No charge occurred.',
+        canInitiateInFuturePhase: false,
+        blockingReason: 'Order was closed before payment authorization; start a new checkout order.',
       };
     }
 
     if (IN_PROGRESS_PAYMENT_STATUSES.has(payment.status)) {
       return {
         kind: 'existing-in-progress',
-        headline: 'Payment Attempt Already In Progress',
-        message: `Payment ${payment.paymentReference} is currently ${describePaymentGatewayStatus(payment.status)}. Wait for it to settle and refresh status.`,
+        headline: 'Payment Attempt In Progress',
+        message: `Payment ${payment.paymentReference} is currently ${describePaymentGatewayStatus(payment.status)}. Wait for it to settle and check payment status.`,
         canInitiateInFuturePhase: false,
         blockingReason: 'A payment attempt is already active for this order.',
       };
@@ -237,24 +367,45 @@ export function deriveCombinedPaymentGateState(
     if (payment.status === 'FAILED') {
       return {
         kind: 'existing-failed',
-        headline: 'Previous Payment Attempt Failed',
+        headline: 'Payment Did Not Succeed',
         message:
-          payment.failureReason ??
-          'The previous payment attempt did not succeed. Review the order status and inventory availability carefully before future retry support in Phase 9.9.2.',
+          'This order cannot be charged again after a failed payment. Reserved stock releases automatically; start a new checkout order if you still want to purchase.',
         canInitiateInFuturePhase: false,
         blockingReason:
-          'An existing FAILED payment record is attached to this order. Automatic retry is deferred to Phase 9.9.2.',
+          'This order payment has failed permanently and cannot accept a replacement charge.',
       };
     }
   }
 
   // paymentLookup.kind === 'not-found' -> enforce authoritative order & comparison gates
+  if (order.paymentClaimStatus === 'UNKNOWN') {
+    return {
+      kind: 'existing-unknown',
+      headline: 'Previous Payment Outcome Unconfirmed',
+      message:
+        "We couldn't confirm the outcome of your previous payment. Please check the payment status before attempting another purchase.",
+      canInitiateInFuturePhase: false,
+      blockingReason: 'Order payment claim is unconfirmed; new payments are blocked.',
+    };
+  }
+
+  if (order.paymentClaimStatus === 'ACTIVE') {
+    return {
+      kind: 'existing-in-progress',
+      headline: 'Payment Attempt In Progress',
+      message:
+        'An active payment authorization lock is currently held on this order. Check status shortly rather than creating a new charge.',
+      canInitiateInFuturePhase: false,
+      blockingReason: 'An active payment claim is already held on this order.',
+    };
+  }
+
   if (orderView.paymentEligibility.eligible) {
     return {
       kind: 'eligible-ready',
-      headline: 'Ready for Simulated Payment Selection',
+      headline: 'Ready for Simulated Payment',
       message:
-        'Order ownership, stock reservation, and authoritative USD totals are verified with no prior payment record.',
+        'Order ownership, stock reservation, and authoritative USD totals are verified. No real money is charged in simulated mode.',
       canInitiateInFuturePhase: true,
       blockingReason: null,
     };
@@ -263,6 +414,8 @@ export function deriveCombinedPaymentGateState(
   const needsCustomerReview =
     order.orderStatus === 'PENDING' &&
     order.inventoryStatus === 'RESERVED' &&
+    order.paymentClaimStatus === 'NONE' &&
+    order.reconciliationStatus === 'NONE' &&
     !orderView.comparison?.hasItemDiscrepancy &&
     ((orderView.comparisonMissing && !orderView.baselineReviewConfirmed) ||
       (orderView.comparison?.hasAmountChanged === true && !orderView.amountChangeAcknowledged));
@@ -281,10 +434,10 @@ export function deriveCombinedPaymentGateState(
 
   return {
     kind: 'order-ineligible',
-    headline: 'Order Is Not Eligible for Payment',
+    headline: 'Order Cannot Accept Payment',
     message:
       orderView.paymentEligibility.blockingReason ??
-      'This order cannot begin payment in its current status.',
+      'This order cannot begin payment in its current state.',
     canInitiateInFuturePhase: false,
     blockingReason: orderView.paymentEligibility.blockingReason,
   };
@@ -303,7 +456,7 @@ export function describePaymentGatewayStatus(status: PaymentRecordStatus): strin
     case 'FAILED':
       return 'Failed';
     case 'UNKNOWN':
-      return 'Outcome Unconfirmed (Unknown)';
+      return 'Outcome Unconfirmed';
     case 'REFUND_PENDING':
       return 'Refund Pending';
     case 'PARTIALLY_REFUNDED':
@@ -322,14 +475,14 @@ export function describeEventDispatchStatus(
 ): string {
   switch (status) {
     case 'SENT':
-      return 'Order Event Delivered';
+      return 'Confirmed with Order Service';
     case 'PENDING':
-      return 'Order Event Pending';
+      return 'Confirmation Sync Pending';
     case 'FAILED':
-      return 'Order Event Dispatch Failed';
+      return 'Awaiting Automatic Outbox Sync';
     case 'NOT_REQUIRED':
-      return 'Event Not Required';
+      return 'Synchronization Not Required';
     default:
-      return 'Event Status Unrecognized';
+      return 'Synchronization Status Unrecognized';
   }
 }

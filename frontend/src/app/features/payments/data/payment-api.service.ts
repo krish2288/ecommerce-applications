@@ -5,9 +5,12 @@ import { ApiResponse } from '../../../core/api/api-response.model';
 import { PageResponse } from '../../../core/api/page-response.model';
 import { ApiError } from '../../../core/errors/api-error.model';
 import {
+  isSupportedPaymentMethod,
   PaymentDto,
   PaymentLookupOutcome,
+  PaymentProcessOutcome,
   PaymentRefundDto,
+  ProcessPaymentRequestDto,
 } from './payment.model';
 
 function requireData<T>(res: ApiResponse<T>): T {
@@ -17,13 +20,123 @@ function requireData<T>(res: ApiResponse<T>): T {
   return res.data;
 }
 
+const MAX_IDEMPOTENCY_KEY_LENGTH = 128;
+
 /**
- * Read-only Payment Service API client routed exclusively through API Gateway (`/api/payments/**`).
- * Phase 9.9.1 excludes payment creation, event-retry, and refund mutations cleanly.
+ * Payment Service API client routed exclusively through API Gateway (`/api/payments/**`).
+ * Preserves exact HTTP status (`200`/`201`/`202`/`409`/`503`) and structured error codes
+ * with zero automatic POST retries.
  */
 @Injectable({ providedIn: 'root' })
 export class PaymentApiService {
   private readonly api = inject(ApiClient);
+
+  processPayment(
+    request: ProcessPaymentRequestDto,
+    idempotencyKey: string,
+  ): Observable<PaymentProcessOutcome> {
+    if (!Number.isSafeInteger(request.orderId) || request.orderId < 1) {
+      return throwError(() => new Error('Invalid order identifier.'));
+    }
+    if (typeof request.amount !== 'number' || !Number.isFinite(request.amount) || request.amount <= 0) {
+      return throwError(() => new Error('Payment amount must be greater than zero.'));
+    }
+    if (!isSupportedPaymentMethod(request.paymentMethod)) {
+      return throwError(() => new Error('Unsupported payment method requested.'));
+    }
+    if (request.currency !== 'USD') {
+      return throwError(() => new Error('Only USD currency is supported.'));
+    }
+    const cleanKey = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
+    if (!cleanKey || cleanKey.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+      return throwError(() => new Error('Valid payment idempotency key is required.'));
+    }
+
+    const sanitizedPayload: ProcessPaymentRequestDto = {
+      orderId: request.orderId,
+      amount: request.amount,
+      currency: 'USD',
+      paymentMethod: request.paymentMethod,
+    };
+
+    return this.api
+      .postResponse<PaymentDto>('/payments', sanitizedPayload, {
+        idempotencyKey: cleanKey,
+      })
+      .pipe(
+        map((res): PaymentProcessOutcome => {
+          const payment = res.body?.data;
+          if (!payment) {
+            return {
+              kind: 'unavailable',
+              httpStatus: res.status || 200,
+              errorCode: res.body?.errorCode ?? null,
+              message: 'Payment service returned an empty response payload. Verify status before retrying.',
+              outcomeUnconfirmed: true,
+            };
+          }
+          if (res.status === 202) {
+            return {
+              kind: 'sync-pending',
+              httpStatus: 202,
+              message:
+                res.body?.message ??
+                'Payment succeeded; order and inventory synchronization is in progress.',
+              payment,
+            };
+          }
+          return {
+            kind: 'settled',
+            httpStatus: res.status === 200 ? 200 : 201,
+            idempotentReplay: res.status === 200,
+            message: res.body?.message ?? 'Payment processed',
+            payment,
+          };
+        }),
+        catchError((err: unknown): Observable<PaymentProcessOutcome> => {
+          if (err instanceof ApiError) {
+            if (err.status === 409) {
+              return of({
+                kind: 'conflict',
+                httpStatus: 409,
+                errorCode: err.errorCode,
+                message: err.message,
+              });
+            }
+            if (err.status === 401 || err.status === 403) {
+              return of({
+                kind: 'auth-error',
+                httpStatus: err.status,
+                errorCode: err.errorCode,
+                message: err.message,
+              });
+            }
+            if (err.status === 400 || err.status === 404) {
+              return of({
+                kind: 'rejected',
+                httpStatus: err.status,
+                errorCode: err.errorCode,
+                message: err.message,
+              });
+            }
+            return of({
+              kind: 'unavailable',
+              httpStatus: err.status || null,
+              errorCode: err.errorCode,
+              message: err.message,
+              outcomeUnconfirmed: true,
+            });
+          }
+          return of({
+            kind: 'unavailable',
+            httpStatus: null,
+            errorCode: null,
+            message: 'Unable to confirm payment outcome due to a network interruption.',
+            outcomeUnconfirmed: true,
+          });
+        }),
+      );
+  }
 
   lookupPaymentByOrderId(orderId: number): Observable<PaymentLookupOutcome> {
     if (!Number.isSafeInteger(orderId) || orderId < 1) {

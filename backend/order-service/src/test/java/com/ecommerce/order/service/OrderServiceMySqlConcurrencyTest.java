@@ -229,6 +229,118 @@ class OrderServiceMySqlConcurrencyTest {
                 .hasMessageContaining("Paid orders cannot be cancelled");
     }
 
+    @Test
+    void paymentClaimWins_rejectsConcurrentCustomerAndAdminCancellationsAndFinalizesInventoryOnce() throws Exception {
+        Order order = persistReservedPendingOrder(10L, "CLAIM-WINS");
+        orderService.acquirePaymentClaim(order.getId(), 10L, "TXN-ACTIVE-WIN", new BigDecimal("118.00"));
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CyclicBarrier barrier = new CyclicBarrier(2);
+            var customerCancelFuture = pool.submit(() -> {
+                barrier.await();
+                orderService.cancelOrder(order.getId(), customerUser);
+                return "CANCEL_CUSTOMER";
+            });
+            var adminCancelFuture = pool.submit(() -> {
+                barrier.await();
+                orderService.updateOrderStatus(order.getId(), Order.OrderStatus.CANCELLED);
+                return "CANCEL_ADMIN";
+            });
+
+            assertThat(outcomeSucceeded(customerCancelFuture)).isFalse();
+            assertThat(outcomeSucceeded(adminCancelFuture)).isFalse();
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(outboxRepository.findByAggregateIdAndEventType(order.getId(), "ORDER_CANCELLED")).isEmpty();
+
+        orderService.handlePaymentCompleted(order.getId(), "PAY-CLAIM-WIN", new BigDecimal("118.00"), "TXN-ACTIVE-WIN");
+        orderService.handleInventoryDeducted(order.getId(), 1L);
+
+        Order settled = orderRepository.findWithItemsById(order.getId()).orElseThrow();
+        assertThat(settled.getOrderStatus()).isEqualTo(Order.OrderStatus.CONFIRMED);
+        assertThat(settled.getPaymentStatus()).isEqualTo(Order.PaymentStatus.COMPLETED);
+        assertThat(settled.getPaymentClaimStatus()).isEqualTo(Order.PaymentClaimStatus.COMPLETED);
+        assertThat(settled.getInventoryStatus()).isEqualTo(Order.InventoryStatus.CONFIRMED);
+        assertThat(outboxRepository.findByAggregateIdAndEventType(order.getId(), "ORDER_CONFIRMED")).hasSize(1);
+    }
+
+    @Test
+    void flywayV2ToV3Upgrade_preservesRepresentativePreV3OrdersAndBlocksHistoricalPaidClaim() throws Exception {
+        String host = System.getProperty("qa.mysql.host", "127.0.0.1");
+        String port = System.getProperty("qa.mysql.port", "3307");
+        String user = System.getProperty("qa.mysql.user", "root");
+        String pass = System.getProperty("qa.mysql.password", "BrevikQaMysql2026!");
+        String url = "jdbc:mysql://" + host + ":" + port
+                + "/ecommerce_order_v2_qa?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";
+
+        try (var conn = java.sql.DriverManager.getConnection(url, user, pass);
+             var stmt = conn.createStatement()) {
+            stmt.execute("DROP TABLE IF EXISTS order_outbox_events, cart_items, carts, order_items, orders, flyway_schema_history");
+        }
+
+        org.flywaydb.core.Flyway.configure()
+                .dataSource(url, user, pass)
+                .locations("classpath:db/migration")
+                .target("2")
+                .load()
+                .migrate();
+
+        try (var conn = java.sql.DriverManager.getConnection(url, user, pass);
+             var stmt = conn.createStatement()) {
+            stmt.executeUpdate("INSERT INTO orders (id, order_number, customer_id, total_amount, tax_amount, shipping_amount, final_amount, order_status, payment_status, inventory_status, shipping_address) "
+                    + "VALUES (7001, 'ORD-V2-UNPAID', 10, 100.00, 18.00, 0.00, 118.00, 'PENDING', 'PENDING', 'RESERVED', '100 Main St')");
+            stmt.executeUpdate("INSERT INTO orders (id, order_number, customer_id, total_amount, tax_amount, shipping_amount, final_amount, order_status, payment_status, inventory_status, shipping_address) "
+                    + "VALUES (7002, 'ORD-V2-PAID', 10, 100.00, 18.00, 0.00, 118.00, 'CONFIRMED', 'COMPLETED', 'RESERVED', '100 Main St')");
+        }
+
+        org.flywaydb.core.Flyway.configure()
+                .dataSource(url, user, pass)
+                .locations("classpath:db/migration")
+                .load()
+                .migrate();
+
+        try (var conn = java.sql.DriverManager.getConnection(url, user, pass);
+             var stmt = conn.createStatement()) {
+            try (var rs = stmt.executeQuery("SELECT id, payment_claim_status, reconciliation_status FROM orders WHERE id IN (7001, 7002) ORDER BY id")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getLong("id")).isEqualTo(7001L);
+                assertThat(rs.getString("payment_claim_status")).isEqualTo("NONE");
+                assertThat(rs.getString("reconciliation_status")).isEqualTo("NONE");
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getLong("id")).isEqualTo(7002L);
+                assertThat(rs.getString("payment_claim_status")).isEqualTo("NONE");
+                assertThat(rs.getString("reconciliation_status")).isEqualTo("NONE");
+            }
+            try (var rs = stmt.executeQuery("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'ecommerce_order_v2_qa' AND table_name = 'order_outbox_events'")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isEqualTo(1);
+            }
+        }
+
+        // Verify upgraded pre-V3 paid CONFIRMED order cannot become payable or acquire a payment claim
+        Order historicalPaid = new Order();
+        historicalPaid.setOrderNumber("ORD-V2-HIST-" + UUID.randomUUID().toString().substring(0, 6));
+        historicalPaid.setCustomerId(10L);
+        historicalPaid.setTotalAmount(new BigDecimal("100.00"));
+        historicalPaid.setTaxAmount(new BigDecimal("18.00"));
+        historicalPaid.setShippingAmount(BigDecimal.ZERO.setScale(2));
+        historicalPaid.setFinalAmount(new BigDecimal("118.00"));
+        historicalPaid.setOrderStatus(Order.OrderStatus.CONFIRMED);
+        historicalPaid.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+        historicalPaid.setPaymentClaimStatus(Order.PaymentClaimStatus.NONE);
+        historicalPaid.setInventoryStatus(Order.InventoryStatus.RESERVED);
+        historicalPaid.setReconciliationStatus(Order.ReconciliationStatus.NONE);
+        historicalPaid.setShippingAddress("100 Main St");
+        historicalPaid = orderRepository.saveAndFlush(historicalPaid);
+
+        final long paidId = historicalPaid.getId();
+        assertThatThrownBy(() -> orderService.acquirePaymentClaim(paidId, 10L, "TXN-HIST", new BigDecimal("118.00")))
+                .isInstanceOf(OrderStateException.class);
+    }
+
     private boolean outcomeSucceeded(java.util.concurrent.Future<String> future) {
         try {
             future.get();

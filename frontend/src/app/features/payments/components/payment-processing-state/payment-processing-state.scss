@@ -1,0 +1,108 @@
+.pay-proc {
+  padding: var(--sp-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+
+  &--success {
+    border-color: var(--status-success-border);
+    background-color: var(--status-success-bg);
+  }
+
+  &--warning {
+    border-color: var(--status-warning-border);
+    background-color: var(--status-warning-bg);
+  }
+
+  &--error {
+    border-color: var(--status-error-border);
+    background-color: var(--status-error-bg);
+  }
+}
+
+.pay-proc__header {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+
+.pay-proc__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.pay-proc__eyebrow {
+  margin: 0;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+}
+
+.pay-proc__title {
+  margin: var(--sp-1) 0 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-card-title);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.pay-proc__message,
+.pay-proc__storage-note,
+.pay-proc__sync-note {
+  margin: 0;
+  font-size: var(--fs-body-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pay-proc__facts {
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.pay-proc__fact {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-body-sm);
+
+  dd {
+    margin: 0;
+    font-weight: var(--fw-medium);
+  }
+}
+
+.pay-proc__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.pay-proc__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--sp-2);
+  color: var(--text-primary);
+  text-decoration: underline;
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+}

@@ -1,9 +1,13 @@
 import { CurrencyPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Button } from '../../../../shared/ui/button/button';
 import { OrderDto } from '../../../orders/data/order.model';
-import { CombinedPaymentGateState } from '../../data/payment-status.utils';
+import {
+  CombinedPaymentGateState,
+  describePaymentMethodLabel,
+} from '../../data/payment-status.utils';
+import { PaymentSubmissionState } from '../../data/payment-submission.model';
 import { SupportedPaymentMethod } from '../../data/payment.model';
 
 @Component({
@@ -18,4 +22,19 @@ export class PaymentOrderSummary {
   readonly order = input.required<OrderDto>();
   readonly gateState = input.required<CombinedPaymentGateState>();
   readonly selectedMethod = input.required<SupportedPaymentMethod>();
+  readonly canPay = input<boolean>(false);
+  readonly submitting = input<boolean>(false);
+  readonly submissionState = input<PaymentSubmissionState>('idle');
+
+  readonly payPressed = output<void>();
+
+  protected readonly methodDisplay = computed(() =>
+    describePaymentMethodLabel(this.selectedMethod()),
+  );
+
+  protected onPayClick(): void {
+    if (this.canPay() && !this.submitting()) {
+      this.payPressed.emit();
+    }
+  }
 }

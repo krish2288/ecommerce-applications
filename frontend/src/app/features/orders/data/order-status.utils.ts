@@ -254,12 +254,18 @@ export function evaluatePaymentEligibility(
     !isKnownOrderStatus(order.orderStatus) ||
     !isKnownOrderPaymentStatus(order.paymentStatus) ||
     !isKnownOrderInventoryStatus(order.inventoryStatus) ||
-    (order.paymentClaimStatus !== undefined && !isKnownOrderPaymentClaimStatus(order.paymentClaimStatus)) ||
-    (order.reconciliationStatus !== undefined && !isKnownOrderReconciliationStatus(order.reconciliationStatus))
+    !isKnownOrderPaymentClaimStatus(order.paymentClaimStatus) ||
+    !isKnownOrderReconciliationStatus(order.reconciliationStatus)
   ) {
     return {
       eligible: false,
-      blockingReason: 'Unrecognized order state received. Refresh status before continuing.',
+      blockingReason: 'Order synchronization details are incomplete or unrecognized. Refresh status before continuing.',
+    };
+  }
+  if (order.reconciliationStatus !== 'NONE') {
+    return {
+      eligible: false,
+      blockingReason: 'Order inventory reconciliation is required before payment can continue.',
     };
   }
   if (order.paymentClaimStatus === 'ACTIVE') {
@@ -379,8 +385,8 @@ export function isSelfCancelEligible(
     !isKnownOrderStatus(order.orderStatus) ||
     !isKnownOrderPaymentStatus(order.paymentStatus) ||
     !isKnownOrderInventoryStatus(order.inventoryStatus) ||
-    (order.paymentClaimStatus !== undefined && !isKnownOrderPaymentClaimStatus(order.paymentClaimStatus)) ||
-    (order.reconciliationStatus !== undefined && !isKnownOrderReconciliationStatus(order.reconciliationStatus))
+    !isKnownOrderPaymentClaimStatus(order.paymentClaimStatus) ||
+    !isKnownOrderReconciliationStatus(order.reconciliationStatus)
   ) {
     return false;
   }
@@ -391,7 +397,7 @@ export function isSelfCancelEligible(
   ) {
     return false;
   }
-  if (order.reconciliationStatus === 'INVENTORY_RECONCILIATION_REQUIRED') {
+  if (order.reconciliationStatus !== 'NONE') {
     return false;
   }
   if (order.inventoryStatus === 'CONFIRMED' || order.inventoryStatus === 'PARTIALLY_CONFIRMED') {

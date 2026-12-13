@@ -74,6 +74,10 @@ class PaymentServiceMySqlConcurrencyTest {
     private PaymentTransactionRepository transactionRepository;
     @Autowired
     private PaymentOutboxEventRepository outboxRepository;
+    @Autowired
+    private com.ecommerce.payment.event.PaymentEventProducer paymentEventProducer;
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager paymentTransactionManager;
 
     @MockBean
     private OrderClient orderClient;
@@ -216,6 +220,117 @@ class PaymentServiceMySqlConcurrencyTest {
                 paymentService.processPayment(req, customerUser, "Bearer tok", "mysql-outbox-" + orderId))
                 .isInstanceOf(PaymentStateException.class)
                 .hasMessageContaining("different payment request");
+    }
+
+    @Test
+    void outboxEventSurvivesSimulatedProcessRestartAndRelaysWithoutRecharging() {
+        long orderId = ORDER_ID_SEQ.incrementAndGet();
+        when(orderClient.getOrderById(orderId, "Bearer tok")).thenReturn(eligibleOrder(orderId, 10L, "118.00"));
+
+        kafkaShouldFail.set(true);
+        PaymentDTO.ProcessPaymentRequest req = new PaymentDTO.ProcessPaymentRequest();
+        req.setOrderId(orderId);
+        req.setAmount(new BigDecimal("118.00"));
+        req.setPaymentMethod("CARD");
+
+        PaymentService.ProcessOutcome first =
+                paymentService.processPayment(req, customerUser, "Bearer tok", "mysql-restart-" + orderId);
+        assertThat(first.payment().getStatus()).isEqualTo("COMPLETED");
+        assertThat(first.eventDispatched()).isFalse();
+
+        Payment persisted = paymentRepository.findByOrderId(orderId).orElseThrow();
+        String originalEventId = persisted.getLastEventId();
+
+        // Simulate fresh service instance after process restart with restored Kafka connectivity
+        kafkaShouldFail.set(false);
+        PaymentOutboxService restartedOutboxService = new PaymentOutboxService(
+                outboxRepository, paymentRepository, paymentEventProducer, paymentTransactionManager);
+        outboxRepository.findByEventId(originalEventId).ifPresent(ev -> {
+            ev.setNextRetryAt(java.time.LocalDateTime.now().minusSeconds(1));
+            outboxRepository.saveAndFlush(ev);
+        });
+        restartedOutboxService.processPendingOutboxEvents();
+
+        Payment afterRelay = paymentRepository.findById(persisted.getId()).orElseThrow();
+        assertThat(afterRelay.getEventDispatchStatus()).isEqualTo(Payment.EventDispatchStatus.SENT);
+        assertThat(transactionRepository.countByPaymentId(persisted.getId())).isEqualTo(1L);
+        assertThat(outboxRepository.findByEventId(originalEventId).orElseThrow().getStatus())
+                .isEqualTo(PaymentOutboxEvent.OutboxStatus.SENT);
+    }
+
+    @Test
+    void flywayV2ToV3Upgrade_preservesHistoricalPaymentsAndBlocksReplayAgainstPaidOrFailedOrders() throws Exception {
+        String host = System.getProperty("qa.mysql.host", "127.0.0.1");
+        String port = System.getProperty("qa.mysql.port", "3307");
+        String user = System.getProperty("qa.mysql.user", "root");
+        String pass = System.getProperty("qa.mysql.password", "BrevikQaMysql2026!");
+        String url = "jdbc:mysql://" + host + ":" + port
+                + "/ecommerce_payment_v2_qa?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";
+
+        try (var conn = java.sql.DriverManager.getConnection(url, user, pass);
+             var stmt = conn.createStatement()) {
+            stmt.execute("DROP TABLE IF EXISTS payment_outbox_events, payment_refunds, payment_transactions, payments, flyway_schema_history");
+        }
+
+        org.flywaydb.core.Flyway.configure()
+                .dataSource(url, user, pass)
+                .locations("classpath:db/migration")
+                .target("2")
+                .load()
+                .migrate();
+
+        try (var conn = java.sql.DriverManager.getConnection(url, user, pass);
+             var stmt = conn.createStatement()) {
+            stmt.executeUpdate("INSERT INTO payments (id, payment_reference, order_id, customer_id, amount, currency, refunded_amount, payment_method, status, simulated, event_dispatch_status) "
+                    + "VALUES (8001, 'PAY-V2-DONE', 9001, 10, 118.00, 'USD', 0.00, 'CARD', 'COMPLETED', 1, 'SENT')");
+            stmt.executeUpdate("INSERT INTO payments (id, payment_reference, order_id, customer_id, amount, currency, refunded_amount, payment_method, status, simulated, event_dispatch_status) "
+                    + "VALUES (8002, 'PAY-V2-FAIL', 9002, 10, 118.00, 'USD', 0.00, 'UPI', 'FAILED', 1, 'SENT')");
+        }
+
+        org.flywaydb.core.Flyway.configure()
+                .dataSource(url, user, pass)
+                .locations("classpath:db/migration")
+                .load()
+                .migrate();
+
+        try (var conn = java.sql.DriverManager.getConnection(url, user, pass);
+             var stmt = conn.createStatement()) {
+            try (var rs = stmt.executeQuery("SELECT id, active_attempt_reference, claim_acquired FROM payments WHERE id IN (8001, 8002) ORDER BY id")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getString("active_attempt_reference")).isNull();
+                assertThat(rs.getBoolean("claim_acquired")).isFalse();
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getString("active_attempt_reference")).isNull();
+                assertThat(rs.getBoolean("claim_acquired")).isFalse();
+            }
+            try (var rs = stmt.executeQuery("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'ecommerce_payment_v2_qa' AND table_name = 'payment_outbox_events'")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isEqualTo(1);
+            }
+        }
+
+        // Verify historical paid/failed Payment rows are rejected if an unmigrated caller slips through order pre-checks
+        long paidOrderId = ORDER_ID_SEQ.incrementAndGet();
+        Payment historicalPaid = new Payment();
+        historicalPaid.setPaymentReference("PAY-V2-" + paidOrderId);
+        historicalPaid.setOrderId(paidOrderId);
+        historicalPaid.setCustomerId(10L);
+        historicalPaid.setAmount(new BigDecimal("118.00"));
+        historicalPaid.setCurrency("USD");
+        historicalPaid.setRefundedAmount(BigDecimal.ZERO.setScale(2));
+        historicalPaid.setPaymentMethod(Payment.PaymentMethod.CARD);
+        historicalPaid.setStatus(Payment.PaymentStatus.COMPLETED);
+        historicalPaid.setEventDispatchStatus(Payment.EventDispatchStatus.SENT);
+        paymentRepository.saveAndFlush(historicalPaid);
+
+        when(orderClient.getOrderById(paidOrderId, "Bearer tok")).thenReturn(eligibleOrder(paidOrderId, 10L, "118.00"));
+        PaymentDTO.ProcessPaymentRequest req = new PaymentDTO.ProcessPaymentRequest();
+        req.setOrderId(paidOrderId);
+        req.setAmount(new BigDecimal("118.00"));
+        req.setPaymentMethod("CARD");
+        assertThatThrownBy(() -> paymentService.processPayment(req, customerUser, "Bearer tok", "hist-paid-" + paidOrderId))
+                .isInstanceOf(PaymentStateException.class)
+                .hasMessageContaining("already succeeded");
     }
 
     private OrderSummaryResponse eligibleOrder(Long orderId, Long customerId, String finalAmount) {

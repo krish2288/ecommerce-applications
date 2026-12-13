@@ -34,20 +34,24 @@ function makePayment(overrides: Partial<PaymentDto> = {}): PaymentDto {
 }
 
 describe('PaymentApiService', () => {
-  function setup(getImpl: ReturnType<typeof vi.fn>) {
+  function setup(
+    getImpl: ReturnType<typeof vi.fn>,
+    postResponseImpl: ReturnType<typeof vi.fn> = vi.fn(),
+  ) {
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
         PaymentApiService,
         {
           provide: ApiClient,
-          useValue: { get: getImpl },
+          useValue: { get: getImpl, postResponse: postResponseImpl },
         },
       ],
     });
     return {
       service: TestBed.inject(PaymentApiService),
       getImpl,
+      postResponseImpl,
     };
   }
 
@@ -157,5 +161,103 @@ describe('PaymentApiService', () => {
 
     const refunds = await firstValueFrom(service.getPaymentRefunds(50));
     expect(refunds).toEqual([]);
+  });
+
+  it('dispatches verified POST /api/payments contract with Idempotency-Key and preserves 201, 200, 202, 409, and 503', async () => {
+    const postMock = vi
+      .fn()
+      .mockReturnValueOnce(
+        of({
+          status: 201,
+          body: { success: true, message: 'Payment processed', data: makePayment(), timestamp: '' },
+        }),
+      )
+      .mockReturnValueOnce(
+        of({
+          status: 200,
+          body: { success: true, message: 'Existing payment returned idempotently', data: makePayment(), timestamp: '' },
+        }),
+      )
+      .mockReturnValueOnce(
+        of({
+          status: 202,
+          body: {
+            success: true,
+            message: 'Sync pending',
+            data: makePayment({ eventDispatchStatus: 'FAILED' }),
+            timestamp: '',
+          },
+        }),
+      )
+      .mockReturnValueOnce(
+        throwError(
+          () =>
+            new ApiError({
+              kind: 'CONFLICT',
+              status: 409,
+              errorCode: 'PAYMENT_IN_PROGRESS',
+              message: 'Payment attempt already active',
+              fieldErrors: null,
+              requestId: null,
+              timestamp: null,
+              path: '/api/payments',
+              isNetworkError: false,
+            }),
+        ),
+      )
+      .mockReturnValueOnce(
+        throwError(
+          () =>
+            new ApiError({
+              kind: 'SERVER',
+              status: 503,
+              errorCode: 'SERVICE_UNAVAILABLE',
+              message: 'Service temporarily unavailable',
+              fieldErrors: null,
+              requestId: null,
+              timestamp: null,
+              path: '/api/payments',
+              isNetworkError: true,
+            }),
+        ),
+      );
+
+    const { service } = setup(vi.fn(), postMock);
+
+    const req = { orderId: 91, amount: 118, currency: 'USD' as const, paymentMethod: 'CARD' as const };
+    const r201 = await firstValueFrom(service.processPayment(req, 'key-11111111'));
+    expect(r201.kind).toBe('settled');
+    if (r201.kind === 'settled') {
+      expect(r201.httpStatus).toBe(201);
+      expect(r201.idempotentReplay).toBe(false);
+    }
+    expect(postMock).toHaveBeenNthCalledWith(1, '/payments', req, { idempotencyKey: 'key-11111111' });
+
+    const r200 = await firstValueFrom(service.processPayment(req, 'key-11111111'));
+    expect(r200.kind).toBe('settled');
+    if (r200.kind === 'settled') {
+      expect(r200.idempotentReplay).toBe(true);
+    }
+
+    const r202 = await firstValueFrom(service.processPayment(req, 'key-22222222'));
+    expect(r202.kind).toBe('sync-pending');
+
+    const r409 = await firstValueFrom(service.processPayment(req, 'key-33333333'));
+    expect(r409.kind).toBe('conflict');
+    if (r409.kind === 'conflict') {
+      expect(r409.errorCode).toBe('PAYMENT_IN_PROGRESS');
+    }
+
+    const r503 = await firstValueFrom(service.processPayment(req, 'key-44444444'));
+    expect(r503.kind).toBe('unavailable');
+    if (r503.kind === 'unavailable') {
+      expect(r503.outcomeUnconfirmed).toBe(true);
+    }
+
+    // Invalid payloads fail fast before network call
+    await expect(
+      firstValueFrom(service.processPayment({ orderId: 0, amount: 10, currency: 'USD', paymentMethod: 'CARD' }, 'k-12345678')),
+    ).rejects.toThrow();
+    expect(postMock).toHaveBeenCalledTimes(5);
   });
 });

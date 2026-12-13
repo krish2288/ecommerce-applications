@@ -8,16 +8,17 @@ import {
   untracked,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { from, of, Subject, switchMap, map, catchError } from 'rxjs';
+import { catchError, from, map, of, Subject, switchMap } from 'rxjs';
 import { AuthStore } from '../../../core/auth/auth.store';
-import { OrderSubmissionStore } from '../../checkout/data/order-submission.store';
 import {
   AuthoritativeOrderView,
   PaymentHandoffCheckResult,
 } from '../../checkout/data/order-submission.model';
+import { OrderSubmissionStore } from '../../checkout/data/order-submission.store';
 import { PaymentApiService } from './payment-api.service';
 import {
   isSupportedPaymentMethod,
+  PaymentConfirmationHandoff,
   PaymentDto,
   PaymentLookupOutcome,
   SupportedPaymentMethod,
@@ -26,6 +27,7 @@ import {
   CombinedPaymentGateState,
   deriveCombinedPaymentGateState,
 } from './payment-status.utils';
+import { PaymentSubmissionStore } from './payment-submission.store';
 
 interface PaymentLoadRequest {
   readonly orderId: number;
@@ -43,17 +45,17 @@ interface PaymentLoadResult {
 export type PaymentStoreLoadState = 'idle' | 'loading' | 'loaded' | 'invalid-id' | 'error';
 
 /**
- * Route-scoped state coordinator for `/checkout/payment/:orderId` (Phase 9.9.1 read-only).
- * Independently verifies the authoritative order via `OrderSubmissionStore.verifyPaymentHandoffEligibility`
- * and checks existing payment state via `PaymentApiService.lookupPaymentByOrderId`.
- * Cancels superseded route requests cleanly, clears state on logout/user switch, and never
- * writes to `POST /api/payments` or persists payment credentials in browser storage.
+ * Unified route-scoped payment coordinator for `/checkout/payment/:orderId`.
+ * Combines read-only verification (`OrderSubmissionStore` + `PaymentApiService.lookupPaymentByOrderId`)
+ * with controlled simulated payment execution, recovery, and bounded reconciliation via
+ * `PaymentSubmissionStore` without duplicate state ownership.
  */
 @Injectable()
 export class PaymentStore {
   private readonly authStore = inject(AuthStore);
   private readonly submissionStore = inject(OrderSubmissionStore);
   private readonly paymentApi = inject(PaymentApiService);
+  readonly paymentCoordinator = inject(PaymentSubmissionStore);
   private readonly destroyRef = inject(DestroyRef);
 
   private readonly loadRequests$ = new Subject<PaymentLoadRequest>();
@@ -78,18 +80,43 @@ export class PaymentStore {
   readonly paymentLookup = this._paymentLookup.asReadonly();
   readonly selectedMethod = this._selectedMethod.asReadonly();
 
-  readonly orderView = computed<AuthoritativeOrderView | null>(
-    () => this._handoffCheck()?.view ?? null,
-  );
+  readonly submissionState = this.paymentCoordinator.submissionState;
+  readonly submissionMessage = this.paymentCoordinator.statusMessage;
+  readonly frozenAttempt = this.paymentCoordinator.frozenAttempt;
+  readonly pollingActive = this.paymentCoordinator.pollingActive;
+  readonly pollingTimedOut = this.paymentCoordinator.pollingTimedOut;
+  readonly canResumeExactAttempt = this.paymentCoordinator.canResumeExactAttempt;
+  readonly storageUnavailableAfterDispatch = this.paymentCoordinator.storageUnavailableAfterDispatch;
+
+  readonly orderView = computed<AuthoritativeOrderView | null>(() => {
+    const id = this._orderId();
+    const coordSnap = this.paymentCoordinator.latestSnapshot();
+    if (id !== null && coordSnap?.orderId === id && coordSnap.handoff?.view) {
+      return coordSnap.handoff.view;
+    }
+    return this._handoffCheck()?.view ?? null;
+  });
+
   readonly order = computed(() => this.orderView()?.order ?? null);
+
   readonly existingPayment = computed<PaymentDto | null>(() => {
-    const lookup = this._paymentLookup();
+    const id = this._orderId();
+    const coordSnap = this.paymentCoordinator.latestSnapshot();
+    const lookup =
+      id !== null && coordSnap?.orderId === id && coordSnap.lookup
+        ? coordSnap.lookup
+        : this._paymentLookup();
     return lookup?.kind === 'found' ? lookup.payment : null;
   });
 
   readonly gateState = computed<CombinedPaymentGateState | null>(() => {
+    const id = this._orderId();
     const view = this.orderView();
-    const lookup = this._paymentLookup();
+    const coordSnap = this.paymentCoordinator.latestSnapshot();
+    const lookup =
+      id !== null && coordSnap?.orderId === id && coordSnap.lookup
+        ? coordSnap.lookup
+        : this._paymentLookup();
     if (!view || !lookup) {
       return null;
     }
@@ -97,7 +124,43 @@ export class PaymentStore {
     return deriveCombinedPaymentGateState(view, lookup, userId);
   });
 
-  readonly canSelectMethod = computed(() => this.gateState()?.kind === 'eligible-ready');
+  readonly methodSelectionLocked = computed(() => {
+    if (this.gateState()?.kind !== 'eligible-ready') {
+      return true;
+    }
+    if (this.paymentCoordinator.hasUnresolvedProtection()) {
+      return true;
+    }
+    const state = this.submissionState();
+    return state !== 'idle';
+  });
+
+  readonly canSelectMethod = computed(() => !this.methodSelectionLocked());
+
+  readonly canSubmitPayment = computed(
+    () =>
+      this._loadState() === 'loaded' &&
+      this.gateState()?.kind === 'eligible-ready' &&
+      this.submissionState() === 'idle' &&
+      !this.paymentCoordinator.hasUnresolvedProtection(),
+  );
+
+  /**
+   * Typed handoff contract prepared exclusively for Phase 9.9.3 confirmation route activation.
+   */
+  readonly confirmationHandoff = computed<PaymentConfirmationHandoff | null>(() => {
+    const order = this.order();
+    const payment = this.existingPayment();
+    if (!order || !payment || this.submissionState() !== 'payment-completed') {
+      return null;
+    }
+    return {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      paymentReference: payment.paymentReference,
+      routeCommands: ['/orders', order.id, 'confirmation'],
+    };
+  });
 
   constructor() {
     this.loadRequests$
@@ -160,6 +223,12 @@ export class PaymentStore {
         this._errorStatus.set(null);
         this._errorMessage.set(null);
         this._loadState.set('loaded');
+
+        this.paymentCoordinator.syncRouteSnapshot(res.request.orderId, handoff, res.lookup);
+        const restored = this.paymentCoordinator.frozenAttempt();
+        if (restored && restored.orderId === res.request.orderId) {
+          this._selectedMethod.set(restored.method);
+        }
       });
 
     effect(() => {
@@ -188,6 +257,7 @@ export class PaymentStore {
     this.destroyRef.onDestroy(() => {
       this.revision += 1;
       this.loadRequests$.complete();
+      this.paymentCoordinator.clearForRouteLeave();
     });
   }
 
@@ -195,7 +265,6 @@ export class PaymentStore {
     const parsed = this.parseStrictOrderId(rawOrderId);
     this.revision += 1;
 
-    // Immediately clear prior order/payment presentation cleanly on any route ID change.
     this._handoffCheck.set(null);
     this._paymentLookup.set(null);
     this._errorStatus.set(null);
@@ -205,6 +274,7 @@ export class PaymentStore {
     if (parsed === null) {
       this._orderId.set(null);
       this._loadState.set('invalid-id');
+      this.paymentCoordinator.syncRouteSnapshot(null, null, null);
       return;
     }
 
@@ -214,11 +284,13 @@ export class PaymentStore {
       this._loadState.set('error');
       this._errorStatus.set(401);
       this._errorMessage.set('Sign in with your customer account to view payment options.');
+      this.paymentCoordinator.syncRouteSnapshot(null, null, null);
       return;
     }
 
     this._orderId.set(parsed);
     this._loadState.set('loading');
+    this.paymentCoordinator.syncRouteSnapshot(parsed, null, null);
     this.loadRequests$.next({
       orderId: parsed,
       revision: this.revision,
@@ -230,6 +302,9 @@ export class PaymentStore {
   refresh(): void {
     const id = this._orderId();
     if (id === null || this._loadState() === 'loading') {
+      return;
+    }
+    if (this.paymentCoordinator.isBusy()) {
       return;
     }
     const userId = this.authStore.user()?.userId ?? null;
@@ -250,11 +325,27 @@ export class PaymentStore {
   }
 
   selectPaymentMethod(method: string): boolean {
-    if (!isSupportedPaymentMethod(method)) {
+    if (this.methodSelectionLocked() || !isSupportedPaymentMethod(method)) {
       return false;
     }
     this._selectedMethod.set(method);
     return true;
+  }
+
+  submitSimulatedPayment(): Promise<void> {
+    const id = this._orderId();
+    if (id === null || !this.canSubmitPayment()) {
+      return Promise.resolve();
+    }
+    return this.paymentCoordinator.confirmPayment(id, this._selectedMethod());
+  }
+
+  resumeProtectedAttempt(): Promise<void> {
+    const id = this._orderId();
+    if (id === null || !this.canResumeExactAttempt()) {
+      return Promise.resolve();
+    }
+    return this.paymentCoordinator.resumeExactFrozenAttempt(id);
   }
 
   private parseStrictOrderId(raw: string | number | null | undefined): number | null {
@@ -290,5 +381,6 @@ export class PaymentStore {
     this._handoffCheck.set(null);
     this._paymentLookup.set(null);
     this._selectedMethod.set('CARD');
+    this.paymentCoordinator.clearForRouteLeave();
   }
 }
