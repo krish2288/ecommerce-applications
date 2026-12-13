@@ -50,20 +50,7 @@
           <app-icon name="user" size="sm" />
         </a>
 
-        <a
-          class="storefront-header__action storefront-header__icon-btn"
-          routerLink="/account/notifications"
-          [attr.aria-label]="notificationAriaLabel()"
-        >
-          <app-icon name="bell" size="sm" />
-          @if (unreadBadgeText(); as unread) {
-            <span class="storefront-header__badge tabular-nums" aria-hidden="true">
-              {{ unread }}
-            </span>
-          } @else if (notificationStore.hasError()) {
-            <span class="storefront-header__status-dot" aria-hidden="true"></span>
-          }
-        </a>
+        <app-notification-bell-menu />
       } @else {
         <a
           class="storefront-header__action storefront-header__signin-link"

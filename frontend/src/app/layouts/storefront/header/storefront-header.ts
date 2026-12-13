@@ -3,7 +3,7 @@ import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../../core/auth/auth.service';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { CartStore } from '../../../features/cart/data/cart.store';
-import { NotificationIndicatorStore } from '../../../features/notifications/data/notification-indicator.store';
+import { NotificationBellMenu } from '../../../features/notifications/components/notification-bell-menu/notification-bell-menu';
 import { BrandLogo } from '../../../shared/branding/brand-logo/brand-logo';
 import { Dropdown, DropdownActionItem, DropdownItem } from '../../../shared/ui/dropdown/dropdown';
 import { Icon } from '../../../shared/ui/icon/icon';
@@ -16,7 +16,7 @@ type AccountMenuAction = 'overview' | 'orders' | 'profile' | 'notifications' | '
 @Component({
   selector: 'app-storefront-header',
   standalone: true,
-  imports: [RouterLink, BrandLogo, Icon, Dropdown, CategoryMenu, SearchBar],
+  imports: [RouterLink, BrandLogo, Icon, Dropdown, CategoryMenu, SearchBar, NotificationBellMenu],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './storefront-header.html',
   styleUrl: './storefront-header.scss',
@@ -24,7 +24,6 @@ type AccountMenuAction = 'overview' | 'orders' | 'profile' | 'notifications' | '
 export class StorefrontHeader {
   protected readonly authStore = inject(AuthStore);
   private readonly authService = inject(AuthService);
-  protected readonly notificationStore = inject(NotificationIndicatorStore);
   protected readonly cartStore = inject(CartStore);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
@@ -78,25 +77,6 @@ export class StorefrontHeader {
     );
 
     return items;
-  });
-
-  protected readonly unreadBadgeText = computed(() => {
-    const count = this.notificationStore.unreadCount();
-    if (count === null || count <= 0) {
-      return null;
-    }
-    return count > 99 ? '99+' : String(count);
-  });
-
-  protected readonly notificationAriaLabel = computed(() => {
-    if (this.notificationStore.hasError()) {
-      return 'Notifications, status unavailable';
-    }
-    const count = this.notificationStore.unreadCount();
-    if (count === null) {
-      return 'Notifications';
-    }
-    return count === 1 ? 'Notifications, 1 unread' : `Notifications, ${count} unread`;
   });
 
   protected readonly bagBadgeText = computed(() => {

@@ -1,0 +1,189 @@
+<section class="nc-page" aria-labelledby="notifications-heading">
+  <header class="nc-page__header">
+    <div class="nc-page__title-group">
+      <h1 id="notifications-heading" class="nc-page__title">Notifications</h1>
+      <p class="nc-page__subtitle text-secondary">
+        Order lifecycle, payment, and inventory alerts for your BREVIK account. External Email and SMS
+        notifications reflect simulated development dispatches.
+      </p>
+      @if (store.loadState() === 'loaded') {
+        <p class="nc-page__count text-secondary tabular-nums">{{ summaryLabel() }}</p>
+      }
+    </div>
+
+    <div class="nc-page__header-actions">
+      <app-button
+        variant="outline"
+        size="md"
+        type="button"
+        [loading]="store.refreshing()"
+        [disabled]="store.loadState() === 'loading' || store.refreshing()"
+        (pressed)="onRefresh()"
+      >
+        Refresh
+      </app-button>
+
+      @if (store.loadState() === 'loaded' && store.hasUnread()) {
+        <app-button
+          variant="primary"
+          size="md"
+          type="button"
+          [loading]="store.markingAll()"
+          [disabled]="store.markingAll()"
+          (pressed)="onMarkAllAsRead()"
+        >
+          {{ store.markingAll() ? 'Marking all…' : 'Mark All Read' }}
+        </app-button>
+      }
+    </div>
+  </header>
+
+  <section class="nc-page__filters surface-card" aria-label="Filter notifications">
+    <div class="nc-page__filter-field">
+      <label class="nc-page__filter-label" for="notif-type-filter">Alert Type</label>
+      <select
+        id="notif-type-filter"
+        class="nc-page__select"
+        [value]="store.query().type ?? ''"
+        (change)="onTypeFilterChange($event)"
+      >
+        @for (opt of typeOptions; track opt.value) {
+          <option [value]="opt.value" [selected]="opt.value === (store.query().type ?? '')">
+            {{ opt.label }}
+          </option>
+        }
+      </select>
+    </div>
+
+    <div class="nc-page__filter-field">
+      <label class="nc-page__filter-label" for="notif-page-size">Per Page</label>
+      <select
+        id="notif-page-size"
+        class="nc-page__select"
+        [value]="store.query().size"
+        (change)="onPageSizeChange($event)"
+      >
+        @for (sz of pageSizes; track sz) {
+          <option [value]="sz" [selected]="sz === store.query().size">{{ sz }}</option>
+        }
+      </select>
+    </div>
+
+    <div class="nc-page__filter-toggles">
+      <button
+        type="button"
+        class="nc-page__toggle-btn"
+        [class.nc-page__toggle-btn--active]="store.query().unreadOnly"
+        [attr.aria-pressed]="store.query().unreadOnly"
+        (click)="onToggleUnreadOnly()"
+      >
+        Unread only
+      </button>
+
+      @if (hasActiveFilters()) {
+        <button
+          type="button"
+          class="nc-page__clear-btn"
+          (click)="onClearFilters()"
+        >
+          Clear Filters
+        </button>
+      }
+    </div>
+  </section>
+
+  @if (store.mutationError(); as mutError) {
+    <div class="nc-page__alert" role="alert">
+      <span>{{ mutError }}</span>
+      <button
+        type="button"
+        class="nc-page__alert-dismiss"
+        (click)="store.clearMutationError()"
+      >
+        Dismiss
+      </button>
+    </div>
+  }
+
+  @if (store.loadState() === 'loading' || store.loadState() === 'idle') {
+    <div class="nc-page__skeletons" aria-busy="true" aria-label="Loading notifications">
+      @for (item of [1, 2, 3, 4]; track item) {
+        <div class="nc-page__skel-card surface-card">
+          <div class="nc-page__skel-top">
+            <app-skeleton width="32%" height="20px" />
+            <app-skeleton width="22%" height="18px" />
+          </div>
+          <app-skeleton width="85%" height="18px" />
+          <app-skeleton width="48%" height="16px" />
+        </div>
+      }
+    </div>
+  } @else if (store.loadState() === 'error') {
+    @if (store.errorStatus() === 403) {
+      <app-empty-state
+        icon="alert"
+        title="Notifications access restricted"
+        description="You are not authorized to access notifications outside your signed-in customer account."
+        actionLabel="View My Orders"
+        (actionClick)="onBrowseCatalog()"
+      >
+        <div class="nc-page__empty-links">
+          <a class="nc-page__text-link" routerLink="/account/orders">Return to My Orders</a>
+        </div>
+      </app-empty-state>
+    } @else {
+      <app-error-state
+        title="Unable to load notifications"
+        [message]="store.errorMessage() ?? 'Notification Service could not be reached right now.'"
+        retryLabel="Retry"
+        (retry)="onRefresh()"
+      />
+    }
+  } @else if (store.items().length === 0) {
+    @if (hasActiveFilters()) {
+      <app-empty-state
+        icon="bell"
+        title="No matching notifications"
+        description="No notifications match your active type or unread filter."
+        actionLabel="Clear Filters"
+        (actionClick)="onClearFilters()"
+      />
+    } @else {
+      <app-empty-state
+        icon="bell"
+        title="No notifications yet"
+        description="Order status changes, payment confirmations, and inventory alerts will appear here."
+        actionLabel="Browse Catalog"
+        (actionClick)="onBrowseCatalog()"
+      >
+        <div class="nc-page__empty-links">
+          <a class="nc-page__text-link" routerLink="/account/orders">View My Orders</a>
+        </div>
+      </app-empty-state>
+    }
+  } @else {
+    <div class="nc-page__list" role="region" aria-label="Customer notifications">
+      @for (item of store.items(); track item.id) {
+        <app-notification-card
+          [notification]="item"
+          [marking]="isMarkingId(item.id)"
+          [markAllBusy]="store.markingAll()"
+          (markReadRequested)="onMarkOneAsRead($event)"
+        />
+      }
+    </div>
+
+    @if (store.totalPages() > 0) {
+      <div class="nc-page__pagination">
+        <app-pagination
+          [pageIndex]="store.query().page"
+          [totalPages]="store.totalPages()"
+          [totalElements]="store.totalElements()"
+          [pageSize]="store.query().size"
+          ariaLabel="Notification pages"
+          (pageChange)="onPageChange($event)"
+        />
+      </div>
+    }
+  }
+</section>

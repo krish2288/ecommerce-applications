@@ -1,0 +1,81 @@
+<article
+  class="nc-card surface-card"
+  [class.nc-card--unread]="!notification().readStatus"
+  [attr.aria-labelledby]="headingId()"
+>
+  <div class="nc-card__top">
+    <div class="nc-card__identity">
+      <div
+        class="nc-card__icon"
+        [class.nc-card__icon--unread]="!notification().readStatus"
+        aria-hidden="true"
+      >
+        <app-icon [name]="categoryMeta().icon" size="sm" />
+      </div>
+
+      <div class="nc-card__meta">
+        <div class="nc-card__badges">
+          <span class="nc-card__group text-muted">{{ categoryMeta().groupLabel }}</span>
+          <app-badge [variant]="categoryMeta().badgeVariant">
+            {{ categoryMeta().typeLabel }}
+          </app-badge>
+          @if (!notification().readStatus) {
+            <app-badge variant="warning">Unread</app-badge>
+          } @else {
+            <app-badge variant="neutral">Read</app-badge>
+          }
+        </div>
+
+        <h2 [id]="headingId()" class="nc-card__title">
+          {{ notification().title }}
+        </h2>
+      </div>
+    </div>
+
+    <div class="nc-card__timestamps text-secondary tabular-nums">
+      <time [attr.datetime]="notification().createdAt">
+        {{ notification().createdAt | date: 'medium' }}
+      </time>
+      @if (notification().readStatus && notification().readAt; as readAt) {
+        <span class="nc-card__read-at text-muted">
+          Read {{ readAt | date: 'short' }}
+        </span>
+      }
+    </div>
+  </div>
+
+  <p class="nc-card__message">{{ notification().message }}</p>
+
+  <div class="nc-card__provenance">
+    <span class="nc-card__channel text-secondary">{{ channelMeta().channelLabel }}</span>
+    @if (channelMeta().deliveryNote; as note) {
+      <span class="nc-card__delivery-note" [attr.role]="notification().deliveryStatus === 'FAILED' ? 'status' : null">
+        {{ note }}
+      </span>
+    }
+  </div>
+
+  <footer class="nc-card__footer">
+    <div class="nc-card__links">
+      @for (link of actionLinks(); track link.label) {
+        <a class="nc-card__link" [routerLink]="link.commands">
+          {{ link.label }}
+        </a>
+      }
+    </div>
+
+    @if (!notification().readStatus) {
+      <app-button
+        variant="outline"
+        size="md"
+        type="button"
+        [loading]="marking()"
+        [disabled]="marking() || markAllBusy()"
+        [ariaLabel]="'Mark notification ' + notification().title + ' as read'"
+        (pressed)="onMarkRead()"
+      >
+        {{ marking() ? 'Marking…' : 'Mark as Read' }}
+      </app-button>
+    }
+  </footer>
+</article>

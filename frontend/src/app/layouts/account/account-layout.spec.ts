@@ -105,6 +105,8 @@ describe('AccountLayout & Account Routing', () => {
     expect(router.url).toBe('/auth/login?returnUrl=%2Faccount%2Fpayments');
     await router.navigateByUrl('/account/payments/12');
     expect(router.url).toBe('/auth/login?returnUrl=%2Faccount%2Fpayments%2F12');
+    await router.navigateByUrl('/account/notifications');
+    expect(router.url).toBe('/auth/login?returnUrl=%2Faccount%2Fnotifications');
   });
 
   it('highlights Payments and updates AccountHeader section label on /account/payments and /account/payments/:id', async () => {
@@ -159,7 +161,7 @@ describe('AccountLayout & Account Routing', () => {
     expect(ordersLink.classList.contains('account-nav__link--active')).toBe(true);
     expect(ordersLink.getAttribute('aria-current')).toBe('page');
     expect(el.querySelector('a[href="/account/payments"]')?.textContent).not.toContain('Soon');
-    expect(el.querySelector('a[href="/account/notifications"]')?.textContent).toContain('Soon');
+    expect(el.querySelector('a[href="/account/notifications"]')?.textContent).not.toContain('Soon');
     expect(el.querySelector('a[href="/admin"]')).toBeNull();
 
     const navSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);

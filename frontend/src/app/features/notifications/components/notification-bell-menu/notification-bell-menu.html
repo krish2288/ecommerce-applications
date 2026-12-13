@@ -1,0 +1,162 @@
+<button
+  #bellTriggerBtn
+  type="button"
+  class="bell-trigger"
+  aria-haspopup="dialog"
+  [attr.aria-expanded]="isOpen()"
+  [attr.aria-controls]="isOpen() ? panelId : null"
+  [attr.aria-label]="notificationAriaLabel()"
+  (click)="togglePanel()"
+>
+  <app-icon name="bell" size="sm" />
+  @if (unreadBadgeText(); as unread) {
+    <span class="bell-trigger__badge tabular-nums" aria-hidden="true">
+      {{ unread }}
+    </span>
+  } @else if (showStatusDot()) {
+    <span class="bell-trigger__status-dot" aria-hidden="true"></span>
+  }
+</button>
+
+<ng-template cdkPortal>
+  <section
+    #panelSection
+    class="bell-panel surface-card"
+    [id]="panelId"
+    [cdkTrapFocus]="isOpen()"
+    [cdkTrapFocusAutoCapture]="false"
+    role="dialog"
+    aria-modal="false"
+    [attr.aria-labelledby]="headingId"
+    tabindex="-1"
+  >
+    <header class="bell-panel__header">
+      <div class="bell-panel__heading-group">
+        <h2 [id]="headingId" class="bell-panel__title">Notifications</h2>
+        @if (
+          notificationStore.unreadCountState() === 'authoritative' &&
+          (notificationStore.unreadCount() ?? 0) > 0
+        ) {
+          <span class="bell-panel__unread-pill tabular-nums">
+            {{ notificationStore.unreadCount() }} unread
+          </span>
+        } @else if (notificationStore.unreadCountState() === 'stale') {
+          <span class="bell-panel__status-pill">Count outdated</span>
+        } @else if (notificationStore.unreadCountState() === 'unavailable') {
+          <span class="bell-panel__status-pill">Count unavailable</span>
+        }
+      </div>
+
+      @if (canMarkAllRead()) {
+        <button
+          type="button"
+          class="bell-panel__mark-all"
+          [disabled]="notificationStore.markingAll()"
+          (click)="onMarkAllRead()"
+        >
+          {{ notificationStore.markingAll() ? 'Marking…' : 'Mark all read' }}
+        </button>
+      }
+    </header>
+
+    @if (notificationStore.mutationError(); as mutErr) {
+      <p class="bell-panel__mutation-error" role="alert">
+        {{ mutErr }}
+      </p>
+    }
+
+    <div class="bell-panel__body">
+      @if (notificationStore.isDropdownLoading()) {
+        <div class="bell-panel__skeletons" aria-busy="true" aria-label="Loading recent notifications">
+          @for (item of [1, 2, 3]; track item) {
+            <div class="bell-panel__skel-row">
+              <app-skeleton width="60%" height="14px" />
+              <app-skeleton width="92%" height="12px" />
+              <app-skeleton width="42%" height="11px" />
+            </div>
+          }
+        </div>
+      } @else if (notificationStore.dropdownStatus() === 'error') {
+        <div class="bell-panel__state" role="alert">
+          <p class="bell-panel__state-msg">
+            {{ notificationStore.dropdownError() ?? 'Unable to load recent notifications.' }}
+          </p>
+          <app-button variant="outline" size="sm" type="button" (pressed)="retryRecent()">
+            Retry
+          </app-button>
+        </div>
+      } @else if (notificationStore.recentNotifications().length === 0) {
+        <div class="bell-panel__state">
+          <p class="bell-panel__state-title">No notifications yet</p>
+          <p class="bell-panel__state-msg text-secondary">
+            Order confirmations, payment updates, and delivery alerts will appear here.
+          </p>
+        </div>
+      } @else {
+        <ul class="bell-panel__list" role="list">
+          @for (item of notificationStore.recentNotifications(); track item.id) {
+            @let cat = categoryMeta(item);
+            @let ch = channelMeta(item);
+            <li
+              class="bell-panel__item"
+              [class.bell-panel__item--unread]="!item.readStatus"
+            >
+              <div class="bell-panel__item-top">
+                <div class="bell-panel__item-badges">
+                  <app-badge [variant]="cat.badgeVariant">{{ cat.typeLabel }}</app-badge>
+                  @if (!item.readStatus) {
+                    <span class="bell-panel__unread-label">Unread</span>
+                  } @else {
+                    <span class="bell-panel__read-label">Read</span>
+                  }
+                </div>
+                <time class="bell-panel__time tabular-nums text-muted" [attr.datetime]="item.createdAt">
+                  {{ item.createdAt | date: 'MMM d, h:mm a' }}
+                </time>
+              </div>
+
+              <p class="bell-panel__item-title">{{ item.title }}</p>
+              <p class="bell-panel__item-message text-secondary">{{ item.message }}</p>
+
+              <div class="bell-panel__item-meta">
+                <span class="bell-panel__channel text-muted">{{ ch.channelLabel }}</span>
+                <div class="bell-panel__item-actions">
+                  @if (primaryAction(item); as link) {
+                    <a
+                      class="bell-panel__action-link"
+                      [routerLink]="link.commands"
+                      (click)="closePanel(false)"
+                    >
+                      {{ link.label }}
+                    </a>
+                  }
+                  @if (!item.readStatus) {
+                    <button
+                      type="button"
+                      class="bell-panel__action-btn"
+                      [disabled]="isMarkingId(item.id) || notificationStore.markingAll()"
+                      (click)="onMarkOneRead(item, $event)"
+                    >
+                      {{ isMarkingId(item.id) ? 'Saving…' : 'Mark read' }}
+                    </button>
+                  }
+                </div>
+              </div>
+            </li>
+          }
+        </ul>
+      }
+    </div>
+
+    <footer class="bell-panel__footer">
+      <a
+        class="bell-panel__view-all"
+        routerLink="/account/notifications"
+        (click)="closePanel(false)"
+      >
+        <span>View All Notifications</span>
+        <app-icon name="chevron-right" size="xs" />
+      </a>
+    </footer>
+  </section>
+</ng-template>

@@ -36,7 +36,6 @@ const ACCOUNT_DESTINATIONS: readonly AccountNavDestination[] = [
     label: 'Notifications',
     route: '/account/notifications',
     icon: 'bell',
-    statusTag: 'Soon',
   },
 ] as const;
 

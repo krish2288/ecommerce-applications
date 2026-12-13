@@ -196,18 +196,11 @@ export const routes: Routes = [
           },
           {
             path: 'notifications',
-            loadComponent: loadRouteStatus,
+            loadComponent: () =>
+              import('./features/notifications/pages/notifications/notifications').then(
+                (m) => m.NotificationsPage,
+              ),
             title: 'Notifications — BREVIK',
-            data: {
-              kind: 'upcoming',
-              eyebrow: 'NOTIFICATIONS',
-              title: 'Notification Center',
-              description:
-                'Account notifications and read-status management are scheduled for Phase 9.11.',
-              scheduledPhase: 'Phase 9.11',
-              primaryActionLabel: 'Return to My Orders',
-              primaryActionRoute: '/account/orders',
-            } satisfies RouteStatusData,
           },
         ],
       },

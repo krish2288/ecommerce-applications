@@ -1,0 +1,183 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.nc-page,
+.nc-page__title-group,
+.nc-page__skeletons,
+.nc-page__list,
+.nc-page__skel-card,
+.nc-page__filter-field {
+  display: flex;
+  flex-direction: column;
+}
+
+.nc-page {
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+.nc-page__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.nc-page__title-group {
+  gap: var(--sp-2);
+  max-width: 64ch;
+
+  h1,
+  p {
+    margin: 0;
+  }
+}
+
+.nc-page__title {
+  font-family: var(--font-display);
+  font-size: var(--fs-page-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-page-title);
+  letter-spacing: var(--ls-page-title);
+  color: var(--text-primary);
+}
+
+.nc-page__subtitle {
+  font-size: var(--fs-body);
+}
+
+.nc-page__count {
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+}
+
+.nc-page__header-actions,
+.nc-page__filter-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.nc-page__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-3) var(--sp-4);
+  padding: var(--sp-4);
+}
+
+.nc-page__filter-field {
+  gap: var(--sp-1);
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.nc-page__filter-label {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--text-secondary);
+}
+
+.nc-page__select,
+.nc-page__toggle-btn,
+.nc-page__clear-btn,
+.nc-page__alert-dismiss,
+.nc-page__text-link {
+  min-height: 44px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-body-sm);
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+}
+
+.nc-page__select,
+.nc-page__toggle-btn {
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.nc-page__toggle-btn,
+.nc-page__clear-btn,
+.nc-page__alert-dismiss,
+.nc-page__text-link {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.nc-page__toggle-btn {
+  font-weight: var(--fw-medium);
+
+  &:hover {
+    background-color: var(--bg-stone);
+  }
+
+  &--active {
+    border-color: var(--cta-primary-bg);
+    background-color: var(--cta-primary-bg);
+    color: var(--cta-primary-text);
+
+    &:hover {
+      background-color: var(--cta-primary-bg-hover);
+    }
+  }
+}
+
+.nc-page__clear-btn,
+.nc-page__alert-dismiss,
+.nc-page__text-link {
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
+  font-weight: var(--fw-semibold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.nc-page__alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--status-error);
+  background-color: var(--status-error-bg);
+  color: var(--status-error);
+  font-size: var(--fs-body-sm);
+}
+
+.nc-page__skeletons,
+.nc-page__list {
+  gap: var(--sp-4);
+}
+
+.nc-page__skel-card {
+  gap: var(--sp-3);
+  padding: clamp(var(--sp-4), 3vw, var(--sp-6));
+}
+
+.nc-page__skel-top {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.nc-page__empty-links {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--sp-2);
+}
+
+.nc-page__pagination {
+  padding-top: var(--sp-2);
+}
