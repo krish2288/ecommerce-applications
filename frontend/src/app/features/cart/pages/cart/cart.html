@@ -1,0 +1,123 @@
+<div class="cart-page">
+  <div class="container">
+    <nav class="cart-page__breadcrumb" aria-label="Breadcrumb">
+      <app-breadcrumb [items]="breadcrumbs" />
+    </nav>
+
+    <header class="cart-page__header">
+      <div>
+        <h1 tabindex="-1" class="cart-page__title">Shopping Bag</h1>
+        <p class="cart-page__subtitle text-secondary">
+          Saved to your customer account. Items remain in your bag if you sign out.
+        </p>
+      </div>
+
+      @if (!cartStore.hasError() && cartStore.totalItems() !== null) {
+        <p class="cart-page__count text-secondary tabular-nums">{{ itemCountLabel() }}</p>
+      }
+    </header>
+
+    @if (cartStore.isLoading() && !cartStore.cart()) {
+      <section class="cart-page__skeleton" aria-busy="true" aria-label="Loading shopping bag">
+        <div class="cart-page__skeleton-list">
+          @for (item of skeletonPlaceholders; track item) {
+            <div class="cart-page__skeleton-card surface-card">
+              <app-skeleton width="120px" height="90px" />
+              <div class="cart-page__skeleton-lines">
+                <app-skeleton width="60%" height="20px" />
+                <app-skeleton width="32%" height="14px" />
+                <app-skeleton width="42%" height="44px" />
+              </div>
+            </div>
+          }
+        </div>
+        <div class="cart-page__skeleton-summary surface-card">
+          <app-skeleton width="55%" height="24px" />
+          <app-skeleton width="100%" height="18px" />
+          <app-skeleton width="100%" height="18px" />
+          <app-skeleton width="100%" height="44px" />
+        </div>
+      </section>
+    } @else if (cartStore.hasError()) {
+      <app-error-state
+        title="Shopping bag temporarily unavailable"
+        [message]="cartStore.errorMessage() ?? 'Unable to load your saved shopping bag right now.'"
+        retryLabel="Refresh Bag"
+        (retry)="retryLoad()"
+      />
+    } @else if (cartStore.items().length === 0) {
+      <app-cart-empty-state (continueShopping)="continueShopping()" />
+    } @else {
+      <div class="cart-page__layout">
+        <div class="cart-page__items-col">
+          <div class="cart-page__shipping-banner surface-card" role="status">
+            <app-icon name="info" size="sm" />
+            <p class="cart-page__shipping-text tabular-nums">
+              @if (qualifiesFreeShipping()) {
+                <strong>Complimentary standard shipping unlocked.</strong> Orders of
+                {{ freeShippingThreshold | currency: 'USD' : 'symbol' : '1.0-0' }}+ qualify for
+                $0.00 standard shipping. Final shipping and taxes confirm at checkout.
+              } @else {
+                Standard shipping is
+                {{ standardShippingFee | currency: 'USD' : 'symbol' : '1.2-2' }}. Add
+                <strong>
+                  {{ amountRemainingForFreeShipping() | currency: 'USD' : 'symbol' : '1.2-2' }}
+                </strong>
+                more to qualify for complimentary standard shipping ({{
+                  freeShippingThreshold | currency: 'USD' : 'symbol' : '1.0-0'
+                }}+).
+              }
+            </p>
+          </div>
+
+          @if (cartStore.mutationStatus() === 'error' || cartStore.isUncertain()) {
+            @if (cartStore.mutationMessage(); as msg) {
+              <div class="cart-page__alert" role="alert">
+                <p class="cart-page__alert-text">{{ msg }}</p>
+                <app-button variant="outline" size="md" (pressed)="retryLoad()">
+                  Refresh Bag
+                </app-button>
+              </div>
+            }
+          }
+
+          <ul class="cart-page__list" aria-label="Shopping bag items">
+            @for (item of cartStore.items(); track item.id) {
+              <li>
+                <app-cart-item
+                  [item]="item"
+                  mode="page"
+                  [busy]="cartStore.isMutating()"
+                  (quantityCommit)="onQuantityCommit($event)"
+                  (removeRequested)="onRemoveItem($event)"
+                />
+              </li>
+            }
+          </ul>
+
+          <div class="cart-page__actions">
+            <a class="cart-page__continue" routerLink="/catalog">Continue Shopping</a>
+
+            <app-button
+              variant="ghost"
+              size="md"
+              [disabled]="cartStore.isMutating()"
+              ariaLabel="Clear all items from shopping bag"
+              (pressed)="onClearBag()"
+            >
+              Clear Shopping Bag
+            </app-button>
+          </div>
+        </div>
+
+        <div class="cart-page__summary-col">
+          <app-cart-summary
+            [subtotal]="cartStore.subtotal()"
+            [totalItems]="cartStore.totalItems() ?? 0"
+            [busy]="cartStore.isMutating()"
+          />
+        </div>
+      </div>
+    }
+  </div>
+</div>

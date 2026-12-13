@@ -1,51 +1,64 @@
-<div class="qty-selector" [class.qty-selector--disabled]="disabled()">
+<div class="qty-selector" [class.qty-selector--disabled]="isDisabled()">
   <div class="qty-selector__header">
     <label class="qty-selector__label" [for]="inputId">{{ label() }}</label>
-    @if (max() !== null && !disabled()) {
+    @if (showMaxHint() && max() !== null && !disabled()) {
       <span class="qty-selector__limit text-muted tabular-nums" [id]="hintId">
         Max {{ max() }}
       </span>
     }
   </div>
 
-  <div
-    class="qty-selector__controls"
-    [class.qty-selector__controls--error]="!!visibleError()"
-  >
-    <button
-      type="button"
-      class="qty-selector__step"
-      aria-label="Decrease quantity"
-      [disabled]="!canDecrement()"
-      (click)="decrement()"
+  <div class="qty-selector__row">
+    <div
+      class="qty-selector__controls"
+      [class.qty-selector__controls--error]="!!visibleError()"
     >
-      <app-icon name="minus" size="sm" />
-    </button>
+      <button
+        type="button"
+        class="qty-selector__step"
+        aria-label="Decrease quantity"
+        [disabled]="!canDecrement()"
+        (click)="decrement()"
+      >
+        <app-icon name="minus" size="sm" />
+      </button>
 
-    <input
-      [id]="inputId"
-      type="text"
-      inputmode="numeric"
-      pattern="[0-9]*"
-      autocomplete="off"
-      class="qty-selector__input tabular-nums"
-      [value]="draftText()"
-      [disabled]="disabled()"
-      [attr.aria-invalid]="visibleError() ? 'true' : null"
-      [attr.aria-describedby]="describedBy()"
-      (input)="onRawInput($event)"
-      (blur)="onInputBlur()"
-    />
+      <input
+        [id]="inputId"
+        type="text"
+        inputmode="numeric"
+        pattern="[0-9]*"
+        autocomplete="off"
+        class="qty-selector__input tabular-nums"
+        [value]="draftText()"
+        [disabled]="isDisabled()"
+        [attr.aria-invalid]="visibleError() ? 'true' : null"
+        [attr.aria-describedby]="describedBy()"
+        (input)="onRawInput($event)"
+        (keydown.enter)="onInputCommit()"
+        (blur)="onInputBlur()"
+      />
 
-    <button
-      type="button"
-      class="qty-selector__step"
-      aria-label="Increase quantity"
-      [disabled]="!canIncrement()"
-      (click)="increment()"
-    >
-      <app-icon name="plus" size="sm" />
-    </button>
+      <button
+        type="button"
+        class="qty-selector__step"
+        aria-label="Increase quantity"
+        [disabled]="!canIncrement()"
+        (click)="increment()"
+      >
+        <app-icon name="plus" size="sm" />
+      </button>
+    </div>
+
+    @if (pendingExplicitUpdate()) {
+      <button
+        type="button"
+        class="qty-selector__apply"
+        (click)="onInputCommit()"
+      >
+        Update
+      </button>
+    }
   </div>
 
   @if (visibleError(); as errorText) {

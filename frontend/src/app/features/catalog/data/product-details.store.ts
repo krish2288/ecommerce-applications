@@ -177,9 +177,9 @@ export class ProductDetailsStore {
     if (invStatus === 'idle' || invStatus === 'loading') {
       return {
         kind: 'checking',
-        badgeLabel: 'Checking Stock',
-        headline: 'Checking live warehouse stock...',
-        detail: 'Verifying real-time availability before purchase actions.',
+        badgeLabel: 'Checking Availability',
+        headline: 'Checking availability...',
+        detail: 'Confirming current stock level before purchase.',
         canPurchase: false,
         canAdjustQuantity: false,
         availableQuantity: null,
@@ -190,10 +190,9 @@ export class ProductDetailsStore {
     if (invStatus === 'not-found') {
       return {
         kind: 'inventory-unavailable',
-        badgeLabel: 'Stock Record Unavailable',
-        headline: 'Warehouse stock information is not available for this item yet.',
-        detail:
-          'This product does not currently have an active inventory record. Ordering is disabled.',
+        badgeLabel: 'Availability Unconfirmed',
+        headline: 'Stock status unavailable',
+        detail: 'Live stock information cannot currently be confirmed for this item.',
         canPurchase: false,
         canAdjustQuantity: false,
         availableQuantity: null,
@@ -205,10 +204,10 @@ export class ProductDetailsStore {
       return {
         kind: 'service-unavailable',
         badgeLabel: 'Stock Check Unavailable',
-        headline: 'Live stock verification is temporarily unavailable.',
+        headline: 'Unable to confirm stock right now',
         detail:
           this._inventoryError() ??
-          'We could not verify current stock levels. Please retry in a moment.',
+          'Please retry checking availability before adding this item.',
         canPurchase: false,
         canAdjustQuantity: false,
         availableQuantity: null,
@@ -221,9 +220,8 @@ export class ProductDetailsStore {
       return {
         kind: 'out-of-stock',
         badgeLabel: 'Out of Stock',
-        headline: '0 units currently in stock',
-        detail:
-          'All available units are currently allocated or sold through. Ordering is paused until restock.',
+        headline: '0 in stock',
+        detail: 'This item is temporarily unavailable until restocked.',
         canPurchase: false,
         canAdjustQuantity: false,
         availableQuantity: 0,
@@ -284,9 +282,9 @@ export class ProductDetailsStore {
         kind: 'insufficient-quantity',
         badgeLabel: 'Insufficient Stock',
         headline: `Only ${inv.availableQuantity} ${
-          inv.availableQuantity === 1 ? 'unit is' : 'units are'
-        } currently available.`,
-        detail: `Reduce quantity to ${inv.availableQuantity} or fewer to match warehouse availability.`,
+          inv.availableQuantity === 1 ? 'unit' : 'units'
+        } currently in stock.`,
+        detail: `Reduce quantity to ${inv.availableQuantity} or fewer before adding to your bag.`,
         canPurchase: false,
         canAdjustQuantity: true,
         availableQuantity: inv.availableQuantity,
@@ -301,9 +299,9 @@ export class ProductDetailsStore {
       kind: 'in-stock',
       badgeLabel: isLowStock ? `Low Stock · ${inv.availableQuantity} Left` : 'Available',
       headline: isLowStock
-        ? `Only ${inv.availableQuantity} remaining in stock`
-        : `${inv.availableQuantity} ready for dispatch`,
-      detail: 'Verified against live warehouse inventory.',
+        ? `Only ${inv.availableQuantity} remaining`
+        : `${inv.availableQuantity} in stock`,
+      detail: 'Stock availability is confirmed when your order is placed.',
       canPurchase: true,
       canAdjustQuantity: true,
       availableQuantity: inv.availableQuantity,

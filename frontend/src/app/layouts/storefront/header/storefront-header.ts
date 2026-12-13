@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output } f
 import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../../core/auth/auth.service';
 import { AuthStore } from '../../../core/auth/auth.store';
-import { CartPreviewStore } from '../../../features/cart/data/cart-preview.store';
+import { CartStore } from '../../../features/cart/data/cart.store';
 import { NotificationIndicatorStore } from '../../../features/notifications/data/notification-indicator.store';
 import { BrandLogo } from '../../../shared/branding/brand-logo/brand-logo';
 import { Dropdown, DropdownActionItem, DropdownItem } from '../../../shared/ui/dropdown/dropdown';
@@ -25,7 +25,7 @@ export class StorefrontHeader {
   protected readonly authStore = inject(AuthStore);
   private readonly authService = inject(AuthService);
   protected readonly notificationStore = inject(NotificationIndicatorStore);
-  protected readonly cartStore = inject(CartPreviewStore);
+  protected readonly cartStore = inject(CartStore);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
 

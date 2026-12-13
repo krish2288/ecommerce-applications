@@ -123,15 +123,19 @@ describe('CartDrawer', () => {
     expect(panel.textContent).toContain('Gateway connection lost');
 
     shouldFail = false;
-    const retryBtn = Array.from(panel.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Retry'),
+    const retryBtn = Array.from(panel.querySelectorAll('button')).find(
+      (b) => b.textContent?.includes('Refresh Bag') || b.textContent?.includes('Retry'),
     ) as HTMLButtonElement;
     retryBtn.click();
     await fixture.whenStable();
 
     expect(panel.textContent).toContain('Reference DAC');
     expect(panel.textContent).toContain('$250.00');
-    expect(panel.querySelector('a[href="/checkout"]')).toBeTruthy();
+    const checkoutBtn = Array.from(panel.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Proceed to Checkout'),
+    ) as HTMLButtonElement;
+    expect(checkoutBtn?.disabled).toBe(true);
+    expect(panel.querySelector('a[href="/checkout"]')).toBeNull();
     expect(panel.querySelector('a[href="/cart"]')).toBeTruthy();
 
     fixture.destroy();

@@ -12,6 +12,9 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { AuthStore } from '../../../../core/auth/auth.store';
+import { StorefrontOverlayService } from '../../../../core/services/storefront-overlay.service';
+import { sanitizeReturnUrl } from '../../../../core/utils/safe-return-url';
 import { PriceDisplay } from '../../../../shared/commerce/price-display/price-display';
 import { QuantitySelector } from '../../../../shared/commerce/quantity-selector/quantity-selector';
 import { Breadcrumb, BreadcrumbItem } from '../../../../shared/ui/breadcrumb/breadcrumb';
@@ -19,6 +22,9 @@ import { Button } from '../../../../shared/ui/button/button';
 import { EmptyState } from '../../../../shared/ui/empty-state/empty-state';
 import { ErrorState } from '../../../../shared/ui/error-state/error-state';
 import { Skeleton } from '../../../../shared/ui/skeleton/skeleton';
+import { ToastService } from '../../../../shared/ui/toast/toast.service';
+import { CART_MAX_ITEM_QUANTITY } from '../../../cart/data/cart.model';
+import { CartStore } from '../../../cart/data/cart.store';
 import { ProductAvailability } from '../../components/product-availability/product-availability';
 import { ProductMedia } from '../../components/product-media/product-media';
 import { RelatedProducts } from '../../components/related-products/related-products';
@@ -50,6 +56,10 @@ export class ProductDetailsPage {
   private readonly router = inject(Router);
   private readonly title = inject(Title);
   private readonly document = inject(DOCUMENT);
+  private readonly authStore = inject(AuthStore);
+  private readonly cartStore = inject(CartStore);
+  private readonly overlayService = inject(StorefrontOverlayService);
+  private readonly toast = inject(ToastService);
   protected readonly store = inject(ProductDetailsStore);
 
   private readonly primaryActionsRef = viewChild<ElementRef<HTMLElement>>('primaryActions');
@@ -62,6 +72,110 @@ export class ProductDetailsPage {
       return false;
     }
     return !this.primaryActionsVisible() && !this.footerVisible();
+  });
+
+  protected readonly existingBagQuantity = computed(() => {
+    const product = this.store.product();
+    if (!product || !this.authStore.isAuthenticated()) {
+      return 0;
+    }
+    return this.cartStore.quantityInCart(product.id);
+  });
+
+  protected readonly remainingAddQuota = computed<number | null>(() => {
+    const available = this.store.availabilitySummary().availableQuantity;
+    if (available === null) {
+      return null;
+    }
+    const maxAllowedByStockAndLimit = Math.min(available, CART_MAX_ITEM_QUANTITY);
+    const inBag = this.existingBagQuantity();
+    return Math.max(0, maxAllowedByStockAndLimit - inBag);
+  });
+
+  protected readonly selectorMaxQuantity = computed<number | null>(() => {
+    const remaining = this.remainingAddQuota();
+    if (remaining === null) {
+      return null;
+    }
+    return Math.max(1, remaining);
+  });
+
+  protected readonly isBagCapacityExhausted = computed(() => {
+    const remaining = this.remainingAddQuota();
+    return (
+      this.store.availabilitySummary().kind === 'in-stock' &&
+      remaining !== null &&
+      remaining <= 0
+    );
+  });
+
+  protected readonly isAddingToBag = computed(() => {
+    const product = this.store.product();
+    return product ? this.cartStore.isAddingProduct(product.id) : false;
+  });
+
+  protected readonly canAdjustQuantity = computed(
+    () =>
+      this.store.availabilitySummary().canAdjustQuantity &&
+      !this.isBagCapacityExhausted() &&
+      !this.isAddingToBag(),
+  );
+
+  protected readonly canSubmitAddToBag = computed(() => {
+    if (
+      this.store.productStatus() !== 'loaded' ||
+      !this.store.isProductActive() ||
+      this.isAddingToBag()
+    ) {
+      return false;
+    }
+    const summary = this.store.availabilitySummary();
+    if (!summary.canPurchase) {
+      return false;
+    }
+    if (this.store.quantityValidationError()) {
+      return false;
+    }
+    if (this.isBagCapacityExhausted()) {
+      return false;
+    }
+    const qty = this.store.quantity();
+    const remaining = this.remainingAddQuota();
+    if (remaining !== null && qty > remaining) {
+      return false;
+    }
+    return Number.isSafeInteger(qty) && qty >= 1;
+  });
+
+  protected readonly addToBagButtonDisabled = computed(() => {
+    if (this.store.productStatus() !== 'loaded' || !this.store.isProductActive()) {
+      return true;
+    }
+    if (!this.authStore.isAuthenticated()) {
+      // Allow guest shoppers to click Add to Bag to reach sign-in cleanly when item is in stock
+      return (
+        this.store.availabilitySummary().kind !== 'in-stock' ||
+        !!this.store.quantityValidationError()
+      );
+    }
+    return !this.canSubmitAddToBag();
+  });
+
+  protected readonly stickyActionDisabled = computed(() => {
+    if (this.isAddingToBag()) {
+      return true;
+    }
+    if (
+      !this.authStore.isAuthenticated() &&
+      this.store.availabilitySummary().kind === 'in-stock' &&
+      !this.store.quantityValidationError()
+    ) {
+      return false;
+    }
+    if (this.store.availabilitySummary().kind === 'service-unavailable') {
+      return false;
+    }
+    return !this.canSubmitAddToBag();
   });
 
   protected readonly breadcrumbs = computed<readonly BreadcrumbItem[]>(() => {
@@ -89,41 +203,39 @@ export class ProductDetailsPage {
     return rating > 0 ? rating.toFixed(1) : null;
   });
 
-  protected readonly formattedStatus = computed(() => {
-    const raw = (this.store.product()?.status ?? 'ACTIVE').toUpperCase();
-    if (raw === 'DISCONTINUED') {
-      return 'Discontinued';
-    }
-    if (raw === 'INACTIVE') {
-      return 'Inactive';
-    }
-    return 'Active';
-  });
-
   protected readonly purchaseCaption = computed(() => {
+    if (this.isBagCapacityExhausted()) {
+      return `Your shopping bag already holds the maximum available quantity (${this.existingBagQuantity()}) for this item.`;
+    }
     const summary = this.store.availabilitySummary();
     if (summary.canPurchase) {
-      return 'Live stock and quantity verified. Shopping bag and direct checkout activate in Phase 9.8.';
+      return 'Add to your saved shopping bag now. Direct Buy Now checkout activates in Phase 9.8.2.';
     }
     return summary.detail;
   });
 
   protected readonly stickyButtonLabel = computed(() => {
+    if (this.isAddingToBag()) {
+      return 'Adding...';
+    }
+    if (this.isBagCapacityExhausted()) {
+      return 'Max in Bag';
+    }
     const summary = this.store.availabilitySummary();
     switch (summary.kind) {
       case 'checking':
-        return 'Checking Stock...';
+        return 'Checking...';
       case 'in-stock':
-        return 'Bag in Phase 9.8';
+        return 'Add to Bag';
       case 'out-of-stock':
         return 'Out of Stock';
       case 'insufficient-quantity':
-        return 'Adjust Quantity';
+        return 'Adjust Qty';
       case 'product-unavailable':
       case 'inventory-unavailable':
         return 'Unavailable';
       case 'service-unavailable':
-        return 'Stock Unconfirmed';
+        return 'Retry Stock';
     }
   });
 
@@ -189,6 +301,77 @@ export class ProductDetailsPage {
         footerObserver?.disconnect();
       });
     });
+  }
+
+  protected async handleAddToBag(): Promise<void> {
+    const product = this.store.product();
+    if (!product || !this.store.isProductActive() || this.isAddingToBag()) {
+      return;
+    }
+
+    if (!this.authStore.isAuthenticated()) {
+      const candidateUrl = this.router.url.startsWith('/products/')
+        ? this.router.url
+        : `/products/${product.id}`;
+      const safeReturnUrl = sanitizeReturnUrl(candidateUrl, `/products/${product.id}`);
+      this.toast.info(
+        'Sign in required',
+        'Sign in to save items to your BREVIK shopping bag.',
+      );
+      void this.router.navigate(['/auth/login'], {
+        queryParams: { returnUrl: safeReturnUrl },
+      });
+      return;
+    }
+
+    if (!this.canSubmitAddToBag()) {
+      return;
+    }
+
+    const quantity = this.store.quantity();
+    const res = await this.cartStore.addItem(product.id, quantity);
+    if (res.outcome === 'aborted-session' || res.errorCode === 'DUPLICATE_IN_FLIGHT') {
+      return;
+    }
+
+    if (res.ok) {
+      this.toast.success(
+        'Added to bag',
+        `${product.name} (${quantity}) added to your shopping bag.`,
+      );
+      this.overlayService.openCartDrawer();
+      return;
+    }
+
+    if (res.outcome === 'auth-required') {
+      const safeReturnUrl = sanitizeReturnUrl(
+        this.router.url,
+        `/products/${product.id}`,
+      );
+      void this.router.navigate(['/auth/login'], {
+        queryParams: { returnUrl: safeReturnUrl },
+      });
+      return;
+    }
+
+    if (res.outcome === 'uncertain-reconciled' || res.outcome === 'uncertain-failed') {
+      this.toast.warning('Bag sync check', res.message);
+      return;
+    }
+
+    this.toast.error('Unable to add to bag', res.message);
+  }
+
+  protected handleStickyAction(): void {
+    if (!this.authStore.isAuthenticated()) {
+      void this.handleAddToBag();
+      return;
+    }
+    if (this.store.availabilitySummary().kind === 'service-unavailable') {
+      this.store.retryInventory();
+      return;
+    }
+    void this.handleAddToBag();
   }
 
   protected browseCatalog(): void {

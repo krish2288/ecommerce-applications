@@ -35,7 +35,7 @@
     <div class="cart-drawer__skeletons" aria-busy="true" aria-label="Loading shopping bag">
       @for (item of skeletonPlaceholders; track item) {
         <div class="cart-drawer__skeleton-row">
-          <app-skeleton width="64px" height="64px" />
+          <app-skeleton width="76px" height="76px" />
           <div class="cart-drawer__skeleton-lines">
             <app-skeleton width="75%" height="16px" />
             <app-skeleton width="45%" height="14px" />
@@ -48,7 +48,7 @@
     <app-error-state
       title="Bag unavailable"
       [message]="cartStore.errorMessage() ?? 'Unable to retrieve your shopping bag.'"
-      retryLabel="Retry"
+      retryLabel="Refresh Bag"
       (retry)="retryLoad()"
     />
   } @else if (cartStore.items().length === 0) {
@@ -60,62 +60,65 @@
       (actionClick)="browseCatalog()"
     />
   } @else {
-    <ul class="cart-drawer__items" aria-label="Items in shopping bag">
-      @for (item of cartStore.items(); track item.id) {
-        <li class="cart-drawer__item">
-          <div class="cart-drawer__thumb">
-            @if (item.imageUrl) {
-              <img [src]="item.imageUrl" [alt]="item.productName" loading="lazy" />
-            } @else {
-              <span class="cart-drawer__thumb-placeholder" aria-hidden="true">
-                <app-icon name="cart" size="sm" />
-              </span>
-            }
+    <div class="cart-drawer__content">
+      @if (cartStore.mutationStatus() === 'error' || cartStore.isUncertain()) {
+        @if (cartStore.mutationMessage(); as feedbackMsg) {
+          <div class="cart-drawer__banner" role="alert">
+            <p class="cart-drawer__banner-text">{{ feedbackMsg }}</p>
+            <app-button variant="outline" size="md" (pressed)="retryLoad()">
+              Refresh Bag
+            </app-button>
           </div>
-
-          <div class="cart-drawer__item-body">
-            <p class="cart-drawer__item-name">{{ item.productName }}</p>
-            @if (item.productSku) {
-              <p class="cart-drawer__item-sku text-muted">SKU {{ item.productSku }}</p>
-            }
-            <p class="cart-drawer__item-meta tabular-nums">
-              Qty {{ item.quantity }} × {{ item.unitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
-            </p>
-          </div>
-
-          <div class="cart-drawer__item-total tabular-nums">
-            {{ item.subtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
-          </div>
-        </li>
+        }
       }
-    </ul>
+
+      <ul class="cart-drawer__items" aria-label="Items in shopping bag">
+        @for (item of cartStore.items(); track item.id) {
+          <li class="cart-drawer__list-entry">
+            <app-cart-item
+              [item]="item"
+              mode="drawer"
+              [busy]="cartStore.isMutating()"
+              (quantityCommit)="onQuantityCommit($event)"
+              (removeRequested)="onRemoveItem($event)"
+              (productNavigated)="closeDrawer()"
+            />
+          </li>
+        }
+      </ul>
+    </div>
   }
 
-  @if (authStore.isAuthenticated() && cartStore.items().length > 0) {
+  @if (authStore.isAuthenticated() && !cartStore.hasError() && cartStore.items().length > 0) {
     <div drawer-footer class="cart-drawer__footer">
       <div class="cart-drawer__subtotal-row">
-        <span class="cart-drawer__subtotal-label">Subtotal</span>
+        <span class="cart-drawer__subtotal-label">Items Subtotal</span>
         <span class="cart-drawer__subtotal-value tabular-nums">
           {{ cartStore.subtotal() | currency: 'USD' : 'symbol' : '1.2-2' }}
         </span>
       </div>
       <p class="cart-drawer__shipping-note text-muted tabular-nums">
-        Standard shipping is $9.99 (complimentary on orders $100+). Tax is calculated at checkout.
+        Standard shipping is {{ standardShippingFee | currency: 'USD' : 'symbol' : '1.2-2' }}
+        (complimentary on orders
+        {{ freeShippingThreshold | currency: 'USD' : 'symbol' : '1.0-0' }}+). Taxes finalize at
+        checkout.
       </p>
       <div class="cart-drawer__footer-actions">
-        <a
-          class="cart-drawer__cta cart-drawer__cta--primary"
-          routerLink="/checkout"
-          (click)="closeDrawer()"
+        <app-button
+          variant="primary"
+          size="md"
+          [fullWidth]="true"
+          [disabled]="true"
+          ariaLabel="Proceed to Checkout (activates in Phase 9.8.2)"
         >
           Proceed to Checkout
-        </a>
+        </app-button>
         <a
           class="cart-drawer__cta cart-drawer__cta--secondary"
           routerLink="/cart"
           (click)="closeDrawer()"
         >
-          View Full Bag
+          View Shopping Bag
         </a>
       </div>
     </div>

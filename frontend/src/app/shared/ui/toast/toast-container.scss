@@ -18,8 +18,8 @@
   @include mx.respond-above('nav') {
     inset-block-start: auto;
     inset-block-end: var(--sp-6);
-    inset-inline-start: auto;
-    inset-inline-end: var(--sp-6);
+    inset-inline-start: var(--sp-6);
+    inset-inline-end: auto;
     width: min(380px, calc(100vw - 2 * var(--sp-6)));
   }
 }

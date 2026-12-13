@@ -109,18 +109,9 @@ export const routes: Routes = [
       {
         path: 'cart',
         canActivate: [authGuard],
-        loadComponent: loadRouteStatus,
+        loadComponent: () =>
+          import('./features/cart/pages/cart/cart').then((m) => m.CartPage),
         title: 'Shopping Bag — BREVIK',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'SHOPPING BAG',
-          title: 'Full Shopping Bag',
-          description:
-            'Cart quantity controls, item removal, and checkout handoff are scheduled for Phase 9.7.',
-          scheduledPhase: 'Phase 9.7',
-          primaryActionLabel: 'Return to Storefront Home',
-          primaryActionRoute: '/',
-        } satisfies RouteStatusData,
       },
       {
         path: 'account',

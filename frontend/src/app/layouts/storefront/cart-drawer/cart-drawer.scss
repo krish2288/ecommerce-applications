@@ -1,6 +1,7 @@
 @use '../../../../styles/abstracts/mixins' as mx;
 
-.cart-drawer__state {
+.cart-drawer__state,
+.cart-drawer__content {
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
@@ -17,10 +18,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 42px;
+  min-height: 44px;
   padding: 0 var(--sp-4);
   border-radius: var(--radius-md);
-  font-size: var(--fs-body-sm);
+  font-size: var(--fs-body);
   font-weight: var(--fw-medium);
   text-decoration: none;
   transition:
@@ -70,73 +71,34 @@
   gap: var(--sp-2);
 }
 
+.cart-drawer__banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--status-warning-border);
+  border-radius: var(--radius-md);
+  background-color: var(--status-warning-bg);
+}
+
+.cart-drawer__banner-text {
+  margin: 0;
+  font-size: var(--fs-label);
+  line-height: 1.45;
+  color: var(--status-warning);
+}
+
 .cart-drawer__items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.cart-drawer__item {
-  display: grid;
-  grid-template-columns: 64px 1fr auto;
-  gap: var(--sp-3);
-  align-items: start;
-  padding: var(--sp-4) 0;
-  border-bottom: 1px solid var(--border-default);
-
-  &:first-child {
-    padding-top: 0;
-  }
-}
-
-.cart-drawer__thumb {
-  width: 64px;
-  height: 64px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-default);
-  background-color: var(--bg-stone);
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-}
-
-.cart-drawer__thumb-placeholder {
-  color: var(--text-muted);
-}
-
-.cart-drawer__item-body {
-  min-width: 0;
-}
-
-.cart-drawer__item-name {
-  margin: 0 0 2px;
-  font-size: var(--fs-body-sm);
-  font-weight: var(--fw-semibold);
-  color: var(--text-primary);
-}
-
-.cart-drawer__item-sku {
-  margin: 0 0 var(--sp-1);
-  font-size: var(--fs-label);
-}
-
-.cart-drawer__item-meta {
+.cart-drawer__list-entry {
   margin: 0;
-  font-size: var(--fs-label);
-  color: var(--text-secondary);
-}
-
-.cart-drawer__item-total {
-  font-size: var(--fs-body-sm);
-  font-weight: var(--fw-semibold);
-  color: var(--text-primary);
 }
 
 .cart-drawer__footer {
@@ -167,5 +129,5 @@
 .cart-drawer__shipping-note {
   margin: 0;
   font-size: var(--fs-label);
-  line-height: 1.4;
+  line-height: 1.45;
 }

@@ -169,6 +169,12 @@ describe('App', () => {
     expect(compiled.querySelector('app-auth-layout')).toBeTruthy();
     expect(compiled.querySelector('app-storefront-layout')).toBeNull();
 
+    // Anonymous /cart redirects to /auth/login?returnUrl=%2Fcart
+    await router.navigateByUrl('/cart');
+    await fixture.whenStable();
+    expect(router.url).toBe('/auth/login?returnUrl=%2Fcart');
+    expect(compiled.querySelector('app-auth-layout')).toBeTruthy();
+
     // Register route uses AuthLayout
     await router.navigateByUrl('/auth/register');
     await fixture.whenStable();
@@ -197,6 +203,13 @@ describe('App', () => {
     await fixture.whenStable();
     expect(router.url).toBe('/account/profile');
     expect(compiled.querySelector('app-profile-page')).toBeTruthy();
+
+    // /cart resolves to lazy CartPage inside StorefrontLayout when authenticated
+    await router.navigateByUrl('/cart');
+    await fixture.whenStable();
+    expect(router.url).toBe('/cart');
+    expect(compiled.querySelector('app-storefront-layout')).toBeTruthy();
+    expect(compiled.querySelector('app-cart-page')).toBeTruthy();
 
     // CUSTOMER blocked from /admin -> /forbidden
     await router.navigateByUrl('/admin');

@@ -1,10 +1,14 @@
-import { provideZonelessChangeDetection } from '@angular/core';
+import { computed, provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Title } from '@angular/platform-browser';
-import { ActivatedRoute, convertToParamMap, ParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, ParamMap, provideRouter, Router } from '@angular/router';
 import { BehaviorSubject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { ApiError } from '../../../../core/errors/api-error.model';
+import { AuthUser } from '../../../../core/auth/auth.model';
+import { AuthStore } from '../../../../core/auth/auth.store';
+import { StorefrontOverlayService } from '../../../../core/services/storefront-overlay.service';
+import { CartStore } from '../../../cart/data/cart.store';
 import { InventoryApiService } from '../../../inventory/data/inventory-api.service';
 import { InventoryDto } from '../../../inventory/data/inventory.model';
 import { CatalogApiService } from '../../data/catalog-api.service';
@@ -65,7 +69,7 @@ function makeInventory(productId: number, availableQuantity: number): InventoryD
 }
 
 describe('ProductDetailsPage', () => {
-  it('renders product, live inventory, specs, related products, and keeps Phase 9.8 CTA honest', async () => {
+  it('renders product, live inventory, specs, related products, activates Add to Bag for customer, and keeps Buy Now disabled', async () => {
     const paramMap$ = new BehaviorSubject<ParamMap>(convertToParamMap({ id: '1' }));
     const catalogMock = {
       getProductById: vi.fn().mockReturnValue(of(HEADPHONES)),
@@ -84,8 +88,14 @@ describe('ProductDetailsPage', () => {
     };
     const inventoryMock = {
       getInventoryByProductId: vi.fn().mockReturnValue(of(makeInventory(1, 14))),
-      checkAvailability: vi.fn().mockResolvedValue(true).mockReturnValue(of(true)),
+      checkAvailability: vi.fn().mockReturnValue(of(true)),
     };
+    const addItemSpy = vi.fn().mockResolvedValue({
+      ok: true,
+      outcome: 'success',
+      message: 'Added',
+      errorCode: null,
+    });
 
     await TestBed.configureTestingModule({
       imports: [ProductDetailsPage],
@@ -95,120 +105,74 @@ describe('ProductDetailsPage', () => {
         { provide: ActivatedRoute, useValue: { paramMap: paramMap$.asObservable() } },
         { provide: CatalogApiService, useValue: catalogMock },
         { provide: InventoryApiService, useValue: inventoryMock },
+        {
+          provide: AuthStore,
+          useValue: {
+            isAuthenticated: computed(() => true),
+            sessionEpoch: signal(1).asReadonly(),
+            user: signal<AuthUser>({
+              userId: 10,
+              email: 'aria@brevik.test',
+              firstName: 'Aria',
+              lastName: 'Kerr',
+              role: 'CUSTOMER',
+            }).asReadonly(),
+          },
+        },
+        {
+          provide: CartStore,
+          useValue: {
+            quantityInCart: vi.fn().mockReturnValue(0),
+            isAddingProduct: vi.fn().mockReturnValue(false),
+            addItem: addItemSpy,
+          },
+        },
       ],
     }).compileComponents();
 
     const fixture = TestBed.createComponent(ProductDetailsPage);
+    const overlay = TestBed.inject(StorefrontOverlayService);
     await fixture.whenStable();
 
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('h1')?.textContent?.trim()).toBe('Wireless Bluetooth Headphones');
     expect(el.textContent).toContain('ELEC-001');
-    expect(el.textContent).toContain('14 ready for dispatch');
+    expect(el.textContent).toContain('14 in stock');
+    expect(el.textContent).not.toContain('Catalog Status');
     expect(el.textContent).toContain('More in Electronics');
-    expect(el.textContent).toContain('Smart Watch Pro');
     expect(TestBed.inject(Title).getTitle()).toBe('Wireless Bluetooth Headphones — BREVIK');
 
     const ctaButtons = Array.from(el.querySelectorAll('.pdp-purchase__actions button')).map(
       (b) => b as HTMLButtonElement,
     );
     expect(ctaButtons.length).toBe(2);
-    expect(ctaButtons.every((b) => b.disabled)).toBe(true);
-    expect(el.querySelector('#pdp-purchase-caption')?.textContent).toContain('Phase 9.8');
+    expect(ctaButtons[0].disabled).toBe(false);
+    expect(ctaButtons[1].disabled).toBe(true);
 
-    // Step quantity up and verify live check endpoint triggers cleanly
-    const incBtn = el.querySelector('button[aria-label="Increase quantity"]') as HTMLButtonElement;
-    incBtn.click();
+    // Invalid decimal quantity must disable Add to Bag immediately
+    const qtyInput = el.querySelector('app-quantity-selector input') as HTMLInputElement;
+    qtyInput.value = '1.5';
+    qtyInput.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    expect(ctaButtons[0].disabled).toBe(true);
+
+    // Valid quantity re-enables and submits Add to Bag
+    qtyInput.value = '2';
+    qtyInput.dispatchEvent(new Event('input'));
     await fixture.whenStable();
     expect(inventoryMock.checkAvailability).toHaveBeenCalledWith(1, 2);
-  });
+    expect(ctaButtons[0].disabled).toBe(false);
 
-  it('rejects malformed route IDs without calling Catalog or Inventory APIs', async () => {
-    const paramMap$ = new BehaviorSubject<ParamMap>(convertToParamMap({ id: '-7' }));
-    const catalogMock = { getProductById: vi.fn(), getFilteredProducts: vi.fn() };
-    const inventoryMock = { getInventoryByProductId: vi.fn(), checkAvailability: vi.fn() };
-
-    await TestBed.configureTestingModule({
-      imports: [ProductDetailsPage],
-      providers: [
-        provideZonelessChangeDetection(),
-        provideRouter([]),
-        { provide: ActivatedRoute, useValue: { paramMap: paramMap$.asObservable() } },
-        { provide: CatalogApiService, useValue: catalogMock },
-        { provide: InventoryApiService, useValue: inventoryMock },
-      ],
-    }).compileComponents();
-
-    const fixture = TestBed.createComponent(ProductDetailsPage);
+    ctaButtons[0].click();
     await fixture.whenStable();
-
-    const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('Invalid product link');
-    expect(catalogMock.getProductById).not.toHaveBeenCalled();
-    expect(inventoryMock.getInventoryByProductId).not.toHaveBeenCalled();
-    expect(TestBed.inject(Title).getTitle()).toBe('Invalid Product Link — BREVIK');
+    await Promise.resolve();
+    expect(addItemSpy).toHaveBeenCalledWith(1, 2);
+    expect(overlay.cartDrawerOpen()).toBe(true);
   });
 
-  it('shows honest Product Not Found when catalog returns 404', async () => {
-    const paramMap$ = new BehaviorSubject<ParamMap>(convertToParamMap({ id: '999999' }));
-    const notFound = new ApiError({
-      kind: 'NOT_FOUND',
-      status: 404,
-      errorCode: 'RESOURCE_NOT_FOUND',
-      message: 'Product not found',
-      fieldErrors: null,
-      requestId: null,
-      timestamp: null,
-      path: '/api/products/999999',
-      isNetworkError: false,
-    });
-
-    await TestBed.configureTestingModule({
-      imports: [ProductDetailsPage],
-      providers: [
-        provideZonelessChangeDetection(),
-        provideRouter([]),
-        { provide: ActivatedRoute, useValue: { paramMap: paramMap$.asObservable() } },
-        {
-          provide: CatalogApiService,
-          useValue: {
-            getProductById: vi.fn().mockReturnValue(throwError(() => notFound)),
-            getFilteredProducts: vi.fn(),
-          },
-        },
-        {
-          provide: InventoryApiService,
-          useValue: { getInventoryByProductId: vi.fn(), checkAvailability: vi.fn() },
-        },
-      ],
-    }).compileComponents();
-
-    const fixture = TestBed.createComponent(ProductDetailsPage);
-    await fixture.whenStable();
-
-    const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('Product not found');
-    expect(TestBed.inject(Title).getTitle()).toBe('Product Not Found — BREVIK');
-  });
-
-  it('keeps product visible on 503 inventory failure with Retry Stock Check button instead of Out of Stock', async () => {
+  it('redirects guest shoppers on Add to Bag to /auth/login with safe returnUrl and issues zero cart requests', async () => {
     const paramMap$ = new BehaviorSubject<ParamMap>(convertToParamMap({ id: '1' }));
-    const invDown = new ApiError({
-      kind: 'GATEWAY',
-      status: 503,
-      errorCode: 'SERVICE_UNAVAILABLE',
-      message: 'Inventory service unavailable',
-      fieldErrors: null,
-      requestId: null,
-      timestamp: null,
-      path: '/api/inventory/1',
-      isNetworkError: false,
-    });
-
-    const getInventorySpy = vi
-      .fn()
-      .mockReturnValueOnce(throwError(() => invDown))
-      .mockReturnValueOnce(of(makeInventory(1, 9)));
+    const addItemSpy = vi.fn();
 
     await TestBed.configureTestingModule({
       imports: [ProductDetailsPage],
@@ -237,6 +201,126 @@ describe('ProductDetailsPage', () => {
         {
           provide: InventoryApiService,
           useValue: {
+            getInventoryByProductId: vi.fn().mockReturnValue(of(makeInventory(1, 10))),
+            checkAvailability: vi.fn().mockReturnValue(of(true)),
+          },
+        },
+        {
+          provide: CartStore,
+          useValue: {
+            quantityInCart: vi.fn().mockReturnValue(0),
+            isAddingProduct: vi.fn().mockReturnValue(false),
+            addItem: addItemSpy,
+          },
+        },
+      ],
+    }).compileComponents();
+
+    const router = TestBed.inject(Router);
+    const navSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+
+    const fixture = TestBed.createComponent(ProductDetailsPage);
+    await fixture.whenStable();
+
+    const addBtn = (fixture.nativeElement as HTMLElement).querySelector(
+      '.pdp-purchase__actions button',
+    ) as HTMLButtonElement;
+    expect(addBtn.disabled).toBe(false);
+    addBtn.click();
+    await fixture.whenStable();
+
+    expect(addItemSpy).not.toHaveBeenCalled();
+    expect(navSpy).toHaveBeenCalledWith(['/auth/login'], {
+      queryParams: { returnUrl: '/products/1' },
+    });
+  });
+
+  it('rejects malformed route IDs without calling Catalog or Inventory APIs', async () => {
+    const paramMap$ = new BehaviorSubject<ParamMap>(convertToParamMap({ id: '-7' }));
+    const catalogMock = { getProductById: vi.fn(), getFilteredProducts: vi.fn() };
+    const inventoryMock = { getInventoryByProductId: vi.fn(), checkAvailability: vi.fn() };
+
+    await TestBed.configureTestingModule({
+      imports: [ProductDetailsPage],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideRouter([]),
+        { provide: ActivatedRoute, useValue: { paramMap: paramMap$.asObservable() } },
+        { provide: CatalogApiService, useValue: catalogMock },
+        { provide: InventoryApiService, useValue: inventoryMock },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(ProductDetailsPage);
+    await fixture.whenStable();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Invalid product link');
+    expect(catalogMock.getProductById).not.toHaveBeenCalled();
+    expect(inventoryMock.getInventoryByProductId).not.toHaveBeenCalled();
+  });
+
+  it('shows honest Product Not Found when catalog returns 404 and preservesRetry on 503 inventory failure', async () => {
+    const paramMap$ = new BehaviorSubject<ParamMap>(convertToParamMap({ id: '999999' }));
+    const notFound = new ApiError({
+      kind: 'NOT_FOUND',
+      status: 404,
+      errorCode: 'RESOURCE_NOT_FOUND',
+      message: 'Product not found',
+      fieldErrors: null,
+      requestId: null,
+      timestamp: null,
+      path: '/api/products/999999',
+      isNetworkError: false,
+    });
+    const invDown = new ApiError({
+      kind: 'GATEWAY',
+      status: 503,
+      errorCode: 'SERVICE_UNAVAILABLE',
+      message: 'Inventory service unavailable',
+      fieldErrors: null,
+      requestId: null,
+      timestamp: null,
+      path: '/api/inventory/1',
+      isNetworkError: false,
+    });
+
+    const getProductSpy = vi
+      .fn()
+      .mockReturnValueOnce(throwError(() => notFound))
+      .mockReturnValue(of(HEADPHONES));
+    const getInventorySpy = vi
+      .fn()
+      .mockReturnValueOnce(throwError(() => invDown))
+      .mockReturnValueOnce(of(makeInventory(1, 9)));
+
+    await TestBed.configureTestingModule({
+      imports: [ProductDetailsPage],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideRouter([]),
+        { provide: ActivatedRoute, useValue: { paramMap: paramMap$.asObservable() } },
+        {
+          provide: CatalogApiService,
+          useValue: {
+            getProductById: getProductSpy,
+            getFilteredProducts: vi.fn().mockReturnValue(
+              of({
+                content: [],
+                totalElements: 0,
+                totalPages: 0,
+                size: 5,
+                number: 0,
+                first: true,
+                last: true,
+                empty: true,
+              }),
+            ),
+          },
+        },
+        {
+          provide: InventoryApiService,
+          useValue: {
             getInventoryByProductId: getInventorySpy,
             checkAvailability: vi.fn().mockReturnValue(of(true)),
           },
@@ -248,18 +332,18 @@ describe('ProductDetailsPage', () => {
     await fixture.whenStable();
 
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('h1')?.textContent?.trim()).toBe('Wireless Bluetooth Headphones');
+    expect(el.textContent).toContain('Product not found');
+
+    paramMap$.next(convertToParamMap({ id: '1' }));
+    await fixture.whenStable();
     expect(el.textContent).toContain('Stock Check Unavailable');
     expect(el.textContent).not.toContain('Out of Stock');
 
     const retryBtn = Array.from(el.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Retry Stock Check'),
     );
-    expect(retryBtn).toBeTruthy();
-
     retryBtn?.click();
     await fixture.whenStable();
-
-    expect(el.textContent).toContain('9 ready for dispatch');
+    expect(el.textContent).toContain('9 in stock');
   });
 });

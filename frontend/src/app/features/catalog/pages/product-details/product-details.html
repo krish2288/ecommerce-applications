@@ -85,13 +85,20 @@
           </div>
 
           <p class="pdp-info__shipping text-secondary">
-            Free standard shipping on orders $100+ across all categories.
+            Complimentary standard shipping on orders $100+ ($9.99 under $100).
           </p>
 
           <app-product-availability
             [summary]="store.availabilitySummary()"
             (retryCheck)="store.retryInventory()"
           />
+
+          @if (existingBagQuantity() > 0) {
+            <p class="pdp-info__bag-note text-secondary tabular-nums">
+              Currently <strong>{{ existingBagQuantity() }}</strong> in your
+              <a class="pdp-specs__link" routerLink="/cart">shopping bag</a>.
+            </p>
+          }
 
           @if (product.description) {
             <p class="pdp-info__description">{{ product.description }}</p>
@@ -101,8 +108,8 @@
             <app-quantity-selector
               [quantity]="store.quantity()"
               [min]="1"
-              [max]="store.availabilitySummary().availableQuantity"
-              [disabled]="!store.availabilitySummary().canAdjustQuantity"
+              [max]="selectorMaxQuantity()"
+              [disabled]="!canAdjustQuantity()"
               (quantityChange)="store.selectQuantity($event)"
               (validationError)="store.setQuantityValidationError($event)"
             />
@@ -112,12 +119,14 @@
                 variant="primary"
                 size="md"
                 [fullWidth]="true"
-                [disabled]="true"
+                [loading]="isAddingToBag()"
+                [disabled]="addToBagButtonDisabled()"
                 [ariaLabel]="
-                  store.availabilitySummary().canPurchase
-                    ? 'Add to Bag (activates in Phase 9.8)'
-                    : 'Add to Bag unavailable'
+                  isAddingToBag()
+                    ? 'Adding to shopping bag'
+                    : 'Add ' + product.name + ' to shopping bag'
                 "
+                (pressed)="handleAddToBag()"
               >
                 Add to Bag
               </app-button>
@@ -127,11 +136,7 @@
                 size="md"
                 [fullWidth]="true"
                 [disabled]="true"
-                [ariaLabel]="
-                  store.availabilitySummary().canPurchase
-                    ? 'Buy Now (activates in Phase 9.8)'
-                    : 'Buy Now unavailable'
-                "
+                ariaLabel="Buy Now direct checkout unavailable until Phase 9.8.2"
               >
                 Buy Now
               </app-button>
@@ -143,7 +148,7 @@
           </div>
 
           <section class="pdp-specs-section" aria-labelledby="pdp-specs-heading">
-            <h2 id="pdp-specs-heading" class="visually-hidden">Catalog details</h2>
+            <h2 id="pdp-specs-heading" class="visually-hidden">Product specifications</h2>
             <dl class="pdp-specs">
               <div class="pdp-specs__row">
                 <dt>SKU</dt>
@@ -169,13 +174,9 @@
                 <dt>Brand</dt>
                 <dd>{{ product.brand || 'Unbranded' }}</dd>
               </div>
-              <div class="pdp-specs__row">
-                <dt>Catalog Status</dt>
-                <dd>{{ formattedStatus() }}</dd>
-              </div>
               @if (formattedRating(); as specRating) {
                 <div class="pdp-specs__row">
-                  <dt>Catalog Rating</dt>
+                  <dt>Customer Rating</dt>
                   <dd class="tabular-nums">{{ specRating }} / 5.0</dd>
                 </div>
               }
@@ -202,7 +203,7 @@
     <div
       class="pdp-sticky-bar"
       role="region"
-      aria-label="Quick availability summary"
+      aria-label="Quick purchase action"
     >
       <div class="pdp-sticky-bar__summary">
         <app-price-display
@@ -219,8 +220,10 @@
       <app-button
         variant="primary"
         size="md"
-        [disabled]="true"
-        ariaLabel="Purchase controls activate in Phase 9.8"
+        [loading]="isAddingToBag()"
+        [disabled]="stickyActionDisabled()"
+        [ariaLabel]="stickyButtonLabel() + ' for ' + stickyProduct.name"
+        (pressed)="handleStickyAction()"
       >
         {{ stickyButtonLabel() }}
       </app-button>

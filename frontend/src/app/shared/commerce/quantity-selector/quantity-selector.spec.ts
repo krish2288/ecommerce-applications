@@ -113,4 +113,36 @@ describe('QuantitySelector', () => {
     expect(incBtn.disabled).toBe(true);
     expect(inputEl.disabled).toBe(true);
   });
+
+  it('holds manual edits in explicit mode until Enter or Update click without committing intermediate keystrokes', async () => {
+    TestBed.configureTestingModule({
+      imports: [QuantitySelector],
+      providers: [provideZonelessChangeDetection()],
+    });
+
+    const fixture = TestBed.createComponent(QuantitySelector);
+    fixture.componentRef.setInput('quantity', 2);
+    fixture.componentRef.setInput('max', 20);
+    fixture.componentRef.setInput('commitMode', 'explicit');
+
+    const qtySpy = vi.fn();
+    fixture.componentInstance.quantityChange.subscribe(qtySpy);
+    await fixture.whenStable();
+
+    const inputEl = fixture.debugElement.query(By.css('input')).nativeElement as HTMLInputElement;
+    inputEl.value = '5';
+    inputEl.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+
+    expect(qtySpy).not.toHaveBeenCalled();
+
+    const updateBtn = (fixture.nativeElement as HTMLElement).querySelector(
+      '.qty-selector__apply',
+    ) as HTMLButtonElement;
+    expect(updateBtn).toBeTruthy();
+
+    updateBtn.click();
+    await fixture.whenStable();
+    expect(qtySpy).toHaveBeenCalledWith(5);
+  });
 });

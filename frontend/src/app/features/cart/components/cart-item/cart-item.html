@@ -1,0 +1,68 @@
+<article class="cart-item surface-card" [class.cart-item--drawer]="mode() === 'drawer'">
+  <a
+    class="cart-item__media-link"
+    [routerLink]="['/products', item().productId]"
+    [attr.aria-label]="'View ' + item().productName"
+    (click)="productNavigated.emit()"
+  >
+    <app-product-image
+      [src]="media().src"
+      [alt]="item().productName"
+      aspectRatio="4 / 3"
+    />
+  </a>
+
+  <div class="cart-item__body">
+    <div class="cart-item__top">
+      <div class="cart-item__identity">
+        <a
+          class="cart-item__title-link"
+          [routerLink]="['/products', item().productId]"
+          (click)="productNavigated.emit()"
+        >
+          {{ item().productName }}
+        </a>
+
+        @if (item().productSku; as sku) {
+          <p class="cart-item__sku text-muted tabular-nums">SKU: {{ sku }}</p>
+        }
+
+        <p class="cart-item__unit-price text-secondary tabular-nums">
+          Unit: {{ item().unitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </p>
+      </div>
+
+      <div class="cart-item__line-total">
+        <span class="cart-item__subtotal tabular-nums">
+          {{ item().subtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </span>
+        <span class="cart-item__breakdown text-muted tabular-nums">
+          {{ item().quantity }} × {{ item().unitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </span>
+      </div>
+    </div>
+
+    <div class="cart-item__controls">
+      <app-quantity-selector
+        [quantity]="item().quantity"
+        [min]="1"
+        [max]="maxQuantity"
+        [showMaxHint]="false"
+        [busy]="busy()"
+        commitMode="explicit"
+        label="Qty"
+        (quantityChange)="onQuantityChange($event)"
+      />
+
+      <app-button
+        variant="ghost"
+        size="md"
+        [disabled]="busy()"
+        [ariaLabel]="removeLabel()"
+        (pressed)="onRemove()"
+      >
+        Remove
+      </app-button>
+    </div>
+  </div>
+</article>

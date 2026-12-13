@@ -2,38 +2,56 @@ import { CurrencyPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { AuthStore } from '../../../core/auth/auth.store';
-import { CartPreviewStore } from '../../../features/cart/data/cart-preview.store';
+import { CartItemRow } from '../../../features/cart/components/cart-item/cart-item';
+import { CartActionsService } from '../../../features/cart/data/cart-actions.service';
+import { CartItemDto, FREE_SHIPPING_THRESHOLD, STANDARD_SHIPPING_FEE } from '../../../features/cart/data/cart.model';
+import { CartStore } from '../../../features/cart/data/cart.store';
+import { Button } from '../../../shared/ui/button/button';
 import { Drawer } from '../../../shared/ui/drawer/drawer';
 import { EmptyState } from '../../../shared/ui/empty-state/empty-state';
 import { ErrorState } from '../../../shared/ui/error-state/error-state';
-import { Icon } from '../../../shared/ui/icon/icon';
 import { Skeleton } from '../../../shared/ui/skeleton/skeleton';
 
 @Component({
   selector: 'app-cart-drawer',
   standalone: true,
-  imports: [CurrencyPipe, RouterLink, Drawer, EmptyState, ErrorState, Icon, Skeleton],
+  imports: [
+    CurrencyPipe,
+    RouterLink,
+    Drawer,
+    Button,
+    EmptyState,
+    ErrorState,
+    Skeleton,
+    CartItemRow,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './cart-drawer.html',
   styleUrl: './cart-drawer.scss',
 })
 export class CartDrawer {
   protected readonly authStore = inject(AuthStore);
-  protected readonly cartStore = inject(CartPreviewStore);
+  protected readonly cartStore = inject(CartStore);
+  private readonly cartActions = inject(CartActionsService);
   private readonly router = inject(Router);
 
   readonly open = input<boolean>(false);
   readonly openChange = output<boolean>();
 
   protected readonly skeletonPlaceholders = [1, 2, 3] as const;
+  protected readonly freeShippingThreshold = FREE_SHIPPING_THRESHOLD;
+  protected readonly standardShippingFee = STANDARD_SHIPPING_FEE;
 
   protected readonly drawerDescription = computed(() => {
     if (!this.authStore.isAuthenticated()) {
       return 'Sign in to inspect your server-synchronized shopping bag.';
     }
+    if (this.cartStore.hasError()) {
+      return 'Shopping bag status requires attention.';
+    }
     const count = this.cartStore.totalItems();
     if (count === null) {
-      return 'Read-only preview of your current shopping bag.';
+      return 'Loading your saved shopping bag.';
     }
     return count === 1 ? '1 item in your shopping bag.' : `${count} items in your shopping bag.`;
   });
@@ -49,5 +67,16 @@ export class CartDrawer {
 
   protected retryLoad(): void {
     this.cartStore.refresh();
+  }
+
+  protected onQuantityCommit(event: {
+    readonly item: CartItemDto;
+    readonly quantity: number;
+  }): void {
+    void this.cartActions.updateItemQuantity(event.item, event.quantity);
+  }
+
+  protected onRemoveItem(item: CartItemDto): void {
+    void this.cartActions.removeItem(item);
   }
 }

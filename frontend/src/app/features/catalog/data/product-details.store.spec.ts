@@ -118,7 +118,7 @@ describe('ProductDetailsStore', () => {
     expect(store.productStatus()).toBe('loaded');
     expect(store.product()?.name).toBe('Wireless Bluetooth Headphones');
     expect(store.availabilitySummary().kind).toBe('in-stock');
-    expect(store.availabilitySummary().lowStock).toBe(true);
+    expect(store.availabilitySummary().headline).toContain('Only 4 remaining');
     expect(store.availabilitySummary().canPurchase).toBe(true);
     expect(store.relatedProducts().map((p) => p.id)).toEqual([2]);
 

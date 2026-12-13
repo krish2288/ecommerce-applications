@@ -1,0 +1,47 @@
+<aside class="cart-summary surface-card" aria-labelledby="cart-summary-heading">
+  <h2 id="cart-summary-heading" class="cart-summary__title">Order Summary</h2>
+  <p class="cart-summary__subtitle text-secondary">
+    Authoritative items subtotal from your saved bag.
+  </p>
+
+  <dl class="cart-summary__rows">
+    <div class="cart-summary__row">
+      <dt>Items Subtotal ({{ totalItems() }})</dt>
+      <dd class="tabular-nums">{{ subtotal() | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+    </div>
+
+    <div class="cart-summary__row">
+      <dt>Standard Shipping</dt>
+      <dd class="tabular-nums">
+        @if (qualifiesFreeShipping()) {
+          <span class="cart-summary__free">Complimentary ($0.00)</span>
+        } @else {
+          <span>{{ standardShippingFee | currency: 'USD' : 'symbol' : '1.2-2' }}</span>
+        }
+      </dd>
+    </div>
+  </dl>
+
+  <p class="cart-summary__policy text-secondary tabular-nums">
+    Complimentary standard shipping applies to orders of
+    {{ freeShippingThreshold | currency: 'USD' : 'symbol' : '1.0-0' }}+ (otherwise
+    {{ standardShippingFee | currency: 'USD' : 'symbol' : '1.2-2' }}). Shipping and applicable
+    taxes are finalized during checkout.
+  </p>
+
+  <div class="cart-summary__cta">
+    <app-button
+      variant="primary"
+      size="md"
+      [fullWidth]="true"
+      [disabled]="true"
+      ariaLabel="Proceed to Checkout (activates in Phase 9.8.2)"
+    >
+      Proceed to Checkout
+    </app-button>
+
+    <p class="cart-summary__cta-note text-muted">
+      Checkout opens in Phase 9.8.2. Bag items remain saved to your account.
+    </p>
+  </div>
+</aside>
