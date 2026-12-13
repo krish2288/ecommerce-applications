@@ -1,0 +1,118 @@
+@use '../../../../styles/abstracts/mixins' as mx;
+
+.qty-selector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.qty-selector__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.qty-selector__label {
+  font-size: var(--fs-label);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.qty-selector__limit {
+  font-size: var(--fs-label);
+}
+
+.qty-selector__controls {
+  display: inline-flex;
+  align-items: stretch;
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  overflow: hidden;
+  transition: border-color var(--dur-fast) var(--ease-standard);
+
+  &:focus-within {
+    border-color: var(--border-focus);
+    box-shadow: 0 0 0 1px var(--border-focus);
+  }
+
+  &--error {
+    border-color: var(--status-error);
+
+    &:focus-within {
+      border-color: var(--status-error);
+      box-shadow: 0 0 0 1px var(--status-error);
+    }
+  }
+}
+
+.qty-selector__step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-standard);
+
+  &:hover:not(:disabled) {
+    background-color: var(--bg-stone);
+  }
+
+  &:focus-visible {
+    @include mx.focus-ring(-2px);
+  }
+
+  &:disabled {
+    color: var(--status-disabled-text);
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+}
+
+.qty-selector__input {
+  width: 56px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--sp-1);
+  border: 0;
+  border-inline: 1px solid var(--border-default);
+  background-color: transparent;
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  text-align: center;
+  color: var(--text-primary);
+
+  &:focus {
+    outline: none;
+  }
+
+  &:disabled {
+    color: var(--status-disabled-text);
+    cursor: not-allowed;
+  }
+}
+
+.qty-selector--disabled {
+  .qty-selector__controls {
+    background-color: var(--status-disabled-bg);
+    border-color: var(--status-disabled-border);
+  }
+}
+
+.qty-selector__error {
+  margin: 0;
+  font-size: var(--fs-label);
+  line-height: 1.4;
+  color: var(--status-error);
+}

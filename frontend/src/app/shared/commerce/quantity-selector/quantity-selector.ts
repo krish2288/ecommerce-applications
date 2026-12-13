@@ -1,0 +1,161 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  input,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
+import { Icon } from '../../ui/icon/icon';
+import { createControlId } from '../../ui/internal/form-control-state';
+
+const WHOLE_NUMBER_PATTERN = /^\d+$/;
+
+@Component({
+  selector: 'app-quantity-selector',
+  standalone: true,
+  imports: [Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './quantity-selector.html',
+  styleUrl: './quantity-selector.scss',
+})
+export class QuantitySelector {
+  readonly quantity = input<number>(1);
+  readonly min = input<number>(1);
+  readonly max = input<number | null>(null);
+  readonly disabled = input<boolean>(false);
+  readonly label = input<string>('Quantity');
+  readonly externalError = input<string | null>(null);
+
+  readonly quantityChange = output<number>();
+  readonly validationError = output<string | null>();
+
+  readonly inputId = createControlId('brevik-qty');
+  readonly errorId = `${this.inputId}-error`;
+  readonly hintId = `${this.inputId}-hint`;
+
+  protected readonly draftText = signal('1');
+  protected readonly localError = signal<string | null>(null);
+
+  protected readonly visibleError = computed(
+    () => this.localError() ?? this.externalError(),
+  );
+
+  protected readonly canDecrement = computed(() => {
+    if (this.disabled()) {
+      return false;
+    }
+    return this.quantity() > this.min();
+  });
+
+  protected readonly canIncrement = computed(() => {
+    if (this.disabled()) {
+      return false;
+    }
+    const maxVal = this.max();
+    return maxVal === null || this.quantity() < maxVal;
+  });
+
+  protected readonly describedBy = computed(() => {
+    const ids: string[] = [];
+    if (this.max() !== null) {
+      ids.push(this.hintId);
+    }
+    if (this.visibleError()) {
+      ids.push(this.errorId);
+    }
+    return ids.length > 0 ? ids.join(' ') : null;
+  });
+
+  constructor() {
+    effect(() => {
+      const next = this.quantity();
+      untracked(() => {
+        if (!this.localError()) {
+          this.draftText.set(String(next));
+        }
+      });
+    });
+  }
+
+  protected decrement(): void {
+    if (!this.canDecrement()) {
+      return;
+    }
+    const minVal = this.min();
+    const maxVal = this.max();
+    const base = Math.min(maxVal ?? Infinity, this.quantity() - 1);
+    const next = Math.max(minVal, base);
+    this.commitValid(next);
+  }
+
+  protected increment(): void {
+    if (!this.canIncrement()) {
+      return;
+    }
+    const maxVal = this.max();
+    const rawNext = this.quantity() + 1;
+    const next = maxVal !== null ? Math.min(maxVal, rawNext) : rawNext;
+    this.commitValid(next);
+  }
+
+  protected onRawInput(event: Event): void {
+    if (this.disabled()) {
+      return;
+    }
+    const value = (event.target as HTMLInputElement).value;
+    this.draftText.set(value);
+    const trimmed = value.trim();
+
+    if (trimmed === '') {
+      this.setValidationMessage(`Enter a quantity of at least ${this.min()}.`);
+      return;
+    }
+
+    if (!WHOLE_NUMBER_PATTERN.test(trimmed)) {
+      this.setValidationMessage('Quantity must be a whole number (no decimals or letters).');
+      return;
+    }
+
+    const parsed = Number(trimmed);
+    if (!Number.isSafeInteger(parsed)) {
+      this.setValidationMessage('Entered quantity is too large.');
+      return;
+    }
+
+    if (parsed < this.min()) {
+      this.setValidationMessage(`Minimum order quantity is ${this.min()}.`);
+      return;
+    }
+
+    const maxVal = this.max();
+    this.localError.set(null);
+    this.validationError.emit(null);
+    if (parsed !== this.quantity() || (maxVal !== null && parsed > maxVal)) {
+      this.quantityChange.emit(parsed);
+    }
+  }
+
+  protected onInputBlur(): void {
+    if (this.disabled()) {
+      return;
+    }
+    if (this.draftText().trim() === '') {
+      this.setValidationMessage(`Enter a quantity of at least ${this.min()}.`);
+    }
+  }
+
+  private commitValid(next: number): void {
+    this.localError.set(null);
+    this.draftText.set(String(next));
+    this.validationError.emit(null);
+    this.quantityChange.emit(next);
+  }
+
+  private setValidationMessage(message: string): void {
+    this.localError.set(message);
+    this.validationError.emit(message);
+  }
+}

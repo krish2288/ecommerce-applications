@@ -80,18 +80,11 @@ export const routes: Routes = [
       },
       {
         path: 'products/:id',
-        loadComponent: loadRouteStatus,
+        loadComponent: () =>
+          import('./features/catalog/pages/product-details/product-details').then(
+            (m) => m.ProductDetailsPage,
+          ),
         title: 'Product Details — BREVIK',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'PRODUCT DETAILS',
-          title: 'Product Detail Page',
-          description:
-            'Full product specifications, inventory status, and add-to-bag actions are scheduled for Phase 9.7.',
-          scheduledPhase: 'Phase 9.7',
-          primaryActionLabel: 'Return to Storefront Home',
-          primaryActionRoute: '/',
-        } satisfies RouteStatusData,
       },
       {
         path: 'catalog',

@@ -1,0 +1,46 @@
+export type InventoryStockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
+
+export interface InventoryDto {
+  readonly id: number;
+  readonly productId: number;
+  readonly sku: string;
+  readonly availableQuantity: number;
+  readonly reservedQuantity: number;
+  readonly reorderLevel: number;
+  readonly warehouseLocation: string | null;
+  readonly stockStatus: InventoryStockStatus;
+  readonly updatedAt: string | null;
+}
+
+export type InventoryLoadStatus =
+  | 'idle'
+  | 'loading'
+  | 'loaded'
+  | 'not-found'
+  | 'error';
+
+export type AvailabilityCheckStatus =
+  | 'idle'
+  | 'checking'
+  | 'verified'
+  | 'error';
+
+export type PdpAvailabilityKind =
+  | 'checking'
+  | 'in-stock'
+  | 'out-of-stock'
+  | 'insufficient-quantity'
+  | 'inventory-unavailable'
+  | 'service-unavailable'
+  | 'product-unavailable';
+
+export interface PdpAvailabilitySummary {
+  readonly kind: PdpAvailabilityKind;
+  readonly badgeLabel: string;
+  readonly headline: string;
+  readonly detail: string;
+  readonly canPurchase: boolean;
+  readonly canAdjustQuantity: boolean;
+  readonly availableQuantity: number | null;
+  readonly lowStock: boolean;
+}

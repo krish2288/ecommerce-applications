@@ -1,0 +1,47 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.pdp-related {
+  padding-top: var(--sp-10);
+  margin-top: var(--sp-10);
+  border-top: 1px solid var(--border-default);
+}
+
+.pdp-related__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-6);
+}
+
+.pdp-related__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-section-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-section-title);
+  letter-spacing: var(--ls-section-title);
+  color: var(--text-primary);
+}
+
+.pdp-related__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: var(--sp-2);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  border-radius: var(--radius-sm);
+
+  &:hover {
+    color: var(--accent-bronze);
+  }
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+}

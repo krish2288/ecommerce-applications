@@ -59,6 +59,50 @@ describe('App', () => {
                   timestamp: '',
                 });
               }
+              if (endpoint === '/products/5') {
+                return of({
+                  success: true,
+                  message: 'OK',
+                  data: {
+                    id: 5,
+                    sku: 'ELEC-005',
+                    name: 'Mechanical Gaming Keyboard',
+                    description: 'RGB backlit mechanical keyboard with tactile switches',
+                    categoryId: 1,
+                    categoryName: 'Electronics',
+                    brand: 'GamePro',
+                    price: 89.99,
+                    discountPercentage: 20,
+                    finalPrice: 71.99,
+                    imageUrl: null,
+                    rating: 4.6,
+                    status: 'ACTIVE',
+                    createdAt: '2026-01-10T00:00:00Z',
+                  },
+                  timestamp: '',
+                });
+              }
+              if (endpoint === '/inventory/5') {
+                return of({
+                  success: true,
+                  message: 'OK',
+                  data: {
+                    id: 5,
+                    productId: 5,
+                    sku: 'ELEC-005',
+                    availableQuantity: 12,
+                    reservedQuantity: 0,
+                    reorderLevel: 5,
+                    warehouseLocation: 'WH-01',
+                    stockStatus: 'IN_STOCK',
+                    updatedAt: '2026-04-12T00:00:00Z',
+                  },
+                  timestamp: '',
+                });
+              }
+              if (endpoint === '/inventory/check/5') {
+                return of({ success: true, message: 'OK', data: true, timestamp: '' });
+              }
               if (
                 endpoint === '/products' ||
                 endpoint === '/products/filter' ||
@@ -111,12 +155,12 @@ describe('App', () => {
     expect(compiled.querySelector('app-home-page')).toBeTruthy();
     expect(compiled.querySelector('h1')?.textContent?.trim()).toBe('Beyond the Ordinary Everyday');
 
-    // Canonical /products/:id renders honest upcoming RouteStatus inside StorefrontLayout
+    // Canonical /products/:id renders lazy ProductDetailsPage inside StorefrontLayout
     await router.navigateByUrl('/products/5');
     await fixture.whenStable();
     expect(router.url).toBe('/products/5');
     expect(compiled.querySelector('app-storefront-layout')).toBeTruthy();
-    expect(compiled.querySelector('app-route-status')).toBeTruthy();
+    expect(compiled.querySelector('app-product-details-page')).toBeTruthy();
 
     // Anonymous /account/profile redirects to /auth/login?returnUrl=%2Faccount%2Fprofile
     await router.navigateByUrl('/account/profile');

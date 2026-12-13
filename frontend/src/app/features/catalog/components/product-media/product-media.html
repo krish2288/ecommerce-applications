@@ -1,0 +1,28 @@
+<div class="pdp-media surface-card">
+  <app-product-image
+    [src]="media().src"
+    [alt]="product().name"
+    aspectRatio="4 / 3"
+    loading="eager"
+    fetchPriority="high"
+  />
+
+  @if (hasDiscount()) {
+    <span class="pdp-media__discount tabular-nums">{{ discountLabel() }}</span>
+  }
+
+  <button
+    type="button"
+    class="pdp-media__zoom"
+    aria-label="Inspect full-size product image"
+    (click)="openZoom()"
+  >
+    <app-icon name="search" size="sm" />
+  </button>
+
+  @if (media().isFallback) {
+    <p class="pdp-media__caption text-muted">
+      Studio photography pending — placeholder shown
+    </p>
+  }
+</div>

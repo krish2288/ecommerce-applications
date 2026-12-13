@@ -1,0 +1,27 @@
+<section
+  class="pdp-availability"
+  [class]="toneClass()"
+  aria-live="polite"
+  aria-label="Live inventory availability"
+>
+  <div class="pdp-availability__header">
+    @if (summary().kind === 'checking') {
+      <app-spinner size="sm" label="Checking stock" />
+    } @else {
+      <span class="pdp-availability__dot" aria-hidden="true"></span>
+    }
+
+    <span class="pdp-availability__badge">{{ summary().badgeLabel }}</span>
+    <span class="pdp-availability__headline tabular-nums">{{ summary().headline }}</span>
+  </div>
+
+  <p class="pdp-availability__detail text-secondary">{{ summary().detail }}</p>
+
+  @if (summary().kind === 'service-unavailable') {
+    <div class="pdp-availability__actions">
+      <app-button variant="outline" size="md" (pressed)="retryCheck.emit()">
+        Retry Stock Check
+      </app-button>
+    </div>
+  }
+</section>

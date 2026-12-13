@@ -1,0 +1,26 @@
+<section class="pdp-related" aria-labelledby="pdp-related-heading">
+  <div class="pdp-related__header">
+    <h2 id="pdp-related-heading" class="pdp-related__title">{{ headingText() }}</h2>
+
+    <a
+      class="pdp-related__link"
+      [routerLink]="['/catalog']"
+      [queryParams]="{ categoryId: categoryId() }"
+    >
+      {{ viewAllLabel() }}
+    </a>
+  </div>
+
+  <app-product-grid
+    [products]="products()"
+    [status]="gridStatus()"
+    [errorMessage]="errorMessage()"
+    [desktopColumns]="4"
+    [skeletonCount]="4"
+    emptyTitle="No other items in this category yet"
+    emptyDescription="Explore the full BREVIK catalog to discover more curated items."
+    emptyActionLabel="Browse All Products"
+    (retry)="retry.emit()"
+    (emptyAction)="browseAll.emit()"
+  />
+</section>

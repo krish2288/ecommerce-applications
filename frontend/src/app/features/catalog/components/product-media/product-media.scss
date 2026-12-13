@@ -1,0 +1,64 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.pdp-media {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-stone);
+  border: 1px solid var(--border-default);
+}
+
+.pdp-media__discount {
+  position: absolute;
+  top: var(--sp-4);
+  left: var(--sp-4);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--accent-bronze-light);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  color: var(--accent-bronze);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-semibold);
+}
+
+.pdp-media__zoom {
+  position: absolute;
+  top: var(--sp-4);
+  right: var(--sp-4);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background-color: rgba(255, 255, 255, 0.94);
+  color: var(--text-primary);
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
+
+  &:hover {
+    background-color: var(--bg-surface);
+    border-color: var(--border-control);
+  }
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+}
+
+.pdp-media__caption {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-4);
+  border-top: 1px solid var(--border-default);
+  background-color: var(--bg-surface);
+  font-size: var(--fs-label);
+}
