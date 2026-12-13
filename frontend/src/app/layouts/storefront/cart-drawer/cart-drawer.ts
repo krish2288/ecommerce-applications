@@ -42,6 +42,16 @@ export class CartDrawer {
   protected readonly freeShippingThreshold = FREE_SHIPPING_THRESHOLD;
   protected readonly standardShippingFee = STANDARD_SHIPPING_FEE;
 
+  protected readonly canProceedToCheckout = computed(
+    () =>
+      this.authStore.isAuthenticated() &&
+      this.cartStore.status() === 'loaded' &&
+      !this.cartStore.hasError() &&
+      !this.cartStore.isMutating() &&
+      !this.cartStore.isUncertain() &&
+      this.cartStore.items().length > 0,
+  );
+
   protected readonly drawerDescription = computed(() => {
     if (!this.authStore.isAuthenticated()) {
       return 'Sign in to inspect your server-synchronized shopping bag.';
@@ -67,6 +77,14 @@ export class CartDrawer {
 
   protected retryLoad(): void {
     this.cartStore.refresh();
+  }
+
+  protected proceedToCheckout(): void {
+    if (!this.canProceedToCheckout()) {
+      return;
+    }
+    this.closeDrawer();
+    void this.router.navigate(['/checkout']);
   }
 
   protected onQuantityCommit(event: {

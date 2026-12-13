@@ -1,0 +1,110 @@
+@use '../../../styles/abstracts/mixins' as mx;
+
+.checkout-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-canvas);
+}
+
+.checkout-announcement {
+  padding: var(--sp-2) var(--sp-4);
+  background-color: var(--bg-obsidian);
+  color: var(--text-inverse);
+  font-size: var(--fs-label);
+  text-align: center;
+}
+
+.checkout-header {
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.checkout-header__inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: 64px;
+  padding-block: var(--sp-2);
+}
+
+.checkout-header__brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+}
+
+.checkout-header__right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.checkout-header__user {
+  display: none;
+  font-size: var(--fs-label);
+
+  @include mx.respond-above('md') {
+    display: inline;
+  }
+}
+
+.checkout-header__bag-link,
+.checkout-footer__link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 44px;
+  padding-inline: var(--sp-2);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+  color: var(--text-primary);
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+
+  &:hover {
+    color: var(--accent-bronze);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+}
+
+.checkout-main {
+  flex: 1;
+
+  &:focus {
+    outline: none;
+  }
+}
+
+.checkout-footer {
+  border-top: 1px solid var(--border-default);
+  background-color: var(--bg-surface);
+  padding-block: var(--sp-4);
+}
+
+.checkout-footer__inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.checkout-footer__text {
+  margin: 0;
+  font-size: var(--fs-label);
+}

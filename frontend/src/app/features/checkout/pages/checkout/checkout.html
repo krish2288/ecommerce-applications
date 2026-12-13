@@ -1,0 +1,121 @@
+<div class="checkout-page">
+  <div class="container">
+    <div class="checkout-page__topbar">
+      @if (store.isBuyNow() && buyNowProductId()) {
+        <a class="checkout-page__return" [routerLink]="['/products', buyNowProductId()]">
+          <app-icon name="chevron-left" size="xs" />
+          <span>Return to Product</span>
+        </a>
+      } @else {
+        <a class="checkout-page__return" routerLink="/cart">
+          <app-icon name="chevron-left" size="xs" />
+          <span>Return to Shopping Bag</span>
+        </a>
+      }
+
+      <app-checkout-progress />
+    </div>
+
+    <header class="checkout-page__header">
+      <h1 tabindex="-1" class="checkout-page__title">
+        {{ store.isBuyNow() ? 'Direct Purchase Checkout' : 'Checkout & Order Review' }}
+      </h1>
+      <p class="checkout-page__subtitle text-secondary">
+        Complete required shipping address fields and review live product prices and stock availability.
+      </p>
+    </header>
+
+    @if (store.status() === 'loading' || store.status() === 'idle') {
+      <section class="checkout-page__skeleton" aria-busy="true" aria-label="Preparing checkout">
+        <div class="checkout-page__skeleton-col surface-card">
+          <app-skeleton width="42%" height="24px" />
+          <app-skeleton width="100%" height="44px" />
+          <app-skeleton width="100%" height="44px" />
+          <app-skeleton width="100%" height="44px" />
+        </div>
+        <div class="checkout-page__skeleton-col surface-card">
+          <app-skeleton width="58%" height="24px" />
+          <app-skeleton width="100%" height="24px" />
+          <app-skeleton width="100%" height="44px" />
+        </div>
+      </section>
+    } @else if (store.status() === 'invalid-route') {
+      <app-empty-state
+        icon="alert"
+        title="Invalid checkout link"
+        [description]="store.statusMessage() ?? 'Checkout link parameters are incomplete or invalid.'"
+        actionLabel="View Shopping Bag"
+        (actionClick)="goToBag()"
+      >
+        <div class="checkout-page__state-links">
+          <a class="checkout-page__state-link" routerLink="/catalog">Browse Catalog</a>
+        </div>
+      </app-empty-state>
+    } @else if (store.status() === 'empty-cart') {
+      <app-empty-state
+        icon="cart"
+        title="Your shopping bag is empty"
+        description="Add items to your shopping bag before starting checkout."
+        actionLabel="Browse Catalog"
+        (actionClick)="goToCatalog()"
+      >
+        <div class="checkout-page__state-links">
+          <a class="checkout-page__state-link" routerLink="/cart">Return to Shopping Bag</a>
+        </div>
+      </app-empty-state>
+    } @else if (store.status() === 'error') {
+      <app-error-state
+        title="Unable to prepare checkout"
+        [message]="store.statusMessage() ?? 'Please verify your connection and retry.'"
+        retryLabel="Retry Checkout Check"
+        (retry)="store.revalidate()"
+      />
+    } @else if (store.status() === 'ready') {
+      @if (store.cartNeedsRevalidation()) {
+        <div class="checkout-page__drift" role="alert">
+          <p class="checkout-page__drift-text">
+            Your shopping bag changed while checkout was open. Revalidate items before placing your
+            order.
+          </p>
+          <app-button variant="outline" size="md" (pressed)="store.revalidate()">
+            Revalidate Bag Items
+          </app-button>
+        </div>
+      }
+
+      <div class="checkout-page__grid">
+        <div class="checkout-page__left">
+          <app-shipping-address-form
+            (addressStateChange)="onAddressStateChange($event)"
+          />
+
+          <app-checkout-items
+            [items]="store.items()"
+            [isBuyNow]="store.isBuyNow()"
+            [pricingEstimate]="store.pricingEstimate()"
+            [hasPriceChanges]="store.hasPriceChanges()"
+            [priceChangesAcknowledged]="store.priceChangesAcknowledged()"
+            [hasServiceError]="store.hasServiceOutageIssue()"
+            (acknowledgePriceChanges)="store.acknowledgePriceChanges()"
+            (retryValidation)="store.revalidate()"
+          />
+        </div>
+
+        <div class="checkout-page__right">
+          <app-checkout-summary
+            [items]="store.items()"
+            [estimate]="store.pricingEstimate()"
+            [isBuyNow]="store.isBuyNow()"
+            [buyNowProductId]="buyNowProductId()"
+            [hasBlockingIssues]="store.hasBlockingItemIssues()"
+            [hasPriceChanges]="store.hasPriceChanges()"
+            [priceChangesAcknowledged]="store.priceChangesAcknowledged()"
+            [addressValid]="store.addressValid()"
+            [cartNeedsRevalidation]="store.cartNeedsRevalidation()"
+            [isReady]="store.isReadyForOrderSubmission()"
+          />
+        </div>
+      </div>
+    }
+  </div>
+</div>

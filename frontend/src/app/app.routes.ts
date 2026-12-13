@@ -38,18 +38,31 @@ export const routes: Routes = [
   {
     path: 'checkout',
     canActivate: [authGuard],
-    loadComponent: loadRouteStatus,
-    title: 'Checkout — BREVIK',
-    data: {
-      kind: 'upcoming',
-      eyebrow: 'CHECKOUT WORKFLOW',
-      title: 'Checkout & Payment',
-      description:
-        'Shipping address entry, stock reservation, and payment processing are scheduled for Phase 9.7.',
-      scheduledPhase: 'Phase 9.7',
-      primaryActionLabel: 'Return to Storefront Home',
-      primaryActionRoute: '/',
-    } satisfies RouteStatusData,
+    loadComponent: () =>
+      import('./layouts/checkout/checkout-layout').then((m) => m.CheckoutLayout),
+    children: [
+      {
+        path: '',
+        loadComponent: () =>
+          import('./features/checkout/pages/checkout/checkout').then((m) => m.CheckoutPage),
+        title: 'Checkout — BREVIK',
+      },
+      {
+        path: 'payment/:orderId',
+        loadComponent: loadRouteStatus,
+        title: 'Payment — BREVIK',
+        data: {
+          kind: 'upcoming',
+          eyebrow: 'PAYMENT',
+          title: 'Payment Processing',
+          description:
+            'Authoritative order payment processing is scheduled for Phase 9.9.',
+          scheduledPhase: 'Phase 9.9',
+          primaryActionLabel: 'Return to Shopping Bag',
+          primaryActionRoute: '/cart',
+        } satisfies RouteStatusData,
+      },
+    ],
   },
   {
     path: 'admin',

@@ -147,14 +147,15 @@ describe('ProductDetailsPage', () => {
     );
     expect(ctaButtons.length).toBe(2);
     expect(ctaButtons[0].disabled).toBe(false);
-    expect(ctaButtons[1].disabled).toBe(true);
+    expect(ctaButtons[1].disabled).toBe(false);
 
-    // Invalid decimal quantity must disable Add to Bag immediately
+    // Invalid decimal quantity must disable both Add to Bag and Buy Now immediately
     const qtyInput = el.querySelector('app-quantity-selector input') as HTMLInputElement;
     qtyInput.value = '1.5';
     qtyInput.dispatchEvent(new Event('input'));
     await fixture.whenStable();
     expect(ctaButtons[0].disabled).toBe(true);
+    expect(ctaButtons[1].disabled).toBe(true);
 
     // Valid quantity re-enables and submits Add to Bag
     qtyInput.value = '2';
@@ -162,6 +163,16 @@ describe('ProductDetailsPage', () => {
     await fixture.whenStable();
     expect(inventoryMock.checkAvailability).toHaveBeenCalledWith(1, 2);
     expect(ctaButtons[0].disabled).toBe(false);
+    expect(ctaButtons[1].disabled).toBe(false);
+
+    const router = TestBed.inject(Router);
+    const navSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+    ctaButtons[1].click();
+    await fixture.whenStable();
+    expect(navSpy).toHaveBeenCalledWith(['/checkout'], {
+      queryParams: { mode: 'buyNow', productId: 1, qty: 2 },
+    });
+    expect(addItemSpy).not.toHaveBeenCalled();
 
     ctaButtons[0].click();
     await fixture.whenStable();

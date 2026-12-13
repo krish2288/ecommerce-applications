@@ -1,0 +1,48 @@
+<a class="skip-link" href="#checkout-main" (click)="skipToMain($event, checkoutMain)">
+  Skip to checkout content
+</a>
+
+<div class="checkout-shell">
+  <div class="checkout-announcement tabular-nums" role="region" aria-label="Shipping policy">
+    Complimentary standard shipping on orders $100+ · Totals calculated in USD
+  </div>
+
+  <header class="checkout-header">
+    <div class="container checkout-header__inner">
+      <a class="checkout-header__brand" routerLink="/" aria-label="BREVIK home">
+        <app-brand-logo variant="horizontal" surface="light" size="md" [decorative]="true" />
+      </a>
+
+      <div class="checkout-header__right">
+        @if (customerLabel(); as name) {
+          <span class="checkout-header__user text-secondary">Signed in: {{ name }}</span>
+        }
+        <a class="checkout-header__bag-link" routerLink="/cart">
+          <app-icon name="chevron-left" size="xs" />
+          <span>Shopping Bag</span>
+        </a>
+        <app-button
+          variant="ghost"
+          size="sm"
+          ariaLabel="Sign out"
+          (pressed)="signOut()"
+        >
+          Sign Out
+        </app-button>
+      </div>
+    </div>
+  </header>
+
+  <main #checkoutMain id="checkout-main" class="checkout-main" tabindex="-1">
+    <router-outlet />
+  </main>
+
+  <footer class="checkout-footer">
+    <div class="container checkout-footer__inner">
+      <p class="checkout-footer__text text-muted tabular-nums">
+        © {{ currentYear }} BREVIK Storefront · Standard shipping $9.99 under $100.00
+      </p>
+      <a class="checkout-footer__link" routerLink="/">Return to Storefront</a>
+    </div>
+  </footer>
+</div>

@@ -1,0 +1,153 @@
+<section class="shipping-card surface-card" aria-labelledby="shipping-heading">
+  <div class="shipping-card__header">
+    <div>
+      <h2 id="shipping-heading" class="shipping-card__title">1. Shipping Address</h2>
+      <p class="shipping-card__subtitle text-secondary">
+        Enter your delivery details. This step validates required fields and formatting only (not
+        postal deliverability); details remain in session memory and are not saved to browser
+        storage.
+      </p>
+    </div>
+
+    <span
+      class="shipping-card__counter tabular-nums"
+      [class.shipping-card__counter--error]="serializedTooLong()"
+    >
+      {{ serializedLength() }} / {{ maxSerializedLength }} characters
+    </span>
+  </div>
+
+  @if (validationAttempted() && !isOverallValid()) {
+    <div class="shipping-card__alert" role="alert">
+      @if (serializedTooLong()) {
+        Combined shipping address ({{ serializedLength() }} characters) exceeds the
+        {{ maxSerializedLength }}-character backend limit. Shorten the lines above without losing
+        required details.
+      } @else {
+        Review and complete all required shipping address fields below.
+      }
+    </div>
+  } @else if (reviewConfirmed() && isOverallValid()) {
+    <div class="shipping-card__confirmed" role="status">
+      Required fields and address formatting look complete for order preparation (postal
+      deliverability is not checked here).
+    </div>
+  }
+
+  <form [formGroup]="form" class="shipping-card__grid" novalidate>
+    <div class="shipping-card__field">
+      <app-input
+        formControlName="fullName"
+        label="Recipient Full Name"
+        autocomplete="name"
+        placeholder="Aria Kerr"
+        [required]="true"
+        [showErrorsOnDirty]="true"
+        [error]="controlError('fullName', 'Recipient full name')"
+      />
+    </div>
+
+    <div class="shipping-card__field">
+      <app-input
+        formControlName="phone"
+        type="tel"
+        inputMode="tel"
+        label="Contact Phone"
+        autocomplete="tel"
+        placeholder="+1 555 010 9900"
+        [required]="true"
+        [showErrorsOnDirty]="true"
+        [error]="controlError('phone', 'Contact phone')"
+      />
+    </div>
+
+    <div class="shipping-card__field shipping-card__field--full">
+      <app-input
+        formControlName="addressLine1"
+        label="Address Line 1"
+        autocomplete="address-line1"
+        placeholder="420 Mercer Street"
+        [required]="true"
+        [showErrorsOnDirty]="true"
+        [error]="controlError('addressLine1', 'Address line 1')"
+      />
+    </div>
+
+    <div class="shipping-card__field shipping-card__field--full">
+      <app-input
+        formControlName="addressLine2"
+        label="Apartment, Suite or Landmark (Optional)"
+        autocomplete="address-line2"
+        placeholder="Apt 6B"
+        [showErrorsOnDirty]="true"
+        [error]="controlError('addressLine2', 'Address line 2')"
+      />
+    </div>
+
+    <div class="shipping-card__field">
+      <app-input
+        formControlName="city"
+        label="City"
+        autocomplete="address-level2"
+        placeholder="New York"
+        [required]="true"
+        [showErrorsOnDirty]="true"
+        [error]="controlError('city', 'City')"
+      />
+    </div>
+
+    <div class="shipping-card__field">
+      <app-input
+        formControlName="stateRegion"
+        label="State or Region"
+        autocomplete="address-level1"
+        placeholder="NY"
+        [required]="true"
+        [showErrorsOnDirty]="true"
+        [error]="controlError('stateRegion', 'State or region')"
+      />
+    </div>
+
+    <div class="shipping-card__field">
+      <app-input
+        formControlName="postalCode"
+        label="Postal Code"
+        autocomplete="postal-code"
+        placeholder="10013"
+        [required]="true"
+        [showErrorsOnDirty]="true"
+        [error]="controlError('postalCode', 'Postal code')"
+      />
+    </div>
+
+    <div class="shipping-card__field">
+      <app-input
+        formControlName="country"
+        label="Country"
+        autocomplete="country-name"
+        placeholder="United States"
+        [required]="true"
+        [showErrorsOnDirty]="true"
+        [error]="controlError('country', 'Country')"
+      />
+    </div>
+  </form>
+
+  @if (serializedPreview(); as formattedAddress) {
+    <div class="shipping-card__preview">
+      <span class="shipping-card__preview-label text-muted">Formatted Destination</span>
+      <p class="shipping-card__preview-value">{{ formattedAddress }}</p>
+    </div>
+  }
+
+  <div class="shipping-card__footer">
+    <app-button
+      variant="outline"
+      size="md"
+      type="button"
+      (pressed)="validateForReview()"
+    >
+      Review Shipping Address
+    </app-button>
+  </div>
+</section>

@@ -82,22 +82,25 @@ export class ProductDetailsPage {
     return this.cartStore.quantityInCart(product.id);
   });
 
-  protected readonly remainingAddQuota = computed<number | null>(() => {
+  protected readonly directPurchaseMaxQuantity = computed<number | null>(() => {
     const available = this.store.availabilitySummary().availableQuantity;
     if (available === null) {
       return null;
     }
-    const maxAllowedByStockAndLimit = Math.min(available, CART_MAX_ITEM_QUANTITY);
-    const inBag = this.existingBagQuantity();
-    return Math.max(0, maxAllowedByStockAndLimit - inBag);
+    return Math.min(available, CART_MAX_ITEM_QUANTITY);
   });
 
   protected readonly selectorMaxQuantity = computed<number | null>(() => {
-    const remaining = this.remainingAddQuota();
-    if (remaining === null) {
+    const max = this.directPurchaseMaxQuantity();
+    return max === null ? null : Math.max(1, max);
+  });
+
+  protected readonly remainingAddQuota = computed<number | null>(() => {
+    const max = this.directPurchaseMaxQuantity();
+    if (max === null) {
       return null;
     }
-    return Math.max(1, remaining);
+    return Math.max(0, max - this.existingBagQuantity());
   });
 
   protected readonly isBagCapacityExhausted = computed(() => {
@@ -109,17 +112,48 @@ export class ProductDetailsPage {
     );
   });
 
+  protected readonly exceedsBagRemainingQuota = computed(() => {
+    if (!this.authStore.isAuthenticated()) {
+      return false;
+    }
+    const remaining = this.remainingAddQuota();
+    return (
+      this.store.availabilitySummary().kind === 'in-stock' &&
+      remaining !== null &&
+      this.store.quantity() > remaining
+    );
+  });
+
   protected readonly isAddingToBag = computed(() => {
     const product = this.store.product();
     return product ? this.cartStore.isAddingProduct(product.id) : false;
   });
 
   protected readonly canAdjustQuantity = computed(
-    () =>
-      this.store.availabilitySummary().canAdjustQuantity &&
-      !this.isBagCapacityExhausted() &&
-      !this.isAddingToBag(),
+    () => this.store.availabilitySummary().canAdjustQuantity && !this.isAddingToBag(),
   );
+
+  protected readonly canSubmitBuyNow = computed(() => {
+    if (
+      this.store.productStatus() !== 'loaded' ||
+      !this.store.isProductActive() ||
+      this.isAddingToBag()
+    ) {
+      return false;
+    }
+    const summary = this.store.availabilitySummary();
+    if (!summary.canPurchase || summary.kind !== 'in-stock') {
+      return false;
+    }
+    if (this.store.quantityValidationError()) {
+      return false;
+    }
+    const qty = this.store.quantity();
+    const max = this.directPurchaseMaxQuantity();
+    return Number.isSafeInteger(qty) && qty >= 1 && (max === null || qty <= max);
+  });
+
+  protected readonly buyNowButtonDisabled = computed(() => !this.canSubmitBuyNow());
 
   protected readonly canSubmitAddToBag = computed(() => {
     if (
@@ -205,11 +239,14 @@ export class ProductDetailsPage {
 
   protected readonly purchaseCaption = computed(() => {
     if (this.isBagCapacityExhausted()) {
-      return `Your shopping bag already holds the maximum available quantity (${this.existingBagQuantity()}) for this item.`;
+      return `Your bag already holds ${this.existingBagQuantity()} unit(s), matching current available stock for bag additions. Buy Now can still proceed directly with up to ${this.directPurchaseMaxQuantity()} unit(s).`;
+    }
+    if (this.exceedsBagRemainingQuota()) {
+      return `You already have ${this.existingBagQuantity()} in your bag (${this.remainingAddQuota()} more allowed for Add to Bag). Reduce quantity to add to bag, or use Buy Now for ${this.store.quantity()} unit(s).`;
     }
     const summary = this.store.availabilitySummary();
     if (summary.canPurchase) {
-      return 'Add to your saved shopping bag now. Direct Buy Now checkout activates in Phase 9.8.2.';
+      return 'Add to your saved shopping bag or choose Buy Now for direct checkout.';
     }
     return summary.detail;
   });
@@ -360,6 +397,32 @@ export class ProductDetailsPage {
     }
 
     this.toast.error('Unable to add to bag', res.message);
+  }
+
+  protected handleBuyNow(): void {
+    const product = this.store.product();
+    if (!product || !this.canSubmitBuyNow()) {
+      return;
+    }
+
+    const qty = this.store.quantity();
+    const targetUrl = `/checkout?mode=buyNow&productId=${product.id}&qty=${qty}`;
+
+    if (!this.authStore.isAuthenticated()) {
+      const safeReturnUrl = sanitizeReturnUrl(targetUrl, `/products/${product.id}`);
+      this.toast.info(
+        'Sign in required',
+        'Sign in to continue directly to checkout with this item.',
+      );
+      void this.router.navigate(['/auth/login'], {
+        queryParams: { returnUrl: safeReturnUrl },
+      });
+      return;
+    }
+
+    void this.router.navigate(['/checkout'], {
+      queryParams: { mode: 'buyNow', productId: product.id, qty },
+    });
   }
 
   protected handleStickyAction(): void {

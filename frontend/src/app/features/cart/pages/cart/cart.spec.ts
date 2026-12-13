@@ -164,7 +164,7 @@ describe('CartPage', () => {
     const checkoutBtn = Array.from(el.querySelectorAll('app-cart-summary button')).find((b) =>
       b.textContent?.includes('Proceed to Checkout'),
     ) as HTMLButtonElement;
-    expect(checkoutBtn?.disabled).toBe(true);
+    expect(checkoutBtn?.disabled).toBe(false);
     expect(el.querySelector('a[href="/checkout"]')).toBeNull();
 
     // Increment first item via stepper button

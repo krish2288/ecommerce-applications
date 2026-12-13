@@ -26,7 +26,7 @@
     Complimentary standard shipping applies to orders of
     {{ freeShippingThreshold | currency: 'USD' : 'symbol' : '1.0-0' }}+ (otherwise
     {{ standardShippingFee | currency: 'USD' : 'symbol' : '1.2-2' }}). Shipping and applicable
-    taxes are finalized during checkout.
+    taxes are finalized at checkout.
   </p>
 
   <div class="cart-summary__cta">
@@ -34,14 +34,15 @@
       variant="primary"
       size="md"
       [fullWidth]="true"
-      [disabled]="true"
-      ariaLabel="Proceed to Checkout (activates in Phase 9.8.2)"
+      [disabled]="busy() || !canCheckout()"
+      ariaLabel="Proceed to Checkout"
+      (pressed)="proceedToCheckout.emit()"
     >
       Proceed to Checkout
     </app-button>
 
     <p class="cart-summary__cta-note text-muted">
-      Checkout opens in Phase 9.8.2. Bag items remain saved to your account.
+      Bag items remain saved to your account across sessions.
     </p>
   </div>
 </aside>

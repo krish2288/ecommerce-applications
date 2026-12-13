@@ -108,8 +108,9 @@
           variant="primary"
           size="md"
           [fullWidth]="true"
-          [disabled]="true"
-          ariaLabel="Proceed to Checkout (activates in Phase 9.8.2)"
+          [disabled]="!canProceedToCheckout()"
+          ariaLabel="Proceed to Checkout"
+          (pressed)="proceedToCheckout()"
         >
           Proceed to Checkout
         </app-button>

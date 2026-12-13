@@ -134,7 +134,7 @@ describe('CartDrawer', () => {
     const checkoutBtn = Array.from(panel.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Proceed to Checkout'),
     ) as HTMLButtonElement;
-    expect(checkoutBtn?.disabled).toBe(true);
+    expect(checkoutBtn?.disabled).toBe(false);
     expect(panel.querySelector('a[href="/checkout"]')).toBeNull();
     expect(panel.querySelector('a[href="/cart"]')).toBeTruthy();
 

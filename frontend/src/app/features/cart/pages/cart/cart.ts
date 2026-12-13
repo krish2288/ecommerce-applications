@@ -41,6 +41,15 @@ export class CartPage implements OnInit {
   private readonly cartActions = inject(CartActionsService);
   private readonly router = inject(Router);
 
+  protected readonly canCheckout = computed(
+    () =>
+      this.cartStore.status() === 'loaded' &&
+      !this.cartStore.hasError() &&
+      !this.cartStore.isMutating() &&
+      !this.cartStore.isUncertain() &&
+      this.cartStore.items().length > 0,
+  );
+
   protected readonly freeShippingThreshold = FREE_SHIPPING_THRESHOLD;
   protected readonly standardShippingFee = STANDARD_SHIPPING_FEE;
   protected readonly skeletonPlaceholders = [1, 2] as const;
@@ -91,5 +100,12 @@ export class CartPage implements OnInit {
 
   protected continueShopping(): void {
     void this.router.navigate(['/catalog']);
+  }
+
+  protected proceedToCheckout(): void {
+    if (!this.canCheckout()) {
+      return;
+    }
+    void this.router.navigate(['/checkout']);
   }
 }

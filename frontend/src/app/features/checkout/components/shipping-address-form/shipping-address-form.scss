@@ -1,0 +1,107 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.shipping-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+}
+
+.shipping-card__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.shipping-card__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-section-title);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+}
+
+.shipping-card__subtitle {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-label);
+  line-height: 1.45;
+}
+
+.shipping-card__counter {
+  font-size: var(--fs-label);
+  color: var(--text-muted);
+
+  &--error {
+    color: var(--status-error);
+    font-weight: var(--fw-semibold);
+  }
+}
+
+.shipping-card__alert {
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--status-error-border);
+  border-radius: var(--radius-md);
+  background-color: var(--status-error-bg);
+  color: var(--status-error);
+  font-size: var(--fs-body);
+}
+
+.shipping-card__confirmed {
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--status-success-border);
+  border-radius: var(--radius-md);
+  background-color: var(--status-success-bg);
+  color: var(--status-success);
+  font-size: var(--fs-body-sm);
+}
+
+.shipping-card__grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-4);
+
+  @include mx.respond-above('sm') {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.shipping-card__field {
+  min-width: 0;
+
+  &--full {
+    @include mx.respond-above('sm') {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
+.shipping-card__preview {
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-canvas);
+}
+
+.shipping-card__preview-label {
+  display: block;
+  font-size: var(--fs-label);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.shipping-card__preview-value {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-body);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.shipping-card__footer {
+  display: flex;
+  justify-content: flex-start;
+}

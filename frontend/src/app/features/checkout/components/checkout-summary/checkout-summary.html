@@ -1,0 +1,95 @@
+<aside class="checkout-summary surface-card" aria-labelledby="checkout-summary-heading">
+  <div class="checkout-summary__top">
+    <h2 id="checkout-summary-heading" class="checkout-summary__title">
+      Estimated Order Summary
+    </h2>
+    <span class="checkout-summary__currency">USD · Estimated</span>
+  </div>
+
+  <p class="checkout-summary__subtitle text-secondary">
+    Authoritative payable totals are locked by the server when placing your order.
+  </p>
+
+  <ul class="checkout-summary__lines" aria-label="Order summary line items">
+    @for (item of items(); track item.productId) {
+      <li class="checkout-summary__line">
+        <span class="checkout-summary__line-name">
+          {{ item.name }} <span class="text-muted tabular-nums">× {{ item.quantity }}</span>
+        </span>
+        <span class="checkout-summary__line-price tabular-nums">
+          {{ item.lineSubtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </span>
+      </li>
+    }
+  </ul>
+
+  @if (estimate(); as pricing) {
+    <dl class="checkout-summary__totals">
+      <div class="checkout-summary__row">
+        <dt>Estimated Subtotal ({{ pricing.totalItems }})</dt>
+        <dd class="tabular-nums">
+          {{ pricing.itemsSubtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </dd>
+      </div>
+      <div class="checkout-summary__row">
+        <dt>Estimated Standard Shipping</dt>
+        <dd class="tabular-nums">
+          @if (pricing.qualifiesFreeShipping) {
+            <span class="checkout-summary__free">$0.00 (Complimentary)</span>
+          } @else {
+            <span>{{ pricing.estimatedShipping | currency: 'USD' : 'symbol' : '1.2-2' }}</span>
+          }
+        </dd>
+      </div>
+      <div class="checkout-summary__row">
+        <dt>Estimated Tax (18%)</dt>
+        <dd class="tabular-nums">
+          {{ pricing.estimatedTax | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </dd>
+      </div>
+      <div class="checkout-summary__row checkout-summary__row--grand">
+        <dt>Estimated Total (USD)</dt>
+        <dd class="tabular-nums">
+          {{ pricing.estimatedTotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </dd>
+      </div>
+    </dl>
+  } @else {
+    <div class="checkout-summary__blocked" role="status">
+      Totals cannot be finalized until all selected items are active and confirmed in stock.
+    </div>
+  }
+
+  <div
+    class="checkout-summary__readiness"
+    [class.checkout-summary__readiness--ready]="isReady()"
+    role="status"
+  >
+    {{ readinessReason() }}
+  </div>
+
+  <div class="checkout-summary__actions">
+    <app-button
+      variant="primary"
+      size="md"
+      [fullWidth]="true"
+      [disabled]="true"
+      ariaLabel="Place Order & Reserve Stock (activates in Phase 9.8.3)"
+    >
+      Place Order (Phase 9.8.3)
+    </app-button>
+
+    @if (isBuyNow() && buyNowProductId()) {
+      <a
+        class="checkout-summary__back"
+        [routerLink]="['/products', buyNowProductId()]"
+      >
+        {{ backLabel() }}
+      </a>
+    } @else {
+      <a class="checkout-summary__back" routerLink="/cart">
+        {{ backLabel() }}
+      </a>
+    }
+  </div>
+</aside>

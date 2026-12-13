@@ -115,6 +115,8 @@
             [subtotal]="cartStore.subtotal()"
             [totalItems]="cartStore.totalItems() ?? 0"
             [busy]="cartStore.isMutating()"
+            [canCheckout]="canCheckout()"
+            (proceedToCheckout)="proceedToCheckout()"
           />
         </div>
       </div>

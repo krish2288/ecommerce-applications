@@ -135,8 +135,9 @@
                 variant="outline"
                 size="md"
                 [fullWidth]="true"
-                [disabled]="true"
-                ariaLabel="Buy Now direct checkout unavailable until Phase 9.8.2"
+                [disabled]="buyNowButtonDisabled()"
+                [ariaLabel]="'Buy ' + product.name + ' now'"
+                (pressed)="handleBuyNow()"
               >
                 Buy Now
               </app-button>

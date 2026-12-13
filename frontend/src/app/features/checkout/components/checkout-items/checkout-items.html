@@ -1,0 +1,119 @@
+<section class="checkout-section surface-card" aria-labelledby="delivery-heading">
+  <h2 id="delivery-heading" class="checkout-section__title">2. Delivery Method</h2>
+  <div class="checkout-delivery">
+    <div>
+      <p class="checkout-delivery__name">Standard Shipping</p>
+      <p class="checkout-delivery__desc text-secondary tabular-nums">
+        {{ standardShippingFee | currency: 'USD' : 'symbol' : '1.2-2' }} under
+        {{ freeThreshold | currency: 'USD' : 'symbol' : '1.0-0' }}.00 · Complimentary at
+        {{ freeThreshold | currency: 'USD' : 'symbol' : '1.0-0' }}.00+.
+      </p>
+    </div>
+
+    <span class="checkout-delivery__rate tabular-nums">
+      @if (pricingEstimate(); as pricing) {
+        @if (pricing.qualifiesFreeShipping) {
+          <span class="checkout-delivery__free">Complimentary ($0.00)</span>
+        } @else {
+          <span>{{ pricing.estimatedShipping | currency: 'USD' : 'symbol' : '1.2-2' }}</span>
+        }
+      } @else {
+        <span class="checkout-delivery__pending">Shipping estimate pending</span>
+      }
+    </span>
+  </div>
+</section>
+
+<section class="checkout-section surface-card" aria-labelledby="checkout-items-heading">
+  <div class="checkout-section__header">
+    <div>
+      <h2 id="checkout-items-heading" class="checkout-section__title">3. Selected Items</h2>
+      <p class="checkout-section__subtitle text-secondary">{{ sectionSubtitle() }}</p>
+    </div>
+
+    @if (hasServiceError()) {
+      <app-button variant="outline" size="md" (pressed)="retryValidation.emit()">
+        Retry Verification
+      </app-button>
+    }
+  </div>
+
+  @if (hasPriceChanges() && !priceChangesAcknowledged()) {
+    <div class="checkout-notice checkout-notice--warning" role="alert">
+      <div class="checkout-notice__copy">
+        <strong>Catalog price update detected</strong>
+        <p>
+          One or more item prices changed since being added to your bag. Review the updated
+          amounts below before continuing.
+        </p>
+      </div>
+      <app-button variant="outline" size="md" (pressed)="acknowledgePriceChanges.emit()">
+        Acknowledge Updated Prices
+      </app-button>
+    </div>
+  }
+
+  <ul class="checkout-items-list" aria-label="Checkout items">
+    @for (item of items(); track item.productId) {
+      <li
+        class="checkout-item"
+        [class.checkout-item--blocked]="item.issueKind !== 'none'"
+      >
+        <a
+          class="checkout-item__media"
+          [routerLink]="['/products', item.productId]"
+          [attr.aria-label]="'View ' + item.name"
+        >
+          <app-product-image
+            [src]="mediaSrc(item)"
+            [alt]="item.name"
+            aspectRatio="4 / 3"
+          />
+        </a>
+
+        <div class="checkout-item__body">
+          <div class="checkout-item__row">
+            <div>
+              <a class="checkout-item__name" [routerLink]="['/products', item.productId]">
+                {{ item.name }}
+              </a>
+              <p class="checkout-item__meta text-secondary tabular-nums">
+                SKU {{ item.sku }} · Qty {{ item.quantity }} ×
+                {{ item.currentUnitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+              </p>
+            </div>
+
+            <span class="checkout-item__subtotal tabular-nums">
+              {{ item.lineSubtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+            </span>
+          </div>
+
+          @if (item.priceChanged && item.expectedUnitPrice !== null) {
+            <p class="checkout-item__price-change tabular-nums">
+              Price changed from
+              {{ item.expectedUnitPrice | currency: 'USD' : 'symbol' : '1.2-2' }} to
+              {{ item.currentUnitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}.
+            </p>
+          }
+
+          @if (item.issueMessage; as errMsg) {
+            <div class="checkout-item__issue" role="alert">
+              <span>{{ errMsg }}</span>
+              @if (isBuyNow()) {
+                <a class="checkout-item__fix-link" [routerLink]="['/products', item.productId]">
+                  Adjust Selection
+                </a>
+              } @else {
+                <a class="checkout-item__fix-link" routerLink="/cart">Edit Shopping Bag</a>
+              }
+            </div>
+          } @else {
+            <p class="checkout-item__ok tabular-nums">
+              Available ({{ item.availableQuantity }} in stock · confirmed at order submission)
+            </p>
+          }
+        </div>
+      </li>
+    }
+  </ul>
+</section>

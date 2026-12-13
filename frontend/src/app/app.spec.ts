@@ -175,6 +175,12 @@ describe('App', () => {
     expect(router.url).toBe('/auth/login?returnUrl=%2Fcart');
     expect(compiled.querySelector('app-auth-layout')).toBeTruthy();
 
+    // Anonymous /checkout?mode=buyNow preserves validated Buy Now returnUrl cleanly
+    await router.navigateByUrl('/checkout?mode=buyNow&productId=5&qty=2');
+    await fixture.whenStable();
+    expect(router.url).toContain('/auth/login?returnUrl=');
+    expect(decodeURIComponent(router.url)).toContain('/checkout?mode=buyNow&productId=5&qty=2');
+
     // Register route uses AuthLayout
     await router.navigateByUrl('/auth/register');
     await fixture.whenStable();
@@ -210,6 +216,13 @@ describe('App', () => {
     expect(router.url).toBe('/cart');
     expect(compiled.querySelector('app-storefront-layout')).toBeTruthy();
     expect(compiled.querySelector('app-cart-page')).toBeTruthy();
+
+    // /checkout resolves inside minimal CheckoutLayout when authenticated
+    await router.navigateByUrl('/checkout');
+    await fixture.whenStable();
+    expect(router.url).toBe('/checkout');
+    expect(compiled.querySelector('app-checkout-layout')).toBeTruthy();
+    expect(compiled.querySelector('app-checkout-page')).toBeTruthy();
 
     // CUSTOMER blocked from /admin -> /forbidden
     await router.navigateByUrl('/admin');
