@@ -11,6 +11,11 @@ import {
   OrderItemReservationStatus,
   OrderPaymentStatus,
   OrderStatus,
+  PAYMENT_ELIGIBLE_INVENTORY_STATUSES,
+  PAYMENT_ELIGIBLE_ORDER_STATUSES,
+  PAYMENT_ELIGIBLE_PAYMENT_STATUSES,
+  SELF_CANCEL_ELIGIBLE_ORDER_STATUSES,
+  SELF_CANCEL_ELIGIBLE_PAYMENT_STATUSES,
 } from './order.model';
 
 export interface ReviewedOrderLineSnapshot {
@@ -215,24 +220,32 @@ function toCentsHalfUpOrZero(value: number): number | null {
 }
 
 /**
- * Evaluates authoritative payment eligibility matching `PaymentService.validateOrderEligibility`:
- * `customerId === expectedCustomerId`, `finalAmount > 0`, `orderStatus === 'PENDING'`,
- * `paymentStatus` in `'PENDING' | 'FAILED'` (unpaid), `inventoryStatus === 'RESERVED'`,
- * zero item discrepancy, and confirmed awareness of any total change.
+ * Evaluates authoritative payment eligibility using strict allowlists aligned with
+ * `PaymentService.validateOrderEligibility` (`PENDING` order status, unpaid `PENDING`/`FAILED`
+ * payment status, `RESERVED` inventory, positive finite `finalAmount`, verified customer
+ * owner, no item discrepancy, and explicit confirmation of price changes or missing checkout baseline).
  */
 export function evaluatePaymentEligibility(
   order: OrderDto,
   expectedCustomerId: number | null,
   options?: {
+    readonly comparisonStatus?: 'matched' | 'amount-changed' | 'item-discrepancy' | 'baseline-unavailable';
     readonly hasItemDiscrepancy?: boolean;
     readonly hasAmountChanged?: boolean;
     readonly amountChangeAcknowledged?: boolean;
+    readonly baselineMissing?: boolean;
+    readonly baselineReviewConfirmed?: boolean;
   },
 ): PaymentEligibilityResult {
-  if (expectedCustomerId === null || order.customerId !== expectedCustomerId) {
+  if (
+    expectedCustomerId === null ||
+    !Number.isSafeInteger(expectedCustomerId) ||
+    expectedCustomerId < 1 ||
+    order.customerId !== expectedCustomerId
+  ) {
     return { eligible: false, blockingReason: 'Order ownership cannot be verified for this session.' };
   }
-  if (!Number.isFinite(order.finalAmount) || order.finalAmount <= 0) {
+  if (typeof order.finalAmount !== 'number' || !Number.isFinite(order.finalAmount) || order.finalAmount <= 0) {
     return { eligible: false, blockingReason: 'Order total is invalid for payment.' };
   }
   if (
@@ -245,64 +258,99 @@ export function evaluatePaymentEligibility(
       blockingReason: 'Unrecognized order state received. Refresh status before continuing.',
     };
   }
-  if (order.orderStatus === 'CANCELLED') {
-    return { eligible: false, blockingReason: 'This order has been cancelled.' };
-  }
-  if (order.orderStatus === 'FAILED') {
-    return {
-      eligible: false,
-      blockingReason: order.failureReason ?? 'Order preparation failed and cannot proceed to payment.',
-    };
-  }
-  if (order.paymentStatus === 'COMPLETED') {
-    return { eligible: false, blockingReason: 'Payment has already been completed for this order.' };
-  }
-  if (order.paymentStatus === 'REFUNDED') {
-    return { eligible: false, blockingReason: 'This order has been refunded.' };
-  }
-  if (order.orderStatus !== 'PENDING') {
+  if (!PAYMENT_ELIGIBLE_ORDER_STATUSES.has(order.orderStatus)) {
+    if (order.orderStatus === 'CANCELLED') {
+      return { eligible: false, blockingReason: 'This order has been cancelled.' };
+    }
+    if (order.orderStatus === 'FAILED') {
+      return {
+        eligible: false,
+        blockingReason: order.failureReason ?? 'Order preparation failed and cannot proceed to payment.',
+      };
+    }
     return {
       eligible: false,
       blockingReason: `Orders in status ${describeOrderStatus(order.orderStatus)} cannot start payment.`,
     };
   }
-  if (order.inventoryStatus !== 'RESERVED') {
+  if (!PAYMENT_ELIGIBLE_PAYMENT_STATUSES.has(order.paymentStatus)) {
+    if (order.paymentStatus === 'COMPLETED') {
+      return { eligible: false, blockingReason: 'Payment has already been completed for this order.' };
+    }
+    if (order.paymentStatus === 'REFUNDED') {
+      return { eligible: false, blockingReason: 'This order has been refunded.' };
+    }
+    return {
+      eligible: false,
+      blockingReason: `Orders in payment status ${describePaymentStatus(order.paymentStatus)} cannot start payment.`,
+    };
+  }
+  if (!PAYMENT_ELIGIBLE_INVENTORY_STATUSES.has(order.inventoryStatus)) {
     return {
       eligible: false,
       blockingReason: 'Payment unlocks once inventory reservation is confirmed for every item.',
     };
   }
-  if (options?.hasItemDiscrepancy) {
+
+  const itemDiscrepancy =
+    options?.hasItemDiscrepancy === true || options?.comparisonStatus === 'item-discrepancy';
+  if (itemDiscrepancy) {
     return {
       eligible: false,
       blockingReason:
         'Ordered items or quantities differ from your checkout review. Inspect the discrepancy before continuing.',
     };
   }
-  if (options?.hasAmountChanged && !options?.amountChangeAcknowledged) {
+
+  const missingBaseline =
+    options?.baselineMissing === true || options?.comparisonStatus === 'baseline-unavailable';
+  if (missingBaseline && !options?.baselineReviewConfirmed) {
+    return {
+      eligible: false,
+      blockingReason:
+        'Original checkout comparison snapshot is unavailable in this session. Review and confirm the authoritative items and total before continuing to payment.',
+    };
+  }
+
+  const amountChanged =
+    options?.hasAmountChanged === true || options?.comparisonStatus === 'amount-changed';
+  if (amountChanged && !options?.amountChangeAcknowledged) {
     return {
       eligible: false,
       blockingReason: 'Acknowledge the updated authoritative order total before continuing to payment.',
     };
   }
+
   return { eligible: true, blockingReason: null };
 }
 
 /**
- * Self-cancellation is permitted strictly for unpaid orders that remain in `PENDING` state
- * (since automatic refund + paid cancellation is deferred until Phase 12).
+ * Self-cancellation is permitted strictly under verified allowlists for owned, unpaid
+ * orders remaining in `PENDING` state (`PENDING` or retryable `FAILED` payment statuses).
+ * Any unknown or unsupported status rejects cancellation cleanly.
  */
 export function isSelfCancelEligible(
   order: OrderDto,
   expectedCustomerId: number | null,
 ): boolean {
-  if (expectedCustomerId === null || order.customerId !== expectedCustomerId) {
+  if (
+    expectedCustomerId === null ||
+    !Number.isSafeInteger(expectedCustomerId) ||
+    expectedCustomerId < 1 ||
+    order.customerId !== expectedCustomerId
+  ) {
+    return false;
+  }
+  if (
+    !isKnownOrderStatus(order.orderStatus) ||
+    !isKnownOrderPaymentStatus(order.paymentStatus) ||
+    !isKnownOrderInventoryStatus(order.inventoryStatus)
+  ) {
     return false;
   }
   return (
-    order.orderStatus === 'PENDING' &&
-    order.paymentStatus !== 'COMPLETED' &&
-    order.paymentStatus !== 'REFUNDED'
+    SELF_CANCEL_ELIGIBLE_ORDER_STATUSES.has(order.orderStatus) &&
+    SELF_CANCEL_ELIGIBLE_PAYMENT_STATUSES.has(order.paymentStatus)
   );
 }
 

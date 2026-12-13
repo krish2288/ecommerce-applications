@@ -39,11 +39,55 @@
 
       @if (frozenAttempt(); as attempt) {
         <p class="placement-banner__meta text-secondary tabular-nums">
-          Frozen {{ attempt.sourceMode === 'buyNow' ? 'direct purchase' : 'shopping bag' }} selection ·
-          {{ attempt.reviewedEstimateCents.totalItems }} item(s) · Estimated
-          {{ attempt.reviewedEstimateCents.finalAmountCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}
-          · Captured {{ attempt.createdAt | date: 'shortTime' }}
+          Frozen {{ attempt.sourceMode === 'buyNow' ? 'direct purchase' : 'shopping bag' }} payload ·
+          Captured {{ attempt.createdAt | date: 'shortTime' }} · Retrying replays this exact submission
         </p>
+
+        <div class="placement-frozen" aria-label="Frozen submitted order summary">
+          <div class="placement-frozen__head">
+            <span class="placement-frozen__heading">Original Submitted Payload (Read-Only)</span>
+            <span class="placement-frozen__source text-secondary">
+              {{ attempt.sourceMode === 'buyNow' ? 'Direct Purchase' : 'Shopping Bag' }}
+            </span>
+          </div>
+
+          <ul class="placement-frozen__items tabular-nums">
+            @for (line of attempt.reviewedLines; track line.productId) {
+              <li class="placement-frozen__item">
+                <span>
+                  {{ line.name }} <span class="text-secondary">({{ line.sku }}) · Qty {{ line.quantity }}</span>
+                </span>
+                <span>
+                  {{ (line.unitPriceCents * line.quantity) / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}
+                </span>
+              </li>
+            }
+          </ul>
+
+          <dl class="placement-frozen__totals tabular-nums">
+            <div>
+              <dt>Submitted Subtotal ({{ attempt.reviewedEstimateCents.totalItems }})</dt>
+              <dd>{{ attempt.reviewedEstimateCents.itemsSubtotalCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+            </div>
+            <div>
+              <dt>Shipping &amp; Tax</dt>
+              <dd>
+                {{
+                  (attempt.reviewedEstimateCents.shippingCents + attempt.reviewedEstimateCents.taxCents) / 100
+                    | currency: 'USD' : 'symbol' : '1.2-2'
+                }}
+              </dd>
+            </div>
+            <div class="placement-frozen__total-row">
+              <dt>Submitted Total (Estimated)</dt>
+              <dd>{{ attempt.reviewedEstimateCents.finalAmountCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+            </div>
+          </dl>
+
+          <p class="placement-frozen__dest text-secondary">
+            <strong>Submitted Destination:</strong> {{ attempt.requestPayload.shippingAddress }}
+          </p>
+        </div>
       }
     </div>
 
@@ -72,20 +116,93 @@
         Check Recent Orders
       </app-button>
 
+      @if (canDiscard() && isConflict()) {
+        <app-button
+          variant="ghost"
+          size="md"
+          type="button"
+          [disabled]="isBusy()"
+          (pressed)="discardAttempt.emit()"
+        >
+          Clear Conflicted Attempt
+        </app-button>
+      }
+    </div>
+
+    @if (recentOrders(); as orders) {
+      <div class="placement-recent">
+        <p class="placement-recent__heading">Recent Account Orders (Read-Only Inspection)</p>
+        @if (orders.length === 0) {
+          <p class="placement-recent__empty text-secondary">
+            No saved orders appear on your account yet.
+          </p>
+        } @else {
+          <ul class="placement-recent__list">
+            @for (order of orders; track order.id) {
+              <li class="placement-recent__item">
+                <div class="placement-recent__info">
+                  <span class="placement-recent__num">{{ order.orderNumber }}</span>
+                  <span class="placement-recent__sub text-secondary tabular-nums">
+                    {{ orderStatusLabel(order) }} ·
+                    {{ order.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+                  </span>
+                </div>
+                <a class="placement-recent__link" [routerLink]="['/checkout/order', order.id]">
+                  Inspect Order
+                </a>
+              </li>
+            }
+          </ul>
+        }
+      </div>
+    }
+  </section>
+} @else if (state() === 'outcome-expired' && expiredMarker(); as marker) {
+  <section class="placement-banner placement-banner--warning surface-card" role="alert">
+    <div class="placement-banner__copy">
+      <strong class="placement-banner__title">
+        Previous Order Recovery Expired (30-Minute Privacy Cleanup)
+      </strong>
+      <p class="placement-banner__desc">
+        {{
+          message() ??
+            'Your previous unconfirmed order attempt expired after 30 minutes, and sensitive shipping details were removed.'
+        }}
+      </p>
+      <p class="placement-banner__meta text-secondary tabular-nums">
+        {{ marker.sourceMode === 'buyNow' ? 'Direct purchase' : 'Shopping bag' }} attempt ·
+        {{ marker.itemCount }} item(s) · Estimated
+        {{ marker.finalAmountCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }} · Started
+        {{ marker.createdAt | date: 'shortTime' }}
+      </p>
+    </div>
+
+    <div class="placement-banner__actions">
       <app-button
-        variant="ghost"
+        variant="primary"
+        size="md"
+        type="button"
+        [loading]="recentOrdersLoading()"
+        [disabled]="recentOrdersLoading() || isBusy()"
+        (pressed)="lookupRecentOrders.emit()"
+      >
+        Check Recent Orders
+      </app-button>
+
+      <app-button
+        variant="outline"
         size="md"
         type="button"
         [disabled]="isBusy()"
-        (pressed)="discardAttempt.emit()"
+        (pressed)="acknowledgeExpiry.emit()"
       >
-        Discard &amp; Start Over
+        Confirm Reviewed &amp; Unlock Checkout
       </app-button>
     </div>
 
     @if (recentOrders(); as orders) {
       <div class="placement-recent">
-        <p class="placement-recent__heading">Recent Account Orders (Read-Only Check)</p>
+        <p class="placement-recent__heading">Recent Account Orders (Read-Only Inspection)</p>
         @if (orders.length === 0) {
           <p class="placement-recent__empty text-secondary">
             No saved orders appear on your account yet.

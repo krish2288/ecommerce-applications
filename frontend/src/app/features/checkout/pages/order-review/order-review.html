@@ -77,9 +77,13 @@
         <app-authoritative-order-summary
           [order]="view.order"
           [comparison]="view.comparison"
+          [comparisonMissing]="view.comparisonMissing"
+          [baselineReviewConfirmed]="view.baselineReviewConfirmed"
           [paymentEligibility]="view.paymentEligibility"
           [amountChangeAcknowledged]="view.amountChangeAcknowledged"
+          [proceedingToPayment]="submissionStore.proceedingToPayment()"
           (acknowledgeAmountChange)="submissionStore.acknowledgeOrderAmountChange()"
+          (confirmBaselineReview)="submissionStore.confirmMissingBaselineReview()"
           (proceedToPayment)="onProceedToPayment()"
         />
       </div>

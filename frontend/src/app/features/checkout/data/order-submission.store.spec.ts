@@ -390,4 +390,145 @@ describe('OrderSubmissionStore', () => {
     expect(sessionStorage.getItem('brevik.order.submission.v1')).toBeNull();
     expect(monitorStop).toHaveBeenCalled();
   });
+
+  it('aborts BEFORE POST if recovery storage cannot be persisted and prevents discarding unresolved outcomes', async () => {
+    const createOrder = vi.fn().mockReturnValue(throwError(() => new Error('Network dropped')));
+    const { store } = setup({ createOrder });
+
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+
+    const blockedOutcome = await store.placeOrder(
+      { mode: 'buyNow', shippingAddress: '420 Mercer Street, NY 10013', items: [{ productId: 1, quantity: 1 }] },
+      [REVIEWED_LINE],
+      REVIEWED_ESTIMATE,
+    );
+    expect(blockedOutcome.ok).toBe(false);
+    expect(blockedOutcome.reason).toBe('rejected');
+    expect(createOrder).not.toHaveBeenCalled();
+    setItemSpy.mockRestore();
+
+    // Trigger real network drop once storage works cleanly
+    const unknownOutcome = await store.placeOrder(
+      { mode: 'buyNow', shippingAddress: '420 Mercer Street, NY 10013', items: [{ productId: 1, quantity: 1 }] },
+      [REVIEWED_LINE],
+      REVIEWED_ESTIMATE,
+    );
+    expect(unknownOutcome.reason).toBe('outcome-unknown');
+    expect(store.canDiscardAttempt()).toBe(false);
+    expect(store.discardUnresolvedAttempt()).toBe(false);
+    expect(store.hasUnresolvedAttempt()).toBe(true);
+
+    // Calling placeOrder while ambiguous must remain blocked without creating a new idempotency key
+    const blockedRetry = await store.placeOrder(
+      { mode: 'buyNow', shippingAddress: '999 New St, NY 10013', items: [{ productId: 1, quantity: 1 }] },
+      [REVIEWED_LINE],
+      REVIEWED_ESTIMATE,
+    );
+    expect(blockedRetry.reason).toBe('outcome-unknown');
+    expect(createOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('transitions expired unresolved submission into privacy-safe outcome-expired lock and preserves comparison mismatches across order reloads', async () => {
+    const pastCreated = Date.now() - 35 * 60 * 1000;
+    const pastExpires = Date.now() - 5 * 60 * 1000;
+    sessionStorage.setItem(
+      'brevik.order.submission.v1',
+      JSON.stringify({
+        version: 1,
+        customerId: 10,
+        sourceMode: 'cart',
+        idempotencyKey: '550e8400-e29b-41d4-a716-446655440000',
+        requestPayload: { shippingAddress: '420 Mercer Street, NY 10013' },
+        reviewedLines: [
+          { productId: 1, sku: 'ELEC-001', name: 'Product 1', quantity: 1, unitPriceCents: 13499 },
+        ],
+        reviewedEstimateCents: {
+          totalItems: 1,
+          itemsSubtotalCents: 13499,
+          shippingCents: 0,
+          taxCents: 2430,
+          finalAmountCents: 15929,
+        },
+        createdAt: pastCreated,
+        expiresAt: pastExpires,
+        attemptState: 'outcome-unknown',
+        orderId: null,
+        orderNumber: null,
+        failureMessage: 'Connection timed out',
+      }),
+    );
+
+    const { store, createOrder } = setup();
+    expect(store.submissionState()).toBe('outcome-expired');
+    expect(store.hasUnresolvedAttempt()).toBe(true);
+    expect(sessionStorage.getItem('brevik.order.submission.v1')).toBeNull();
+    expect(store.expiredUnresolvedMarker()?.finalAmountCents).toBe(15929);
+
+    const duplicateBlocked = await store.placeOrder(
+      { mode: 'cart', shippingAddress: '420 Mercer Street, NY 10013' },
+      [REVIEWED_LINE],
+      REVIEWED_ESTIMATE,
+    );
+    expect(duplicateBlocked.reason).toBe('outcome-unknown');
+    expect(createOrder).not.toHaveBeenCalled();
+
+    expect(store.acknowledgeExpiredUnresolvedWarning()).toBe(true);
+    expect(store.hasUnresolvedAttempt()).toBe(false);
+
+    // Order comparison mismatch survives order refresh via non-PII brevik.order.comparison.v1
+    const changedTotalOrder = makeOrderDto({
+      id: 707,
+      orderNumber: 'ORD-707',
+      inventoryStatus: 'RESERVED',
+      totalAmount: 145,
+      taxAmount: 26.1,
+      finalAmount: 171.1,
+      items: [
+        {
+          id: 1,
+          productId: 1,
+          productName: 'Product 1',
+          productSku: 'ELEC-001',
+          quantity: 1,
+          unitPrice: 145,
+          subtotal: 145,
+          reservationStatus: 'RESERVED',
+        },
+      ],
+    });
+    const getOrderMock = vi.mocked(TestBed.inject(OrderApiService).getOrderById);
+    getOrderMock.mockReturnValue(of(changedTotalOrder));
+    vi.mocked(createOrder).mockReturnValueOnce(
+      of({
+        status: 201,
+        headers: new HttpHeaders(),
+        requestId: 'req-707',
+        body: { success: true, message: 'OK', data: changedTotalOrder },
+      }),
+    );
+
+    await store.placeOrder(
+      { mode: 'cart', shippingAddress: '420 Mercer Street, NY 10013' },
+      [REVIEWED_LINE],
+      REVIEWED_ESTIMATE,
+    );
+    expect(store.orderView()?.paymentEligibility.eligible).toBe(false);
+    expect(sessionStorage.getItem('brevik.order.submission.v1')).toBeNull();
+    expect(sessionStorage.getItem('brevik.order.comparison.v1')).not.toBeNull();
+
+    // Simulate reload via refreshOrderStatus: unacknowledged change STILL blocks payment!
+    store.refreshOrderStatus(707);
+    expect(store.orderView()?.paymentEligibility.eligible).toBe(false);
+    expect(store.orderView()?.comparison?.hasAmountChanged).toBe(true);
+
+    // Acknowledge updated total, verify persisted, then verify live handoff refresh gate rejects cancelled status
+    store.acknowledgeOrderAmountChange();
+    expect(store.orderView()?.paymentEligibility.eligible).toBe(true);
+
+    getOrderMock.mockReturnValueOnce(of({ ...changedTotalOrder, orderStatus: 'CANCELLED' }));
+    const handoff = await store.verifyPaymentHandoffEligibility(707);
+    expect(handoff.eligible).toBe(false);
+  });
 });

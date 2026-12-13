@@ -40,6 +40,28 @@
           </div>
         </section>
       }
+    } @else if (comparisonMissing() && !baselineReviewConfirmed() && order().orderStatus === 'PENDING' && order().inventoryStatus === 'RESERVED') {
+      <section class="auth-alert auth-alert--warning surface-card" role="alert">
+        <div class="auth-alert__row">
+          <div>
+            <strong>Checkout Comparison Snapshot Unavailable</strong>
+            <p class="tabular-nums">
+              This order was opened directly or without its original session review snapshot.
+              Verify the shipping destination, line items, and payable total of
+              {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }} below before
+              confirming payment eligibility.
+            </p>
+          </div>
+          <app-button
+            variant="outline"
+            size="md"
+            type="button"
+            (pressed)="confirmBaselineReview.emit()"
+          >
+            Confirm Order Details
+          </app-button>
+        </div>
+      </section>
     }
 
     <section class="auth-section surface-card" aria-labelledby="auth-dest-heading">
@@ -137,10 +159,11 @@
       size="md"
       type="button"
       [fullWidth]="true"
-      [disabled]="!paymentEligibility().eligible"
+      [loading]="proceedingToPayment()"
+      [disabled]="!paymentEligibility().eligible || proceedingToPayment()"
       (pressed)="proceedToPayment.emit()"
     >
-      Continue to Payment
+      {{ proceedingToPayment() ? 'Verifying Order...' : 'Continue to Payment' }}
     </app-button>
   </aside>
 </div>

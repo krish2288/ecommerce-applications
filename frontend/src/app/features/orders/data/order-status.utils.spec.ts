@@ -115,8 +115,34 @@ describe('order-status.utils', () => {
 
   it('restricts customer self-cancel strictly to unpaid PENDING owned orders', () => {
     expect(isSelfCancelEligible(makeOrder({ orderStatus: 'PENDING', paymentStatus: 'PENDING' }), 7)).toBe(true);
+    expect(isSelfCancelEligible(makeOrder({ orderStatus: 'PENDING', paymentStatus: 'FAILED' }), 7)).toBe(true);
     expect(isSelfCancelEligible(makeOrder({ orderStatus: 'CONFIRMED', paymentStatus: 'COMPLETED' }), 7)).toBe(false);
     expect(isSelfCancelEligible(makeOrder({ orderStatus: 'PENDING', paymentStatus: 'COMPLETED' }), 7)).toBe(false);
+    expect(isSelfCancelEligible(makeOrder({ orderStatus: 'PENDING', paymentStatus: 'PROCESSING' }), 7)).toBe(false);
+    expect(isSelfCancelEligible(makeOrder({ orderStatus: 'PENDING', inventoryStatus: 'UNKNOWN_INV' }), 7)).toBe(false);
     expect(isSelfCancelEligible(makeOrder({ orderStatus: 'PENDING', paymentStatus: 'PENDING' }), 8)).toBe(false);
+  });
+
+  it('enforces strict payment status allowlists and rejects missing checkout comparison baseline until confirmed', () => {
+    expect(evaluatePaymentEligibility(makeOrder({ paymentStatus: 'FAILED' }), 7).eligible).toBe(true);
+    expect(evaluatePaymentEligibility(makeOrder({ paymentStatus: 'PROCESSING' }), 7).eligible).toBe(false);
+    expect(evaluatePaymentEligibility(makeOrder({ paymentStatus: 'UNKNOWN' }), 7).eligible).toBe(false);
+    expect(evaluatePaymentEligibility(makeOrder({ paymentStatus: 'INITIATED' }), 7).eligible).toBe(false);
+    expect(evaluatePaymentEligibility(makeOrder({ paymentStatus: 'REFUNDED' }), 7).eligible).toBe(false);
+    expect(evaluatePaymentEligibility(makeOrder({ finalAmount: 0 }), 7).eligible).toBe(false);
+    expect(evaluatePaymentEligibility(makeOrder({ finalAmount: Number.NaN }), 7).eligible).toBe(false);
+
+    expect(
+      evaluatePaymentEligibility(makeOrder(), 7, {
+        comparisonStatus: 'baseline-unavailable',
+        baselineReviewConfirmed: false,
+      }).eligible,
+    ).toBe(false);
+    expect(
+      evaluatePaymentEligibility(makeOrder(), 7, {
+        comparisonStatus: 'baseline-unavailable',
+        baselineReviewConfirmed: true,
+      }).eligible,
+    ).toBe(true);
   });
 });

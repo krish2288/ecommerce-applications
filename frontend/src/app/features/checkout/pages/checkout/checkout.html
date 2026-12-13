@@ -30,6 +30,8 @@
         [state]="submissionStore.submissionState()"
         [message]="submissionStore.statusMessage()"
         [frozenAttempt]="submissionStore.frozenAttempt()"
+        [expiredMarker]="submissionStore.expiredUnresolvedMarker()"
+        [canDiscard]="submissionStore.canDiscardAttempt()"
         [isConflict]="submissionStore.isIdempotencyConflict()"
         [isBusy]="submissionStore.isBusy()"
         [recentOrders]="submissionStore.recentOrders()"
@@ -37,6 +39,7 @@
         (retrySubmission)="onRetrySubmission()"
         (lookupRecentOrders)="onLookupRecentOrders()"
         (discardAttempt)="onDiscardUnresolvedAttempt()"
+        (acknowledgeExpiry)="onAcknowledgeExpiredAttempt()"
       />
     }
 
@@ -102,6 +105,15 @@
 
       <div class="checkout-page__grid">
         <div class="checkout-page__left">
+          @if (submissionStore.hasUnresolvedAttempt()) {
+            <div class="checkout-page__drift" role="status">
+              <p class="checkout-page__drift-text">
+                Current shipping form and live catalog/bag items below are locked and displayed for
+                reference only. Retrying above replays your original frozen payload without reading
+                changes below.
+              </p>
+            </div>
+          }
           <app-shipping-address-form
             [locked]="isSubmissionLocked()"
             (addressStateChange)="onAddressStateChange($event)"

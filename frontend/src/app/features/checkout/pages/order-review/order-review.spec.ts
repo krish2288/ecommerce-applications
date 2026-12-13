@@ -190,4 +190,38 @@ describe('OrderReviewPage', () => {
 
     expect(payBtn?.disabled).toBe(false);
   });
+
+  it('requires explicit baseline confirmation when comparison evidence is missing and verifies live status before payment handoff', async () => {
+    const { fixture, submissionStore } = setup(
+      makeOrder({
+        id: 99,
+        orderNumber: 'ORD-099',
+        inventoryStatus: 'RESERVED',
+      }),
+    );
+    await fixture.whenStable();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Checkout Comparison Snapshot Unavailable');
+
+    const payBtn = Array.from(el.querySelectorAll('app-authoritative-order-summary button')).find(
+      (b) => b.textContent?.includes('Continue to Payment'),
+    ) as HTMLButtonElement;
+    expect(payBtn?.disabled).toBe(true);
+
+    const confirmBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Confirm Order Details'),
+    ) as HTMLButtonElement;
+    confirmBtn.click();
+    await fixture.whenStable();
+
+    expect(payBtn?.disabled).toBe(false);
+
+    // Live handoff verification rejects navigation if server status changed to CANCELLED
+    vi.mocked(TestBed.inject(OrderApiService).getOrderById).mockReturnValueOnce(
+      of(makeOrder({ id: 99, orderNumber: 'ORD-099', orderStatus: 'CANCELLED', inventoryStatus: 'RELEASED' })),
+    );
+    const handoff = await submissionStore.verifyPaymentHandoffEligibility(99);
+    expect(handoff.eligible).toBe(false);
+  });
 });

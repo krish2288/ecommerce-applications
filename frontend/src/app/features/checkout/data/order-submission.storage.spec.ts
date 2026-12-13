@@ -57,10 +57,17 @@ describe('OrderSubmissionStorage', () => {
     expect(storage.loadValidAttempt(99, attempt.createdAt + 1000)).toBeNull();
     expect(sessionStorage.getItem('brevik.order.submission.v1')).toBeNull();
 
-    // Expired TTL returns null and wipes record
+    // Expired TTL on unresolved attempt wipes PII submission record but leaves scrubbed non-PII notice
     storage.saveAttempt(attempt, attempt.createdAt);
     expect(storage.loadValidAttempt(10, attempt.expiresAt + 1)).toBeNull();
     expect(sessionStorage.getItem('brevik.order.submission.v1')).toBeNull();
+    const expiredMarker = storage.loadUnresolvedOutcomeMarker(10);
+    expect(expiredMarker).not.toBeNull();
+    expect(expiredMarker?.itemCount).toBe(1);
+    expect(expiredMarker?.finalAmountCents).toBe(15929);
+    // Scoped strictly to customerId
+    expect(storage.loadUnresolvedOutcomeMarker(99)).toBeNull();
+    storage.clearAll();
 
     // Unsupported version / corrupted JSON rejected safely
     sessionStorage.setItem(

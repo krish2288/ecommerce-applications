@@ -42,7 +42,10 @@ import {
 import {
   AuthoritativeOrderView,
   FrozenOrderSubmissionAttempt,
+  OrderReviewComparisonRecord,
   OrderSubmissionState,
+  PaymentHandoffCheckResult,
+  UnresolvedOutcomeMarker,
 } from './order-submission.model';
 import { OrderSubmissionStorage } from './order-submission.storage';
 import { ReservationMonitorService, ReservationPollEvent } from './reservation-monitor.service';
@@ -50,6 +53,16 @@ import { ReservationMonitorService, ReservationPollEvent } from './reservation-m
 interface SessionSnapshot {
   readonly epoch: number;
   readonly userId: number;
+}
+
+function computeOrderItemSignature(items: readonly OrderDto['items'][number][]): string {
+  return [...items]
+    .map((item) => {
+      const unitCents = toCentsHalfUp(item.unitPrice) ?? 0;
+      return `${item.productId}:${item.quantity}:${unitCents}`;
+    })
+    .sort()
+    .join(';');
 }
 
 const DEFINITE_PRE_PERSIST_REJECTION_CODES = new Set([
@@ -209,11 +222,13 @@ export class OrderSubmissionStore {
   private readonly _statusMessage = signal<string | null>(null);
   private readonly _precheckNeedsReview = signal(false);
   private readonly _frozenAttempt = signal<FrozenOrderSubmissionAttempt | null>(null);
+  private readonly _expiredUnresolvedMarker = signal<UnresolvedOutcomeMarker | null>(null);
   private readonly _orderView = signal<AuthoritativeOrderView | null>(null);
   private readonly _orderLoadState = signal<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   private readonly _orderLoadError = signal<string | null>(null);
   private readonly _orderLoadStatus = signal<number | null>(null);
   private readonly _isCancelling = signal(false);
+  private readonly _proceedingToPayment = signal(false);
   private readonly _recentOrders = signal<readonly OrderDto[] | null>(null);
   private readonly _recentOrdersLoading = signal(false);
 
@@ -226,11 +241,13 @@ export class OrderSubmissionStore {
   readonly statusMessage = this._statusMessage.asReadonly();
   readonly precheckNeedsReview = this._precheckNeedsReview.asReadonly();
   readonly frozenAttempt = this._frozenAttempt.asReadonly();
+  readonly expiredUnresolvedMarker = this._expiredUnresolvedMarker.asReadonly();
   readonly orderView = this._orderView.asReadonly();
   readonly orderLoadState = this._orderLoadState.asReadonly();
   readonly orderLoadError = this._orderLoadError.asReadonly();
   readonly orderLoadStatus = this._orderLoadStatus.asReadonly();
   readonly isCancelling = this._isCancelling.asReadonly();
+  readonly proceedingToPayment = this._proceedingToPayment.asReadonly();
   readonly recentOrders = this._recentOrders.asReadonly();
   readonly recentOrdersLoading = this._recentOrdersLoading.asReadonly();
 
@@ -240,11 +257,15 @@ export class OrderSubmissionStore {
       state === 'validating' ||
       state === 'submitting' ||
       state === 'recovering' ||
-      this._isCancelling()
+      this._isCancelling() ||
+      this._proceedingToPayment()
     );
   });
 
   readonly hasUnresolvedAttempt = computed(() => {
+    if (this._expiredUnresolvedMarker() !== null) {
+      return true;
+    }
     const attempt = this._frozenAttempt();
     if (!attempt) {
       return false;
@@ -255,6 +276,10 @@ export class OrderSubmissionStore {
       attempt.attemptState === 'conflict'
     );
   });
+
+  readonly canDiscardAttempt = computed(
+    () => this._frozenAttempt()?.attemptState === 'conflict',
+  );
 
   readonly isIdempotencyConflict = computed(
     () => this._frozenAttempt()?.attemptState === 'conflict',
@@ -302,7 +327,7 @@ export class OrderSubmissionStore {
     if (!this.authStore.isAuthenticated() || userId === null) {
       return;
     }
-    if (this._frozenAttempt() !== null) {
+    if (this._frozenAttempt() !== null || this._expiredUnresolvedMarker() !== null) {
       return;
     }
     this.restoreSavedAttemptIfValid(userId);
@@ -413,8 +438,19 @@ export class OrderSubmissionStore {
         failureMessage: null,
       };
 
+      const persisted = this.submissionStorage.saveAttempt(attempt, now);
+      if (!persisted) {
+        this.dispatchLock = false;
+        this.cartStore.setCheckoutLocked(false);
+        this._frozenAttempt.set(null);
+        this._submissionState.set('rejected');
+        const msg =
+          'Session storage is unavailable in this browser context, so refresh-safe order recovery cannot be guaranteed. Enable browser storage before placing an order.';
+        this._statusMessage.set(msg);
+        return { ok: false, reason: 'rejected', message: msg };
+      }
+
       this._frozenAttempt.set(attempt);
-      this.submissionStorage.saveAttempt(attempt, now);
       this._submissionState.set('submitting');
       this._statusMessage.set('Placing your order securely...');
 
@@ -477,8 +513,15 @@ export class OrderSubmissionStore {
       expiresAt: this.submissionStorage.computeExpirationTimestamp(),
       failureMessage: null,
     };
+    if (!this.submissionStorage.saveAttempt(updatedAttempt)) {
+      this.dispatchLock = false;
+      this._submissionState.set('outcome-unknown');
+      const msg =
+        'Session storage is temporarily unavailable; keeping your frozen order attempt in memory. Avoid opening a new checkout and try again or inspect Recent Orders.';
+      this._statusMessage.set(msg);
+      return { ok: false, reason: 'outcome-unknown', message: msg };
+    }
     this._frozenAttempt.set(updatedAttempt);
-    this.submissionStorage.saveAttempt(updatedAttempt);
 
     return this.executeOrderCreateRequest(session, updatedAttempt);
   }
@@ -507,13 +550,40 @@ export class OrderSubmissionStore {
     });
   }
 
-  discardUnresolvedAttempt(): void {
+  /**
+   * Only explicitly conflicted (`409 IDEMPOTENCY_CONFLICT`) attempts may be cleared
+   * from recovery UI. Active `'submitting'` or ambiguous `'outcome-unknown'` submissions
+   * cannot be discarded prematurely because duplicate idempotency keys could be issued.
+   */
+  discardUnresolvedAttempt(): boolean {
+    const attempt = this._frozenAttempt();
+    if (!attempt || attempt.attemptState !== 'conflict') {
+      return false;
+    }
     this._frozenAttempt.set(null);
     this._recentOrders.set(null);
     this._statusMessage.set(null);
     this._submissionState.set('idle');
     this.submissionStorage.clear();
     this.cartStore.setCheckoutLocked(false);
+    return true;
+  }
+
+  /**
+   * Unlocks checkout ONLY after an expired unresolved attempt marker (`outcome-expired`)
+   * has been explicitly acknowledged following review of Recent Orders.
+   */
+  acknowledgeExpiredUnresolvedWarning(): boolean {
+    if (this._frozenAttempt() !== null || this._expiredUnresolvedMarker() === null) {
+      return false;
+    }
+    this._expiredUnresolvedMarker.set(null);
+    this._recentOrders.set(null);
+    this._statusMessage.set(null);
+    this._submissionState.set('idle');
+    this.submissionStorage.clearUnresolvedOutcomeMarker();
+    this.cartStore.setCheckoutLocked(false);
+    return true;
   }
 
   loadOrderForReview(orderId: number): void {
@@ -628,10 +698,31 @@ export class OrderSubmissionStore {
     if (!session || !view) {
       return;
     }
+    const existingRecord = this.submissionStorage.loadOrderComparison(session.userId, view.order.id);
+    const actualFinalCents = toCentsHalfUp(view.order.finalAmount);
+    if (existingRecord) {
+      this.submissionStorage.saveOrderComparison({
+        ...existingRecord,
+        amountChangeAcknowledged: true,
+        acknowledgedFinalCents: actualFinalCents,
+      });
+    }
+
+    const comparisonStatus = view.comparisonMissing
+      ? 'baseline-unavailable'
+      : view.comparison?.hasItemDiscrepancy
+        ? 'item-discrepancy'
+        : view.comparison?.hasAmountChanged
+          ? 'amount-changed'
+          : 'matched';
+
     const eligibility = evaluatePaymentEligibility(view.order, session.userId, {
+      comparisonStatus,
       hasItemDiscrepancy: view.comparison?.hasItemDiscrepancy,
       hasAmountChanged: view.comparison?.hasAmountChanged,
       amountChangeAcknowledged: true,
+      baselineMissing: view.comparisonMissing,
+      baselineReviewConfirmed: view.baselineReviewConfirmed,
     });
     this._orderView.set({
       ...view,
@@ -645,6 +736,120 @@ export class OrderSubmissionStore {
         view.pollingOutcome === 'status-unavailable',
       ),
     );
+  }
+
+  confirmMissingBaselineReview(): void {
+    const session = this.captureSession();
+    const view = this._orderView();
+    if (!session || !view || !view.comparisonMissing) {
+      return;
+    }
+
+    const actualFinalCents = toCentsHalfUp(view.order.finalAmount);
+    const now = Date.now();
+    this.submissionStorage.saveOrderComparison({
+      version: 1,
+      customerId: session.userId,
+      orderId: view.order.id,
+      orderNumber: view.order.orderNumber,
+      baselineMissing: true,
+      reviewedLines: [],
+      reviewedEstimateCents: null,
+      amountChangeAcknowledged: true,
+      acknowledgedFinalCents: actualFinalCents,
+      baselineReviewConfirmed: true,
+      itemSignature: computeOrderItemSignature(view.order.items),
+      createdAt: now,
+      expiresAt: this.submissionStorage.computeComparisonExpirationTimestamp(now),
+    });
+
+    const eligibility = evaluatePaymentEligibility(view.order, session.userId, {
+      comparisonStatus: 'baseline-unavailable',
+      baselineMissing: true,
+      baselineReviewConfirmed: true,
+    });
+    this._orderView.set({
+      ...view,
+      baselineReviewConfirmed: true,
+      amountChangeAcknowledged: true,
+      paymentEligibility: eligibility,
+    });
+    this._submissionState.set(
+      mapOrderToSubmissionState(
+        view.order,
+        eligibility.eligible,
+        view.pollingOutcome === 'status-unavailable',
+      ),
+    );
+  }
+
+  /**
+   * Reusable Phase 9.8.3 / 9.9 eligibility boundary: always refreshes the authoritative
+   * order from Gateway (`GET /api/orders/{id}`) before authorizing handoff to `/checkout/payment/:orderId`.
+   */
+  async verifyPaymentHandoffEligibility(orderId: number): Promise<PaymentHandoffCheckResult> {
+    if (!Number.isSafeInteger(orderId) || orderId < 1) {
+      return { eligible: false, blockingReason: 'Invalid order identifier.', view: null };
+    }
+    const session = this.captureSession();
+    if (!session) {
+      return {
+        eligible: false,
+        blockingReason: 'Sign in with your customer account before continuing to payment.',
+        view: null,
+      };
+    }
+
+    this._proceedingToPayment.set(true);
+    this.monitor.stop();
+
+    try {
+      const freshOrder = await firstValueFrom(this.orderApi.getOrderById(orderId));
+      if (this.isStaleSession(session)) {
+        this._proceedingToPayment.set(false);
+        return {
+          eligible: false,
+          blockingReason: 'Session changed while verifying order eligibility.',
+          view: null,
+        };
+      }
+      if (freshOrder.customerId !== session.userId) {
+        this._proceedingToPayment.set(false);
+        return {
+          eligible: false,
+          blockingReason: 'You are not authorized to pay for this order.',
+          view: null,
+        };
+      }
+
+      this.activeReviewOrderId = orderId;
+      this.applyAuthoritativeOrder(freshOrder, session);
+      this._orderLoadState.set('loaded');
+      this.syncReservationMonitoringIfNeeded(freshOrder, session);
+      const updatedView = this._orderView();
+      this._proceedingToPayment.set(false);
+
+      if (!updatedView || !updatedView.paymentEligibility.eligible) {
+        return {
+          eligible: false,
+          blockingReason:
+            updatedView?.paymentEligibility.blockingReason ??
+            'Order is not eligible for payment right now.',
+          view: updatedView,
+        };
+      }
+
+      return { eligible: true, blockingReason: null, view: updatedView };
+    } catch (err: unknown) {
+      if (!this.isStaleSession(session)) {
+        this._proceedingToPayment.set(false);
+      }
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to verify authoritative order eligibility before payment. Retry checking order status.';
+      return { eligible: false, blockingReason: message, view: this._orderView() };
+    }
   }
 
   async cancelUnpaidOrder(orderId: number): Promise<boolean> {
@@ -798,15 +1003,29 @@ export class OrderSubmissionStore {
         };
       }
 
-      const completedAttempt: FrozenOrderSubmissionAttempt = {
-        ...attempt,
-        attemptState: 'order-created',
+      const now = Date.now();
+      const comparisonRecord: OrderReviewComparisonRecord = {
+        version: 1,
+        customerId: session.userId,
         orderId: order.id,
         orderNumber: order.orderNumber,
-        failureMessage: null,
+        baselineMissing: false,
+        reviewedLines: attempt.reviewedLines,
+        reviewedEstimateCents: attempt.reviewedEstimateCents,
+        amountChangeAcknowledged: false,
+        acknowledgedFinalCents: null,
+        baselineReviewConfirmed: true,
+        itemSignature: computeOrderItemSignature(order.items),
+        createdAt: now,
+        expiresAt: this.submissionStorage.computeComparisonExpirationTimestamp(now),
       };
-      this._frozenAttempt.set(completedAttempt);
-      this.submissionStorage.saveAttempt(completedAttempt);
+      this.submissionStorage.saveOrderComparison(comparisonRecord, now);
+
+      // Wipe shipping address & raw idempotency key promptly once authoritative order creation is confirmed.
+      this.submissionStorage.clear();
+      this.submissionStorage.clearUnresolvedOutcomeMarker();
+      this._frozenAttempt.set(null);
+      this._expiredUnresolvedMarker.set(null);
       this.draftStorage.clear();
       this.cartStore.setCheckoutLocked(false);
       this._recentOrders.set(null);
@@ -902,31 +1121,103 @@ export class OrderSubmissionStore {
   }
 
   private applyAuthoritativeOrder(order: OrderDto, session: SessionSnapshot): void {
-    const attempt = this._frozenAttempt();
-    const matchedAttempt =
-      attempt &&
-      attempt.customerId === session.userId &&
-      attempt.orderId === order.id
-        ? attempt
-        : null;
+    let savedComparison = this.submissionStorage.loadOrderComparison(session.userId, order.id);
+    const activeAttempt = this._frozenAttempt();
+    if (
+      !savedComparison &&
+      activeAttempt &&
+      activeAttempt.customerId === session.userId &&
+      activeAttempt.orderId === order.id
+    ) {
+      const now = Date.now();
+      savedComparison = {
+        version: 1,
+        customerId: session.userId,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        baselineMissing: false,
+        reviewedLines: activeAttempt.reviewedLines,
+        reviewedEstimateCents: activeAttempt.reviewedEstimateCents,
+        amountChangeAcknowledged: false,
+        acknowledgedFinalCents: null,
+        baselineReviewConfirmed: true,
+        itemSignature: computeOrderItemSignature(order.items),
+        createdAt: now,
+        expiresAt: this.submissionStorage.computeComparisonExpirationTimestamp(now),
+      };
+      this.submissionStorage.saveOrderComparison(savedComparison, now);
+      this.submissionStorage.clear();
+      this._frozenAttempt.set(null);
+    }
+    const actualFinalCents = toCentsHalfUp(order.finalAmount);
+    const currentSignature = computeOrderItemSignature(order.items);
 
-    const comparison = matchedAttempt
-      ? compareReviewedVsAuthoritativeOrder(
-          matchedAttempt.reviewedLines,
-          matchedAttempt.reviewedEstimateCents,
-          order,
-        )
-      : null;
+    let comparison = null as AuthoritativeOrderView['comparison'];
+    let comparisonMissing = false;
+    let baselineReviewConfirmed = false;
+    let amountChangeAcknowledged = false;
 
-    const existingAck =
-      this._orderView()?.order.id === order.id
-        ? this._orderView()!.amountChangeAcknowledged
-        : false;
+    if (
+      savedComparison &&
+      !savedComparison.baselineMissing &&
+      savedComparison.reviewedEstimateCents
+    ) {
+      comparison = compareReviewedVsAuthoritativeOrder(
+        savedComparison.reviewedLines,
+        savedComparison.reviewedEstimateCents,
+        order,
+      );
+      comparisonMissing = false;
+      baselineReviewConfirmed = true;
+      amountChangeAcknowledged =
+        savedComparison.amountChangeAcknowledged &&
+        savedComparison.acknowledgedFinalCents === actualFinalCents;
+      if (savedComparison.amountChangeAcknowledged && !amountChangeAcknowledged) {
+        this.submissionStorage.saveOrderComparison({
+          ...savedComparison,
+          amountChangeAcknowledged: false,
+          acknowledgedFinalCents: null,
+        });
+      }
+    } else if (savedComparison && savedComparison.baselineMissing) {
+      comparison = null;
+      comparisonMissing = true;
+      const stillMatchesReviewedOrder =
+        savedComparison.itemSignature === currentSignature &&
+        savedComparison.acknowledgedFinalCents === actualFinalCents;
+      baselineReviewConfirmed =
+        savedComparison.baselineReviewConfirmed && stillMatchesReviewedOrder;
+      amountChangeAcknowledged = baselineReviewConfirmed;
+      if (savedComparison.baselineReviewConfirmed && !baselineReviewConfirmed) {
+        this.submissionStorage.saveOrderComparison({
+          ...savedComparison,
+          baselineReviewConfirmed: false,
+          amountChangeAcknowledged: false,
+          acknowledgedFinalCents: null,
+        });
+      }
+    } else {
+      comparison = null;
+      comparisonMissing = true;
+      baselineReviewConfirmed = false;
+      amountChangeAcknowledged = false;
+    }
+
+    const comparisonStatus = comparisonMissing
+      ? 'baseline-unavailable'
+      : comparison?.hasItemDiscrepancy
+        ? 'item-discrepancy'
+        : comparison?.hasAmountChanged
+          ? 'amount-changed'
+          : 'matched';
 
     const eligibility = evaluatePaymentEligibility(order, session.userId, {
+      comparisonStatus,
       hasItemDiscrepancy: comparison?.hasItemDiscrepancy,
       hasAmountChanged: comparison?.hasAmountChanged,
-      amountChangeAcknowledged: existingAck,
+      amountChangeAcknowledged,
+      baselineMissing: comparisonMissing,
+      baselineReviewConfirmed,
     });
 
     const terminalOrKnown =
@@ -941,8 +1232,10 @@ export class OrderSubmissionStore {
     this._orderView.set({
       order,
       comparison,
+      comparisonMissing,
+      baselineReviewConfirmed,
       paymentEligibility: eligibility,
-      amountChangeAcknowledged: existingAck,
+      amountChangeAcknowledged,
       pollingOutcome: terminalOrKnown ? 'terminal' : 'active',
       reservationStatusMessage: this.deriveStatusMessage(order, eligibility.blockingReason),
     });
@@ -951,15 +1244,11 @@ export class OrderSubmissionStore {
     this._statusMessage.set(null);
 
     if (
-      matchedAttempt &&
-      (order.orderStatus === 'CANCELLED' ||
-        order.orderStatus === 'FAILED' ||
-        order.paymentStatus === 'COMPLETED' ||
-        (order.inventoryStatus === 'RESERVED' &&
-          !comparison?.hasItemDiscrepancy &&
-          (!comparison?.hasAmountChanged || existingAck)))
+      order.orderStatus === 'CANCELLED' ||
+      order.paymentStatus === 'COMPLETED' ||
+      order.paymentStatus === 'REFUNDED'
     ) {
-      this.submissionStorage.clear();
+      this.submissionStorage.removeOrderComparison(session.userId, order.id);
     }
   }
 
@@ -1039,30 +1328,44 @@ export class OrderSubmissionStore {
 
   private restoreSavedAttemptIfValid(userId: number): void {
     const recovered = this.submissionStorage.loadValidAttempt(userId);
-    if (!recovered) {
+    if (recovered) {
+      this._expiredUnresolvedMarker.set(null);
+      this._frozenAttempt.set(recovered);
+      if (recovered.attemptState === 'outcome-unknown' || recovered.attemptState === 'submitting') {
+        this._submissionState.set('outcome-unknown');
+        this._statusMessage.set(
+          recovered.failureMessage ??
+            'A previous order submission in this session has an unconfirmed outcome. Replay the frozen submission or inspect recent orders.',
+        );
+        if (recovered.sourceMode === 'cart') {
+          this.cartStore.setCheckoutLocked(true);
+        }
+      } else if (recovered.attemptState === 'conflict') {
+        this._submissionState.set('rejected');
+        this._statusMessage.set(
+          recovered.failureMessage ??
+            'An idempotency key conflict prevented repeating the previous order attempt.',
+        );
+        if (recovered.sourceMode === 'cart') {
+          this.cartStore.setCheckoutLocked(true);
+        }
+      } else if (recovered.attemptState === 'order-created' && recovered.orderId !== null) {
+        this._submissionState.set('order-created');
+      }
       return;
     }
-    this._frozenAttempt.set(recovered);
-    if (recovered.attemptState === 'outcome-unknown' || recovered.attemptState === 'submitting') {
-      this._submissionState.set('outcome-unknown');
+
+    const expiredMarker = this.submissionStorage.loadUnresolvedOutcomeMarker(userId);
+    if (expiredMarker) {
+      this._frozenAttempt.set(null);
+      this._expiredUnresolvedMarker.set(expiredMarker);
+      this._submissionState.set('outcome-expired');
       this._statusMessage.set(
-        recovered.failureMessage ??
-          'A previous order submission in this session has an unconfirmed outcome. Replay the frozen submission or inspect recent orders.',
+        'Your previous order attempt expired from temporary browser storage after 30 minutes (shipping details and keys were cleared for privacy). Inspect your recent account orders before starting a new checkout.',
       );
-      if (recovered.sourceMode === 'cart') {
+      if (expiredMarker.sourceMode === 'cart') {
         this.cartStore.setCheckoutLocked(true);
       }
-    } else if (recovered.attemptState === 'conflict') {
-      this._submissionState.set('rejected');
-      this._statusMessage.set(
-        recovered.failureMessage ??
-          'An idempotency key conflict prevented repeating the previous order attempt.',
-      );
-      if (recovered.sourceMode === 'cart') {
-        this.cartStore.setCheckoutLocked(true);
-      }
-    } else if (recovered.attemptState === 'order-created' && recovered.orderId !== null) {
-      this._submissionState.set('order-created');
     }
   }
 
@@ -1100,14 +1403,16 @@ export class OrderSubmissionStore {
     this._statusMessage.set(null);
     this._precheckNeedsReview.set(false);
     this._frozenAttempt.set(null);
+    this._expiredUnresolvedMarker.set(null);
     this._orderView.set(null);
     this._orderLoadState.set('idle');
     this._orderLoadError.set(null);
     this._orderLoadStatus.set(null);
     this._isCancelling.set(false);
+    this._proceedingToPayment.set(false);
     this._recentOrders.set(null);
     this._recentOrdersLoading.set(false);
-    this.submissionStorage.clear();
+    this.submissionStorage.clearAll();
     this.cartStore.setCheckoutLocked(false);
   }
 }

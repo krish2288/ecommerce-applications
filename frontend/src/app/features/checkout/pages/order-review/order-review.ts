@@ -107,9 +107,17 @@ export class OrderReviewPage implements OnDestroy {
     }
   }
 
-  protected onProceedToPayment(): void {
+  protected async onProceedToPayment(): Promise<void> {
     const view = this.submissionStore.orderView();
-    if (!view || !view.paymentEligibility.eligible) {
+    if (!view || !view.paymentEligibility.eligible || this.submissionStore.proceedingToPayment()) {
+      return;
+    }
+    const result = await this.submissionStore.verifyPaymentHandoffEligibility(view.order.id);
+    if (!result.eligible) {
+      this.toast.error(
+        'Payment cannot proceed',
+        result.blockingReason ?? 'Order status changed and is not currently eligible for payment.',
+      );
       return;
     }
     void this.router.navigate(['/checkout/payment', view.order.id]);

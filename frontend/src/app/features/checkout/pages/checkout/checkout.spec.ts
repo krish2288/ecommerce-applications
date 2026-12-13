@@ -306,4 +306,59 @@ describe('CheckoutPage', () => {
     expect(el.textContent).not.toContain('550e8400-e29b-41d4-a716-446655440000');
     expect(el.textContent).not.toContain('Your shopping bag is empty');
   });
+
+  it('hides Discard & Start Over, displays frozen payload details separately, and blocks route/cart edits from clearing ambiguous outcomes', async () => {
+    sessionStorage.setItem(
+      'brevik.order.submission.v1',
+      JSON.stringify({
+        version: 1,
+        customerId: 10,
+        sourceMode: 'buyNow',
+        idempotencyKey: '550e8400-e29b-41d4-a716-446655440000',
+        requestPayload: {
+          shippingAddress: 'Aria Kerr (+1 555 010 9900), 420 Mercer Street, NY 10013',
+          items: [{ productId: 1, quantity: 1 }],
+        },
+        reviewedLines: [
+          {
+            productId: 1,
+            sku: 'ELEC-001',
+            name: 'Wireless Bluetooth Headphones',
+            quantity: 1,
+            unitPriceCents: 13499,
+          },
+        ],
+        reviewedEstimateCents: {
+          totalItems: 1,
+          itemsSubtotalCents: 13499,
+          shippingCents: 0,
+          taxCents: 2430,
+          finalAmountCents: 15929,
+        },
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+        attemptState: 'outcome-unknown',
+        orderId: null,
+        orderNumber: null,
+        failureMessage: 'We lost connection before confirming your order outcome.',
+      }),
+    );
+
+    const { fixture, query$ } = setup({
+      queryParams: { mode: 'buyNow', productId: '1', qty: '1' },
+    });
+    await fixture.whenStable();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Original Submitted Payload (Read-Only)');
+    expect(el.textContent).toContain('420 Mercer Street, NY 10013');
+    expect(el.textContent).not.toContain('Discard & Start Over');
+    expect(el.textContent).toContain('Current shipping form and live catalog/bag items below are locked');
+
+    // Toggling query parameters cannot silently clear an unresolved submission
+    query$.next(convertToParamMap({ mode: 'cart' }));
+    await fixture.whenStable();
+    expect(el.textContent).toContain('Previous Order Outcome Unconfirmed');
+    expect(sessionStorage.getItem('brevik.order.submission.v1')).not.toBeNull();
+  });
 });

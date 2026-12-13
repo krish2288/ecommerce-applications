@@ -91,19 +91,26 @@ export class CheckoutPage {
     this.submissionStore.lookupRecentOrdersForRecovery();
   }
 
-  protected async onDiscardUnresolvedAttempt(): Promise<void> {
+  protected onDiscardUnresolvedAttempt(): void {
+    if (!this.submissionStore.canDiscardAttempt()) {
+      return;
+    }
+    this.submissionStore.discardUnresolvedAttempt();
+    this.store.revalidate();
+  }
+
+  protected async onAcknowledgeExpiredAttempt(): Promise<void> {
     const confirmed = await firstValueFrom(
       this.confirmDialog.confirm({
-        title: 'Discard frozen order attempt?',
+        title: 'Unlock new checkout after 30-minute expiry?',
         message:
-          'Only discard if Check Recent Orders confirms no order was saved. Clearing local recovery stops exact-key replay for that attempt.',
-        variant: 'destructive',
-        confirmLabel: 'Discard Attempt',
-        cancelLabel: 'Keep Recovery',
+          'Confirm you inspected Recent Orders and verified no earlier order was created before starting a new submission.',
+        variant: 'standard',
+        confirmLabel: 'Unlock Checkout',
+        cancelLabel: 'Keep Locked',
       }),
     );
-    if (confirmed) {
-      this.submissionStore.discardUnresolvedAttempt();
+    if (confirmed && this.submissionStore.acknowledgeExpiredUnresolvedWarning()) {
       this.store.revalidate();
     }
   }

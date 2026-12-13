@@ -7,6 +7,7 @@ import { describeOrderStatus } from '../../../orders/data/order-status.utils';
 import {
   FrozenOrderSubmissionAttempt,
   OrderSubmissionState,
+  UnresolvedOutcomeMarker,
 } from '../../data/order-submission.model';
 
 @Component({
@@ -21,6 +22,8 @@ export class OrderPlacementState {
   readonly state = input.required<OrderSubmissionState>();
   readonly message = input<string | null>(null);
   readonly frozenAttempt = input<FrozenOrderSubmissionAttempt | null>(null);
+  readonly expiredMarker = input<UnresolvedOutcomeMarker | null>(null);
+  readonly canDiscard = input<boolean>(false);
   readonly isConflict = input<boolean>(false);
   readonly isBusy = input<boolean>(false);
   readonly recentOrders = input<readonly OrderDto[] | null>(null);
@@ -29,6 +32,7 @@ export class OrderPlacementState {
   readonly retrySubmission = output<void>();
   readonly lookupRecentOrders = output<void>();
   readonly discardAttempt = output<void>();
+  readonly acknowledgeExpiry = output<void>();
 
   protected orderStatusLabel(order: OrderDto): string {
     return describeOrderStatus(order.orderStatus);

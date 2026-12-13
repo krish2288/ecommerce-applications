@@ -99,3 +99,22 @@ export function isKnownOrderItemReservationStatus(
 ): value is KnownOrderItemReservationStatus {
   return (ORDER_ITEM_RESERVATION_STATUS_VALUES as readonly string[]).includes(value);
 }
+
+/**
+ * Verified backend allowlists for pre-payment and unpaid customer self-cancellation
+ * derived from `PaymentService.validateOrderEligibility` and `Order.java`.
+ */
+export const PAYMENT_ELIGIBLE_ORDER_STATUSES: ReadonlySet<OrderStatus> = new Set(['PENDING']);
+export const PAYMENT_ELIGIBLE_PAYMENT_STATUSES: ReadonlySet<OrderPaymentStatus> = new Set([
+  'PENDING',
+  'FAILED',
+]);
+export const PAYMENT_ELIGIBLE_INVENTORY_STATUSES: ReadonlySet<OrderInventoryStatus> = new Set([
+  'RESERVED',
+]);
+
+export const SELF_CANCEL_ELIGIBLE_ORDER_STATUSES: ReadonlySet<OrderStatus> = new Set(['PENDING']);
+export const SELF_CANCEL_ELIGIBLE_PAYMENT_STATUSES: ReadonlySet<OrderPaymentStatus> = new Set([
+  'PENDING',
+  'FAILED',
+]);

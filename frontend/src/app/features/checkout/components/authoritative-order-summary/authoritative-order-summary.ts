@@ -19,10 +19,14 @@ import {
 export class AuthoritativeOrderSummary {
   readonly order = input.required<OrderDto>();
   readonly comparison = input<OrderComparisonResult | null>(null);
+  readonly comparisonMissing = input<boolean>(false);
+  readonly baselineReviewConfirmed = input<boolean>(false);
   readonly paymentEligibility = input.required<PaymentEligibilityResult>();
   readonly amountChangeAcknowledged = input<boolean>(false);
+  readonly proceedingToPayment = input<boolean>(false);
 
   readonly acknowledgeAmountChange = output<void>();
+  readonly confirmBaselineReview = output<void>();
   readonly proceedToPayment = output<void>();
 
   protected itemStatusLabel(status: OrderItemReservationStatus): string {
