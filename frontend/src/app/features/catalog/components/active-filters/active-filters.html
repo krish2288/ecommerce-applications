@@ -1,0 +1,23 @@
+@if (chips().length > 0) {
+  <div class="active-filters" role="region" aria-label="Applied filters">
+    <ul class="active-filters__list">
+      @for (chip of chips(); track chip.key) {
+        <li>
+          <button
+            type="button"
+            class="active-chip"
+            [attr.aria-label]="chip.ariaLabel"
+            (click)="removeFilter.emit(chip.key)"
+          >
+            <span class="active-chip__text">{{ chip.label }}</span>
+            <app-icon name="close" size="xs" />
+          </button>
+        </li>
+      }
+    </ul>
+
+    <app-button variant="ghost" size="md" (pressed)="clearAll.emit()">
+      Clear all
+    </app-button>
+  </div>
+}

@@ -1,21 +1,33 @@
 import { inject, Injectable } from '@angular/core';
-import { map, Observable } from 'rxjs';
+import { map, Observable, throwError } from 'rxjs';
 import { ApiClient } from '../../../core/api/api-client';
 import { PageResponse } from '../../../core/api/page-response.model';
+import {
+  CatalogSortField,
+  DEFAULT_CATALOG_PAGE_SIZE,
+  SortDirection,
+} from './catalog-query.model';
 import { ProductDto } from './product.model';
 
 export interface ProductListQuery {
   readonly page?: number;
   readonly size?: number;
-  readonly sortBy?: 'id' | 'name' | 'price' | 'finalPrice' | 'rating' | 'createdAt' | 'updatedAt';
-  readonly sortDir?: 'asc' | 'desc';
+  readonly sortBy?: CatalogSortField;
+  readonly sortDir?: SortDirection;
+}
+
+export interface ProductFilterQuery extends ProductListQuery {
+  readonly categoryId?: number | null;
+  readonly brand?: string | null;
+  readonly minPrice?: number | null;
+  readonly maxPrice?: number | null;
 }
 
 const EMPTY_PAGE: PageResponse<ProductDto> = {
   content: [],
   totalElements: 0,
   totalPages: 0,
-  size: 10,
+  size: DEFAULT_CATALOG_PAGE_SIZE,
   number: 0,
   first: true,
   last: true,
@@ -34,23 +46,72 @@ export class CatalogApiService {
       .get<PageResponse<ProductDto>>('/products', {
         params: {
           page: query.page ?? 0,
-          size: query.size ?? 12,
+          size: query.size ?? DEFAULT_CATALOG_PAGE_SIZE,
           sortBy: query.sortBy ?? 'createdAt',
           sortDir: query.sortDir ?? 'desc',
         },
       })
-      .pipe(
-        map((res) => {
-          const page = res.data;
-          if (!page || !Array.isArray(page.content)) {
-            return EMPTY_PAGE;
-          }
-          return {
-            ...page,
-            content: page.content,
-          };
-        }),
-      );
+      .pipe(map((res) => this.normalizePage(res.data)));
+  }
+
+  getFilteredProducts(query: ProductFilterQuery = {}): Observable<PageResponse<ProductDto>> {
+    const params: Record<string, string | number> = {
+      page: query.page ?? 0,
+      size: query.size ?? DEFAULT_CATALOG_PAGE_SIZE,
+      sortBy: query.sortBy ?? 'createdAt',
+      sortDir: query.sortDir ?? 'desc',
+    };
+
+    if (query.categoryId !== null && query.categoryId !== undefined) {
+      params['categoryId'] = query.categoryId;
+    }
+    const brand = query.brand?.trim();
+    if (brand) {
+      params['brand'] = brand;
+    }
+    if (query.minPrice !== null && query.minPrice !== undefined) {
+      params['minPrice'] = query.minPrice;
+    }
+    if (query.maxPrice !== null && query.maxPrice !== undefined) {
+      params['maxPrice'] = query.maxPrice;
+    }
+
+    return this.api
+      .get<PageResponse<ProductDto>>('/products/filter', { params })
+      .pipe(map((res) => this.normalizePage(res.data)));
+  }
+
+  searchProducts(
+    keyword: string,
+    page = 0,
+    size = DEFAULT_CATALOG_PAGE_SIZE,
+  ): Observable<PageResponse<ProductDto>> {
+    const trimmed = keyword.trim();
+    if (!trimmed) {
+      return throwError(() => new Error('Search keyword must not be blank.'));
+    }
+
+    return this.api
+      .get<PageResponse<ProductDto>>('/products/search', {
+        params: {
+          keyword: trimmed,
+          page,
+          size,
+        },
+      })
+      .pipe(map((res) => this.normalizePage(res.data)));
+  }
+
+  getProductsByCategory(
+    categoryId: number,
+    page = 0,
+    size = DEFAULT_CATALOG_PAGE_SIZE,
+  ): Observable<PageResponse<ProductDto>> {
+    return this.api
+      .get<PageResponse<ProductDto>>(`/products/category/${categoryId}`, {
+        params: { page, size },
+      })
+      .pipe(map((res) => this.normalizePage(res.data)));
   }
 
   getTopRatedProducts(limit = 8): Observable<readonly ProductDto[]> {
@@ -70,5 +131,15 @@ export class CatalogApiService {
         return res.data;
       }),
     );
+  }
+
+  private normalizePage(page: PageResponse<ProductDto> | null | undefined): PageResponse<ProductDto> {
+    if (!page || !Array.isArray(page.content)) {
+      return EMPTY_PAGE;
+    }
+    return {
+      ...page,
+      content: page.content,
+    };
   }
 }

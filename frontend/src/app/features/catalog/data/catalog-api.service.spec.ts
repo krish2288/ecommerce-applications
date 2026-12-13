@@ -85,6 +85,40 @@ describe('CatalogApiService & product media resolution', () => {
     });
     expect(getSpy).toHaveBeenCalledWith('/products/5');
     expect(byIdSku).toBe('ELEC-005');
+
+    service
+      .getFilteredProducts({
+        categoryId: 1,
+        brand: ' SoundMax ',
+        minPrice: 0,
+        maxPrice: 200,
+        page: 1,
+        size: 12,
+        sortBy: 'finalPrice',
+        sortDir: 'asc',
+      })
+      .subscribe();
+    expect(getSpy).toHaveBeenCalledWith('/products/filter', {
+      params: {
+        categoryId: 1,
+        brand: 'SoundMax',
+        minPrice: 0,
+        maxPrice: 200,
+        page: 1,
+        size: 12,
+        sortBy: 'finalPrice',
+        sortDir: 'asc',
+      },
+    });
+
+    service.searchProducts('  keyboard ', 0, 24).subscribe();
+    expect(getSpy).toHaveBeenCalledWith('/products/search', {
+      params: { keyword: 'keyboard', page: 0, size: 24 },
+    });
+
+    let blankError: Error | null = null;
+    service.searchProducts('   ').subscribe({ error: (err) => (blankError = err) });
+    expect(blankError).toBeTruthy();
   });
 
   it('maps verified local SKU art cleanly and falls back instead of loading placehold.co/Stitch URLs', () => {

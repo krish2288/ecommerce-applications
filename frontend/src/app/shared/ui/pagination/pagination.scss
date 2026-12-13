@@ -57,9 +57,13 @@
   align-items: center;
   justify-content: center;
   gap: var(--sp-1);
-  min-width: 40px;
-  min-height: 40px;
-  padding: 0 var(--sp-3);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--sp-2);
+
+  @include mx.respond-above('sm') {
+    padding: 0 var(--sp-3);
+  }
   border: 1px solid var(--border-control);
   border-radius: var(--radius-md);
   background-color: var(--bg-surface);
@@ -94,7 +98,7 @@
   align-items: center;
   justify-content: center;
   min-width: 28px;
-  min-height: 40px;
+  min-height: 44px;
   color: var(--text-muted);
   font-size: var(--fs-label);
 }

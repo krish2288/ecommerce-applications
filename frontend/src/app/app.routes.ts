@@ -95,18 +95,9 @@ export const routes: Routes = [
       },
       {
         path: 'catalog',
-        loadComponent: loadRouteStatus,
+        loadComponent: () =>
+          import('./features/catalog/pages/catalog/catalog').then((m) => m.CatalogPage),
         title: 'Catalog — BREVIK',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'CATALOG DISCOVERY',
-          title: 'Product Catalog',
-          description:
-            'Category browsing, filtering, sorting, and product listings are scheduled for Phase 9.6.',
-          scheduledPhase: 'Phase 9.6',
-          primaryActionLabel: 'Return to Storefront Home',
-          primaryActionRoute: '/',
-        } satisfies RouteStatusData,
       },
       {
         path: 'catalog/category/:categoryId',
@@ -118,18 +109,9 @@ export const routes: Routes = [
       },
       {
         path: 'catalog/search',
-        loadComponent: loadRouteStatus,
+        loadComponent: () =>
+          import('./features/catalog/pages/search/search').then((m) => m.SearchPage),
         title: 'Search Catalog — BREVIK',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'CATALOG SEARCH',
-          title: 'Catalog Search Results',
-          description:
-            'Keyword search and product discovery filters are scheduled for Phase 9.6.',
-          scheduledPhase: 'Phase 9.6',
-          primaryActionLabel: 'View Catalog Overview',
-          primaryActionRoute: '/catalog',
-        } satisfies RouteStatusData,
       },
       {
         path: 'cart',

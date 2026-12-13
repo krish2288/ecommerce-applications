@@ -21,8 +21,11 @@ export class ProductGrid {
   readonly skeletonCount = input<number>(4);
   readonly emptyTitle = input<string>('No products available');
   readonly emptyDescription = input<string | null>(null);
+  readonly emptyActionLabel = input<string | null>(null);
+  readonly desktopColumns = input<3 | 4>(4);
 
   readonly retry = output<void>();
+  readonly emptyAction = output<void>();
 
   protected skeletonPlaceholders(): readonly number[] {
     return Array.from({ length: Math.max(1, this.skeletonCount()) }, (_, i) => i);

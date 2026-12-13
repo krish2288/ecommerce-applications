@@ -33,6 +33,7 @@
 
 .ui-drawer__header {
   display: flex;
+  flex-shrink: 0;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--sp-4);
@@ -56,8 +57,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
   border-radius: var(--radius-md);
   color: var(--text-secondary);
@@ -71,11 +72,14 @@
 
 .ui-drawer__body {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-5);
 }
 
 .ui-drawer__footer {
+  flex-shrink: 0;
   padding: var(--sp-4) var(--sp-5);
   border-top: 1px solid var(--border-default);
   background-color: var(--bg-canvas);

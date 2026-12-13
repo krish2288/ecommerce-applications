@@ -1,0 +1,32 @@
+<app-drawer
+  [open]="open()"
+  placement="left"
+  desktopWidth="380px"
+  title="Filter Catalog"
+  description="Refine by department, exact brand, or price range."
+  closeLabel="Close filters drawer"
+  (openChange)="openChange.emit($event)"
+>
+  <app-catalog-filters
+    mode="draft"
+    [showHeader]="false"
+    [resetNonce]="resetNonce()"
+    [categories]="categories()"
+    [categoriesLoading]="categoriesLoading()"
+    [categoriesError]="categoriesError()"
+    [categoryId]="categoryId()"
+    [brand]="brand()"
+    [minPrice]="minPrice()"
+    [maxPrice]="maxPrice()"
+    (retryCategories)="retryCategories.emit()"
+  />
+
+  <div drawer-footer class="mobile-filter-drawer__footer">
+    <app-button variant="outline" size="md" (pressed)="onClear()">
+      Clear Filters
+    </app-button>
+    <app-button variant="primary" size="md" (pressed)="onApply()">
+      Apply Filters
+    </app-button>
+  </div>
+</app-drawer>

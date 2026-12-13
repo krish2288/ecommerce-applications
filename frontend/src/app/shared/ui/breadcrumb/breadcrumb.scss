@@ -24,6 +24,10 @@
 }
 
 .ui-breadcrumb__link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
   color: var(--text-secondary);
   text-decoration: none;
   overflow-wrap: anywhere;

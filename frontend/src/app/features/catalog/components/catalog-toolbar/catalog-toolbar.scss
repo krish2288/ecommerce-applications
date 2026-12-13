@@ -1,0 +1,65 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.catalog-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding-bottom: var(--sp-4);
+  border-bottom: 1px solid var(--border-default);
+
+  @include mx.respond-above('md') {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+}
+
+.catalog-toolbar__left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.catalog-toolbar__filter-trigger {
+  display: inline-flex;
+
+  @include mx.respond-above('lg') {
+    display: none;
+  }
+}
+
+.catalog-toolbar__count {
+  margin: 0;
+  font-size: var(--fs-body-sm);
+}
+
+.catalog-toolbar__controls {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-3);
+
+  @media (min-width: 375px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @include mx.respond-above('md') {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--sp-3);
+  }
+}
+
+.catalog-toolbar__control--sort {
+  @include mx.respond-above('md') {
+    min-width: 196px;
+  }
+}
+
+.catalog-toolbar__control--size {
+  @include mx.respond-above('md') {
+    min-width: 148px;
+  }
+}
+

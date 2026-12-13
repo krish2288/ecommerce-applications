@@ -1,0 +1,109 @@
+<div class="search-page">
+  <div class="container">
+    <header class="search-page__header">
+      <app-breadcrumb [items]="breadcrumbs" />
+
+      <div class="search-page__title-group">
+        <h1 #searchHeading tabindex="-1" class="search-page__title">
+          @if (appliedSearch().q; as term) {
+            Search results for “{{ term }}”
+          } @else {
+            Search Catalog
+          }
+        </h1>
+        @if (summaryText(); as summary) {
+          <p class="search-page__summary text-secondary tabular-nums" aria-live="polite">
+            {{ summary }}
+          </p>
+        }
+      </div>
+
+      <div class="search-page__bar-row">
+        <form class="search-page__form" role="search" (submit)="onSearchSubmit($event)">
+          <label class="visually-hidden" for="catalog-search-keyword">Search catalog keyword</label>
+          <div class="search-page__input-wrap">
+            <span class="search-page__input-icon" aria-hidden="true">
+              <app-icon name="search" size="sm" />
+            </span>
+            <input
+              id="catalog-search-keyword"
+              type="search"
+              class="search-page__input"
+              placeholder="Search products, descriptions, or brands..."
+              [value]="draftKeyword()"
+              (input)="onKeywordInput($event)"
+            />
+            @if (draftKeyword().length > 0) {
+              <button
+                type="button"
+                class="search-page__clear"
+                aria-label="Clear search term"
+                (click)="clearSearch()"
+              >
+                <app-icon name="close" size="xs" />
+              </button>
+            }
+          </div>
+          <app-button type="submit" variant="primary" size="md">
+            Search
+          </app-button>
+        </form>
+
+        <div class="search-page__secondary-actions">
+          @if (appliedSearch().q) {
+            <div class="search-page__size-wrap">
+              <app-select
+                label="Results per page"
+                [options]="pageSizeOptions"
+                [value]="appliedSearch().size"
+                (valueChange)="onSizeChange($event)"
+              />
+            </div>
+          }
+          <a class="search-page__browse-link" routerLink="/catalog">Browse Full Catalog</a>
+        </div>
+      </div>
+
+      <p class="search-page__scope-note text-muted">
+        Keyword search matches active product names, descriptions, and brands. Use the full catalog for department, brand, price, and sort controls.
+      </p>
+    </header>
+
+    @if (!appliedSearch().q) {
+      <app-empty-state
+        icon="search"
+        title="Enter a search term"
+        description="Type a keyword above such as headphones, keyboard, or porcelain to search across active products."
+        actionLabel="Browse All Products"
+        (actionClick)="browseCatalog()"
+      />
+    } @else {
+      <div class="search-page__results">
+        <app-product-grid
+          [products]="catalogStore.items()"
+          [status]="catalogStore.status()"
+          [errorMessage]="catalogStore.errorMessage()"
+          [skeletonCount]="8"
+          [desktopColumns]="4"
+          emptyTitle="No matching products found"
+          emptyDescription="Try a shorter keyword or browse by category instead."
+          emptyActionLabel="Browse All Products"
+          (retry)="catalogStore.retry()"
+          (emptyAction)="browseCatalog()"
+        />
+
+        @if (catalogStore.status() === 'loaded' && catalogStore.totalPages() > 0) {
+          <app-pagination
+            [pageIndex]="catalogStore.pageNumber()"
+            [totalPages]="catalogStore.totalPages()"
+            [totalElements]="catalogStore.totalElements()"
+            [pageSize]="catalogStore.pageSize()"
+            ariaLabel="Search results pagination"
+            (pageChange)="onPageChange($event)"
+          />
+        }
+      </div>
+    }
+  </div>
+</div>
+

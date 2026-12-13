@@ -1,0 +1,46 @@
+<div class="catalog-toolbar">
+  <div class="catalog-toolbar__left">
+    <div class="catalog-toolbar__filter-trigger">
+      <app-button
+        variant="secondary"
+        size="md"
+        aria-haspopup="dialog"
+        [attr.aria-expanded]="filterDrawerOpen()"
+        (pressed)="openMobileFilters.emit()"
+      >
+        <app-icon name="filter" size="sm" />
+        <span>
+          @if (activeFilterCount() > 0) {
+            Filters ({{ activeFilterCount() }})
+          } @else {
+            Filters
+          }
+        </span>
+      </app-button>
+    </div>
+
+    <p class="catalog-toolbar__count text-secondary tabular-nums" aria-live="polite">
+      {{ summaryText() }}
+    </p>
+  </div>
+
+  <div class="catalog-toolbar__controls">
+    <div class="catalog-toolbar__control catalog-toolbar__control--sort">
+      <app-select
+        label="Sort by"
+        [options]="sortOptions()"
+        [value]="sortKey()"
+        (valueChange)="onSortSelect($event)"
+      />
+    </div>
+
+    <div class="catalog-toolbar__control catalog-toolbar__control--size">
+      <app-select
+        label="Items per page"
+        [options]="pageSizeOptions"
+        [value]="query().size"
+        (valueChange)="onSizeSelect($event)"
+      />
+    </div>
+  </div>
+</div>

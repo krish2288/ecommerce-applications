@@ -17,6 +17,10 @@
   @include mx.respond-above('lg') {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--sp-6);
+
+    &.product-grid--three {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
 }
 

@@ -1,0 +1,87 @@
+<div class="catalog-filters">
+  @if (showHeader()) {
+    <header class="catalog-filters__header">
+      <h2 class="catalog-filters__heading">Filters</h2>
+      @if (hasAnyApplied()) {
+        <app-button variant="ghost" size="md" (pressed)="clearAll.emit()">
+          Clear all
+        </app-button>
+      }
+    </header>
+  }
+
+  <section class="catalog-filters__group" aria-label="Category filter">
+    @if (categoriesLoading() && categories().length === 0) {
+      <div class="catalog-filters__skeletons" aria-busy="true" aria-label="Loading categories">
+        <app-skeleton width="70%" height="18px" />
+        <app-skeleton width="85%" height="20px" />
+        <app-skeleton width="75%" height="20px" />
+        <app-skeleton width="80%" height="20px" />
+      </div>
+    } @else {
+      <app-radio
+        label="Category"
+        [name]="mode() === 'draft' ? 'catalog-cat-draft' : 'catalog-cat-desktop'"
+        [options]="categoryOptions()"
+        [value]="draftCategoryValue()"
+        (valueChange)="onCategorySelected($event)"
+      />
+      @if (categoriesError(); as catErr) {
+        <div class="catalog-filters__cat-error" role="alert">
+          <p class="catalog-filters__cat-error-text">{{ catErr }}</p>
+          <app-button variant="ghost" size="md" (pressed)="retryCategories.emit()">
+            Retry categories
+          </app-button>
+        </div>
+      }
+    }
+  </section>
+
+  <form class="catalog-filters__form" (submit)="onFormSubmit($event)" novalidate>
+    <section class="catalog-filters__group" aria-label="Brand filter">
+      <app-input
+        label="Brand"
+        placeholder="Exact brand (e.g. SoundMax)"
+        hint="Matches exact brand name cleanly."
+        [value]="draftBrand()"
+        (valueChange)="draftBrand.set($event)"
+      />
+    </section>
+
+    <section class="catalog-filters__group" aria-label="Price range filter">
+      <p class="catalog-filters__group-label">Price Range ($)</p>
+      <div class="catalog-filters__price-row">
+        <app-input
+          label="Min ($)"
+          type="number"
+          inputMode="decimal"
+          placeholder="0"
+          [value]="draftMinPrice()"
+          (valueChange)="onMinInput($event)"
+        />
+        <app-input
+          label="Max ($)"
+          type="number"
+          inputMode="decimal"
+          placeholder="500"
+          [value]="draftMaxPrice()"
+          (valueChange)="onMaxInput($event)"
+        />
+      </div>
+
+      @if (priceError(); as err) {
+        <p class="catalog-filters__error" role="alert">{{ err }}</p>
+      }
+    </section>
+
+    @if (mode() === 'instant') {
+      <app-button type="submit" variant="secondary" size="md" [fullWidth]="true">
+        Apply Filters
+      </app-button>
+    }
+  </form>
+
+  <p class="catalog-filters__note text-muted">
+    Filters apply to full catalog results. Keyword search uses the top search bar.
+  </p>
+</div>

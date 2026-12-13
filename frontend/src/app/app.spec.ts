@@ -59,18 +59,23 @@ describe('App', () => {
                   timestamp: '',
                 });
               }
-              if (endpoint === '/products') {
+              if (
+                endpoint === '/products' ||
+                endpoint === '/products/filter' ||
+                endpoint === '/products/search'
+              ) {
                 return of({
                   success: true,
                   message: 'OK',
                   data: {
                     content: [],
-                    pageNumber: 0,
-                    pageSize: 8,
+                    number: 0,
+                    size: 12,
                     totalElements: 0,
                     totalPages: 0,
                     last: true,
                     first: true,
+                    empty: true,
                   },
                   timestamp: '',
                 });
@@ -153,5 +158,23 @@ describe('App', () => {
     await router.navigateByUrl('/admin');
     await fixture.whenStable();
     expect(router.url).toBe('/forbidden');
+  });
+
+  it('normalizes /catalog/category/:id to /catalog?categoryId=:id and renders lazy CatalogPage & SearchPage inside StorefrontLayout', async () => {
+    const fixture = TestBed.createComponent(App);
+    const router = TestBed.inject(Router);
+
+    await router.navigateByUrl('/catalog/category/1');
+    await fixture.whenStable();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(router.url).toBe('/catalog?categoryId=1');
+    expect(compiled.querySelector('app-storefront-layout')).toBeTruthy();
+    expect(compiled.querySelector('app-catalog-page')).toBeTruthy();
+
+    await router.navigateByUrl('/catalog/search?q=keyboard');
+    await fixture.whenStable();
+    expect(router.url).toBe('/catalog/search?q=keyboard');
+    expect(compiled.querySelector('app-search-page')).toBeTruthy();
   });
 });

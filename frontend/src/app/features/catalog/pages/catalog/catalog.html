@@ -1,0 +1,94 @@
+<div class="catalog-page">
+  <div class="container">
+    <header class="catalog-page__header">
+      <app-breadcrumb [items]="breadcrumbs()" />
+
+      <div class="catalog-page__heading-row">
+        <div>
+          <h1 #catalogHeading tabindex="-1" class="catalog-page__title">
+            {{ pageTitle() }}
+          </h1>
+          <p class="catalog-page__subtitle text-secondary">{{ pageSubtitle() }}</p>
+        </div>
+      </div>
+    </header>
+
+    <div class="catalog-page__layout">
+      <aside class="catalog-page__sidebar surface-card" aria-label="Catalog filters">
+        <app-catalog-filters
+          mode="instant"
+          [categories]="categoryStore.activeCategories()"
+          [categoriesLoading]="categoryStore.isLoading()"
+          [categoriesError]="categoryStore.errorMessage()"
+          [categoryId]="appliedQuery().categoryId"
+          [brand]="appliedQuery().brand"
+          [minPrice]="appliedQuery().minPrice"
+          [maxPrice]="appliedQuery().maxPrice"
+          (filtersApply)="onFiltersApply($event)"
+          (clearAll)="clearAllFilters()"
+          (retryCategories)="categoryStore.loadCategories(true)"
+        />
+      </aside>
+
+      <div class="catalog-page__main">
+        <app-catalog-toolbar
+          [query]="appliedQuery()"
+          [activeFilterCount]="activeFilterCount()"
+          [totalElements]="catalogStore.totalElements()"
+          [status]="catalogStore.status()"
+          [filterDrawerOpen]="mobileDrawerOpen()"
+          (openMobileFilters)="mobileDrawerOpen.set(true)"
+          (sortChange)="onSortChange($event)"
+          (sizeChange)="onSizeChange($event)"
+        />
+
+        <app-active-filters
+          [query]="appliedQuery()"
+          [categories]="categoryStore.activeCategories()"
+          (removeFilter)="onRemoveChip($event)"
+          (clearAll)="clearAllFilters()"
+        />
+
+        <app-product-grid
+          [products]="catalogStore.items()"
+          [status]="catalogStore.status()"
+          [errorMessage]="catalogStore.errorMessage()"
+          [skeletonCount]="6"
+          [desktopColumns]="3"
+          [emptyTitle]="emptyTitle()"
+          [emptyDescription]="emptyDescription()"
+          [emptyActionLabel]="emptyActionLabel()"
+          (retry)="catalogStore.retry()"
+          (emptyAction)="clearAllFilters()"
+        />
+
+        @if (catalogStore.status() === 'loaded' && catalogStore.totalPages() > 0) {
+          <app-pagination
+            [pageIndex]="catalogStore.pageNumber()"
+            [totalPages]="catalogStore.totalPages()"
+            [totalElements]="catalogStore.totalElements()"
+            [pageSize]="catalogStore.pageSize()"
+            ariaLabel="Catalog pagination"
+            (pageChange)="onPageChange($event)"
+          />
+        }
+      </div>
+    </div>
+  </div>
+
+  <app-mobile-filter-drawer
+    [open]="mobileDrawerOpen()"
+    [categories]="categoryStore.activeCategories()"
+    [categoriesLoading]="categoryStore.isLoading()"
+    [categoriesError]="categoryStore.errorMessage()"
+    [categoryId]="appliedQuery().categoryId"
+    [brand]="appliedQuery().brand"
+    [minPrice]="appliedQuery().minPrice"
+    [maxPrice]="appliedQuery().maxPrice"
+    (openChange)="mobileDrawerOpen.set($event)"
+    (applyFilters)="onFiltersApply($event)"
+    (clearFilters)="clearAllFilters()"
+    (retryCategories)="categoryStore.loadCategories(true)"
+  />
+</div>
+
