@@ -30,7 +30,6 @@ const ACCOUNT_DESTINATIONS: readonly AccountNavDestination[] = [
     label: 'Payments',
     route: '/account/payments',
     icon: 'credit-card',
-    statusTag: 'Soon',
   },
   {
     id: 'notifications',

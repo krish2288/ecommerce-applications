@@ -115,7 +115,11 @@
           </div>
 
           @if (showReceiptSection() && store.payment(); as pay) {
-            <section class="conf-page__receipt-wrap" aria-label="Printable simulated payment receipt">
+            <section
+              class="conf-page__receipt-wrap"
+              [class.conf-page__receipt-wrap--print-blocked]="!evalState.printPermitted"
+              aria-label="Simulated payment receipt"
+            >
               <app-payment-receipt
                 [order]="order"
                 [payment]="pay"

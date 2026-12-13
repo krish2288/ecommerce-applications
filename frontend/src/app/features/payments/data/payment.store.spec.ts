@@ -214,4 +214,47 @@ describe('PaymentStore', () => {
 
     spy.mockRestore();
   });
+
+  it('never allows payment submission or method changes when navigated via Check Payment Status for active, unknown, failed, or completed payments', async () => {
+    for (const status of ['INITIATED', 'PENDING', 'PROCESSING', 'UNKNOWN', 'FAILED', 'COMPLETED', 'PARTIALLY_REFUNDED'] as const) {
+      TestBed.resetTestingModule();
+      const { store } = setup({
+        lookupFn: vi.fn().mockReturnValue(
+          of<PaymentLookupOutcome>({
+            kind: 'found',
+            payment: {
+              id: 50,
+              paymentReference: 'PAY-CHECK-1',
+              orderId: 51,
+              customerId: 10,
+              amount: 118,
+              currency: 'USD',
+              refundedAmount: status === 'PARTIALLY_REFUNDED' ? 20 : 0,
+              refundableBalance: status === 'PARTIALLY_REFUNDED' ? 98 : 118,
+              paymentMethod: 'CARD',
+              status,
+              gatewayTransactionId: null,
+              simulated: true,
+              provider: 'SIMULATED_GATEWAY',
+              eventDispatchStatus: 'PENDING',
+              eventError: null,
+              transactionDate: null,
+              failureReason: null,
+              createdAt: '2026-12-13T12:00:00Z',
+              transactions: [],
+              refunds: [],
+            },
+          }),
+        ),
+      });
+
+      store.loadOrderForPayment('51');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(store.loadState()).toBe('loaded');
+      expect(store.methodSelectionLocked()).toBe(true);
+      expect(store.canSubmitPayment()).toBe(false);
+    }
+  });
 });

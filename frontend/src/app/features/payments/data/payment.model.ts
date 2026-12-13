@@ -30,6 +30,16 @@ export type BackendPaymentMethod = (typeof ALL_BACKEND_PAYMENT_METHODS)[number];
 export const SUPPORTED_IMMEDIATE_PAYMENT_METHODS = ['CARD', 'UPI', 'NET_BANKING'] as const;
 export type SupportedPaymentMethod = (typeof SUPPORTED_IMMEDIATE_PAYMENT_METHODS)[number];
 
+export const SUPPORTED_TRANSACTION_TYPES = ['CHARGE', 'REFUND'] as const;
+export const SUPPORTED_TRANSACTION_STATUSES = [
+  'INITIATED',
+  'PROCESSING',
+  'SUCCEEDED',
+  'FAILED',
+  'UNKNOWN',
+] as const;
+export const SUPPORTED_REFUND_STATUSES = ['PENDING', 'COMPLETED', 'FAILED'] as const;
+
 export const PAYMENT_EVENT_DISPATCH_STATUS_VALUES = [
   'PENDING',
   'SENT',
@@ -208,7 +218,9 @@ export function isAbandonedPreClaimPayment(
       ? orderOrStatus.paymentClaimStatus ?? null
       : null;
 
-  const hasNonFailedOrUnknownTx = payment.transactions.some(
+  const txs = Array.isArray(payment.transactions) ? payment.transactions : [];
+
+  const hasNonFailedOrUnknownTx = txs.some(
     (tx) =>
       tx.status === 'SUCCEEDED' ||
       tx.status === 'PROCESSING' ||
@@ -230,7 +242,7 @@ export function isAbandonedPreClaimPayment(
   return (
     payment.eventDispatchStatus === 'NOT_REQUIRED' &&
     Boolean(payment.failureReason?.trim()) &&
-    payment.transactions.length > 0 &&
-    payment.transactions.every((tx) => tx.status === 'FAILED')
+    txs.length > 0 &&
+    txs.every((tx) => tx.status === 'FAILED')
   );
 }

@@ -6,6 +6,13 @@ import {
   PaymentLookupOutcome,
   PaymentRecordStatus,
 } from '../../payments/data/payment.model';
+import { PaymentDetailRefundSyncState } from '../../payments/data/payment-history.model';
+import {
+  hasUniqueRefunds,
+  isValidRefundRecord,
+  sumCompletedRefundCents,
+  toNonNegativeCentsHalfUp,
+} from '../../payments/data/payment-ledger.utils';
 import {
   isPaymentAndOrderFullySynchronized,
   validateExistingPaymentConsistency,
@@ -135,6 +142,7 @@ export function evaluateOrderConfirmation(
   order: OrderDto,
   paymentLookup: PaymentLookupOutcome,
   expectedCustomerId: number | null,
+  refundSync: PaymentDetailRefundSyncState | null = null,
 ): OrderConfirmationEvaluation {
   const payment = paymentLookup.kind === 'found' ? paymentLookup.payment : null;
   const monetary = buildMonetarySummary(order, payment);
@@ -259,20 +267,97 @@ export function evaluateOrderConfirmation(
       (p.refundedAmount ?? 0) > 0 ||
       (p.refunds?.length ?? 0) > 0
     ) {
+      const currency = (p.currency ?? '').trim().toUpperCase();
+      const amountCents = toCentsHalfUp(p.amount);
+      const refundedAmt =
+        typeof p.refundedAmount === 'number' && Number.isFinite(p.refundedAmount)
+          ? p.refundedAmount
+          : Number.NaN;
+      const refundedCents = toNonNegativeCentsHalfUp(refundedAmt);
+      const balanceCents =
+        p.refundableBalance === undefined || p.refundableBalance === null
+          ? amountCents !== null && refundedCents !== null
+            ? amountCents - refundedCents
+            : null
+          : toNonNegativeCentsHalfUp(p.refundableBalance);
+      const balanceInvalid =
+        amountCents === null ||
+        refundedCents === null ||
+        balanceCents === null ||
+        refundedCents > amountCents ||
+        refundedCents + balanceCents !== amountCents;
+
+      const embeddedRefunds = Array.isArray(p.refunds) ? p.refunds : [];
+      const refundsList =
+        refundSync && refundSync.status === 'verified' ? refundSync.refunds : embeddedRefunds;
+      const refundsInvalid =
+        !Array.isArray(p.refunds) ||
+        !hasUniqueRefunds(refundsList) ||
+        refundsList.some((r) => !isValidRefundRecord(r, p.id, order.id, currency));
+      const completedSumCents = sumCompletedRefundCents(refundsList);
+      const refundSumMismatch =
+        refundsList.length > 0 &&
+        (completedSumCents === null ||
+          refundedCents === null ||
+          completedSumCents !== refundedCents);
+      const missingRefundRows =
+        (refundedCents !== null && refundedCents > 0 && refundsList.length === 0) ||
+        ((p.status === 'PARTIALLY_REFUNDED' || p.status === 'REFUNDED') &&
+          refundsList.length === 0);
+      const statusAmountContradiction =
+        (p.status === 'PARTIALLY_REFUNDED' &&
+          (refundedCents === null ||
+            amountCents === null ||
+            refundedCents <= 0 ||
+            refundedCents >= amountCents)) ||
+        (p.status === 'REFUNDED' &&
+          (refundedCents === null || amountCents === null || refundedCents !== amountCents)) ||
+        (p.status === 'COMPLETED' &&
+          ((refundedCents !== null && refundedCents > 0) ||
+            refundsList.some((r) => r.status === 'COMPLETED')));
+      const crossServiceContradiction =
+        order.paymentStatus === 'REFUNDED' &&
+        p.status === 'COMPLETED' &&
+        (refundedCents === 0 || refundedCents === null) &&
+        refundsList.length === 0;
+      const refundNotFinalized =
+        p.status === 'REFUND_PENDING' ||
+        p.status === 'REFUND_FAILED' ||
+        refundsList.some((r) => r.status === 'PENDING' || r.status === 'FAILED');
+      const refundSyncBlocked =
+        refundSync !== null &&
+        refundSync !== undefined &&
+        (refundSync.status === 'unavailable' ||
+          refundSync.status === 'contradictory' ||
+          !refundSync.refundAmountsVerified);
+      const allowAdjustedPrint =
+        !balanceInvalid &&
+        !refundsInvalid &&
+        !refundSumMismatch &&
+        !missingRefundRows &&
+        !statusAmountContradiction &&
+        !crossServiceContradiction &&
+        !refundNotFinalized &&
+        !refundSyncBlocked;
+
       return {
         kind: 'refund-related',
         tone: 'warning',
         eyebrow: `PAYMENT REFUND ACTIVITY · ${p.status}`,
         headline: `Refund recorded for ${order.orderNumber}`,
-        description:
-          'This payment includes refund activity and is shown as an authoritative refund-adjusted transaction record rather than an active unrefunded confirmation.',
+        description: allowAdjustedPrint
+          ? 'This payment includes refund activity and is shown as an authoritative refund-adjusted transaction record rather than an active unrefunded confirmation.'
+          : 'This payment reflects pending, unavailable, or contradictory refund ledger data. Adjusted receipt printing is disabled until refund records reconcile cleanly.',
         simulationNote,
         receiptPermitted: true,
-        printPermitted: true,
+        printPermitted: allowAdjustedPrint,
         isFinalConfirmedReceipt: false,
         markConfirmationComplete: false,
         shouldPoll: false,
-        blockingReason: null,
+        blockingReason: allowAdjustedPrint
+          ? null
+          : (refundSync?.notice ??
+            'Adjusted receipt printing disabled while refund records are pending, failed, unavailable, or inconsistent.'),
         monetary,
       };
     }

@@ -1,0 +1,118 @@
+<article
+  class="ph-card surface-card"
+  [attr.aria-labelledby]="'payment-title-' + vm().payment.id"
+>
+  <header class="ph-card__top">
+    <div class="ph-card__identity">
+      <p class="ph-card__eyebrow text-muted">PAYMENT REFERENCE</p>
+      <h2 [id]="'payment-title-' + vm().payment.id" class="ph-card__ref tabular-nums">
+        {{ vm().payment.paymentReference }}
+      </h2>
+      <p class="ph-card__meta text-secondary tabular-nums">
+        <span>Order #{{ vm().payment.orderId }}</span>
+        <span aria-hidden="true">·</span>
+        <span>{{ vm().methodLabel }}</span>
+      </p>
+      <p class="ph-card__date text-secondary tabular-nums">
+        @if (vm().transactionTimestamp; as ts) {
+          {{ vm().transactionTimestampLabel }}: {{ ts | date: 'medium' }}
+        } @else {
+          Transaction date: Unavailable
+        }
+      </p>
+    </div>
+
+    <div class="ph-card__amount-wrap">
+      <span class="ph-card__amount-label text-muted">{{ vm().monetary.amountLabel }}</span>
+      <span class="ph-card__amount tabular-nums">
+        {{ vm().monetary.originalAmount | currency: vm().monetary.currency : 'symbol' : '1.2-2' }}
+      </span>
+      <span class="ph-card__settlement text-secondary tabular-nums">
+        @if (vm().monetary.settledAmount !== null && vm().payment.status !== 'FAILED') {
+          {{ vm().monetary.settledAmountText }} · {{ vm().monetary.currency }}
+        } @else {
+          {{ vm().monetary.settledAmountText }}
+        }
+      </span>
+    </div>
+  </header>
+
+  <div class="ph-card__badges">
+    <app-badge [variant]="vm().statusBadge.variant" [wrap]="true">
+      {{ vm().statusBadge.label }}
+    </app-badge>
+
+    @if (vm().syncBadge; as sync) {
+      <app-badge [variant]="sync.variant" [wrap]="true">
+        {{ sync.label }}
+      </app-badge>
+    }
+
+    @if (vm().payment.simulated) {
+      <app-badge variant="neutral" [showIcon]="false" [wrap]="true">
+        Simulated Record
+      </app-badge>
+    }
+  </div>
+
+  @if (vm().monetary.hasRefundActivity) {
+    <dl class="ph-card__refund-bar tabular-nums">
+      <div class="ph-card__refund-item">
+        <dt>Original Payment</dt>
+        <dd>{{ vm().monetary.originalAmount | currency: vm().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+      </div>
+      <div class="ph-card__refund-item">
+        <dt>Refunded</dt>
+        <dd>{{ vm().monetary.refundedAmount | currency: vm().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+      </div>
+      <div class="ph-card__refund-item">
+        <dt>Remaining Refundable</dt>
+        <dd>{{ vm().monetary.refundableBalance | currency: vm().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+      </div>
+    </dl>
+  }
+
+  @if (vm().attentionNotice; as notice) {
+    <p
+      class="ph-card__notice"
+      [class]="'ph-card__notice ph-card__notice--' + notice.variant"
+      role="status"
+    >
+      <app-icon [name]="notice.variant === 'info' ? 'info' : 'alert'" size="xs" />
+      <span>{{ notice.message }}</span>
+    </p>
+  }
+
+  <div class="ph-card__activity text-secondary tabular-nums">
+    <span>
+      {{ vm().attemptCount }} {{ vm().attemptCount === 1 ? 'recorded attempt' : 'recorded attempts' }}
+    </span>
+    @if (vm().refundCount > 0) {
+      <span aria-hidden="true">·</span>
+      <span>{{ vm().refundCount }} {{ vm().refundCount === 1 ? 'refund record' : 'refund records' }}</span>
+    }
+  </div>
+
+  <footer class="ph-card__footer">
+    <a
+      class="ph-card__cta ph-card__cta--secondary"
+      [routerLink]="['/account/orders', vm().payment.orderId]"
+    >
+      View Order #{{ vm().payment.orderId }}
+    </a>
+
+    @if (vm().secondaryAction; as action) {
+      <a class="ph-card__cta ph-card__cta--secondary" [routerLink]="action.route">
+        {{ action.label }}
+      </a>
+    }
+
+    <a
+      class="ph-card__cta ph-card__cta--primary"
+      [routerLink]="['/account/payments', vm().payment.id]"
+      [state]="currentQuery() ? { returnPaymentsQuery: currentQuery() } : undefined"
+    >
+      View Payment Details
+    </a>
+  </footer>
+</article>

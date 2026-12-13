@@ -180,18 +180,19 @@ export const routes: Routes = [
           },
           {
             path: 'payments',
-            loadComponent: loadRouteStatus,
+            loadComponent: () =>
+              import('./features/payments/pages/payment-history/payment-history').then(
+                (m) => m.PaymentHistoryPage,
+              ),
             title: 'Payment History — BREVIK',
-            data: {
-              kind: 'upcoming',
-              eyebrow: 'PAYMENT HISTORY',
-              title: 'Payment History',
-              description:
-                'Customer payment ledger and transaction lookup are scheduled for Phase 9.10.3.',
-              scheduledPhase: 'Phase 9.10.3',
-              primaryActionLabel: 'Return to My Orders',
-              primaryActionRoute: '/account/orders',
-            } satisfies RouteStatusData,
+          },
+          {
+            path: 'payments/:id',
+            loadComponent: () =>
+              import('./features/payments/pages/payment-detail/payment-detail').then(
+                (m) => m.PaymentDetailPage,
+              ),
+            title: 'Payment Details — BREVIK',
           },
           {
             path: 'notifications',

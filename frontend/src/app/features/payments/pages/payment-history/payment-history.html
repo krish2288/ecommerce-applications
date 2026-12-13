@@ -1,0 +1,88 @@
+<section class="ph-page" aria-labelledby="payments-heading">
+  <header class="ph-page__header">
+    <div class="ph-page__title-group">
+      <h1 id="payments-heading" class="ph-page__title">My Payments</h1>
+      <p class="ph-page__subtitle text-secondary">
+        Reverse-chronological payment attempts, settled simulated charges, and refund balances for your BREVIK account. Open a record to inspect gateway attempts or eligible receipts.
+      </p>
+      @if (paymentCountSummary(); as summary) {
+        <p class="ph-page__count text-secondary tabular-nums">{{ summary }}</p>
+      }
+    </div>
+
+    <div class="ph-page__actions">
+      <app-button
+        variant="outline"
+        size="md"
+        type="button"
+        [loading]="store.refreshing()"
+        [disabled]="store.isLoading() || store.refreshing()"
+        (pressed)="onRefresh()"
+      >
+        Refresh Payments
+      </app-button>
+    </div>
+  </header>
+
+  @if (store.isLoading() || store.loadState() === 'idle') {
+    <div class="ph-page__skeletons" aria-busy="true" aria-label="Loading payment history">
+      @for (item of skeletonPlaceholders; track item) {
+        <div class="surface-card ph-page__skel-card">
+          <div class="ph-page__skel-top">
+            <app-skeleton width="34%" height="22px" />
+            <app-skeleton width="22%" height="26px" />
+          </div>
+          <app-skeleton width="58%" height="18px" />
+          <app-skeleton width="100%" height="52px" />
+        </div>
+      }
+    </div>
+  } @else if (store.loadState() === 'error') {
+    @if (store.errorStatus() === 403) {
+      <app-empty-state
+        icon="alert"
+        title="Payment history access restricted"
+        [description]="store.errorMessage() ?? 'You do not have permission to view these payment records.'"
+        actionLabel="View My Orders"
+        (actionClick)="goToOrders()"
+      />
+    } @else {
+      <app-error-state
+        title="Unable to load payments"
+        [message]="store.errorMessage() ?? 'Payment Service is temporarily unavailable. Retry without initiating a new payment.'"
+        retryLabel="Retry"
+        [retrying]="store.refreshing()"
+        (retry)="onRefresh()"
+      />
+    }
+  } @else if (store.loadState() === 'empty') {
+    <app-empty-state
+      icon="credit-card"
+      title="No payment records yet"
+      description="Once you initiate or complete a simulated checkout payment, its transaction and refund history will appear here."
+      actionLabel="Browse Catalog"
+      (actionClick)="goToCatalog()"
+    >
+      <div class="ph-page__empty-links">
+        <a class="ph-page__text-link" routerLink="/account/orders">View My Orders</a>
+      </div>
+    </app-empty-state>
+  } @else {
+    <div class="ph-page__list" [attr.aria-busy]="store.refreshing() ? 'true' : null">
+      @for (card of store.cards(); track card.payment.id) {
+        <app-payment-history-card [vm]="card" [currentQuery]="store.query()" />
+      }
+    </div>
+
+    <div class="ph-page__pagination">
+      <app-pagination
+        [pageIndex]="store.pageMeta().number"
+        [totalPages]="store.pageMeta().totalPages"
+        [totalElements]="store.pageMeta().totalElements"
+        [pageSize]="store.pageMeta().size"
+        ariaLabel="Payment history pagination"
+        (pageChange)="onPageChange($event)"
+      />
+    </div>
+  }
+</section>

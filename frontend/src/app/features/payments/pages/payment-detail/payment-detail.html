@@ -1,0 +1,335 @@
+<div class="pd-page">
+  @if (store.loadState() === 'loading' || store.loadState() === 'idle') {
+    <div class="pd-page__skeleton" aria-busy="true" aria-label="Loading payment details">
+      <div class="pd-page__skel-card surface-card">
+        <app-skeleton width="32%" height="18px" />
+        <app-skeleton width="48%" height="32px" />
+        <app-skeleton width="65%" height="20px" />
+      </div>
+      <div class="pd-page__skel-card surface-card">
+        <app-skeleton width="40%" height="24px" />
+        <app-skeleton width="100%" height="180px" />
+      </div>
+    </div>
+  } @else if (store.loadState() === 'invalid-id') {
+    <div class="pd-page__state">
+      <h1 class="sr-only">Invalid Payment Identifier</h1>
+      <app-empty-state
+        icon="alert"
+        title="Invalid payment identifier"
+        description="The requested payment link does not contain a valid positive numeric payment ID."
+        actionLabel="Back to My Payments"
+        (actionClick)="goToPayments()"
+      />
+    </div>
+  } @else if (store.loadState() === 'error') {
+    <div class="pd-page__state">
+      @if (store.errorStatus() === 404 || store.errorStatus() === 400) {
+        <h1 class="sr-only">Payment Not Found</h1>
+        <app-empty-state
+          icon="alert"
+          title="Payment record not found"
+          [description]="store.errorMessage() ?? 'We could not locate that payment under your signed-in account.'"
+          actionLabel="Back to My Payments"
+          (actionClick)="goToPayments()"
+        />
+      } @else if (store.errorStatus() === 403) {
+        <h1 class="sr-only">Payment Access Restricted</h1>
+        <app-empty-state
+          icon="alert"
+          title="Payment access restricted"
+          description="You are not authorized to view transaction or refund details for this payment."
+          actionLabel="Back to My Payments"
+          (actionClick)="goToPayments()"
+        />
+      } @else {
+        <h1 class="sr-only">Payment Details Unavailable</h1>
+        <app-error-state
+          title="Unable to load payment details"
+          [message]="store.errorMessage() ?? 'Payment Service could not be reached right now. Retry below without initiating a new payment.'"
+          retryLabel="Retry"
+          [retrying]="store.refreshing()"
+          (retry)="onRefresh()"
+        />
+      }
+    </div>
+  } @else if (store.payment(); as pay) {
+    <div class="pd-page__stack">
+      @if (store.monetary(); as mon) {
+        @if (store.statusBadge(); as statusBadge) {
+          <app-payment-detail-header
+            [payment]="pay"
+            [monetary]="mon"
+            [statusBadge]="statusBadge"
+            [syncBadge]="store.syncBadge()"
+            [attentionNotice]="store.attentionNotice()"
+            [methodLabel]="store.methodLabel()"
+            [orderNumber]="store.orderContext()?.order?.orderNumber ?? null"
+            [refreshing]="store.refreshing()"
+            [returnQuery]="returnPaymentsQuery()"
+            (refreshRequested)="onRefresh()"
+          />
+        }
+      }
+
+      <div class="pd-page__grid">
+        <div class="pd-page__primary">
+          @if (store.monetary(); as mon) {
+            <section class="pd-summary surface-card" aria-labelledby="pd-monetary-heading">
+              <div class="pd-summary__head">
+                <div>
+                  <p class="pd-summary__eyebrow text-muted">MONETARY &amp; GATEWAY LEDGER</p>
+                  <h2 id="pd-monetary-heading" class="pd-summary__title">
+                    Recorded Payment Details
+                  </h2>
+                </div>
+              </div>
+
+              <dl class="pd-summary__facts tabular-nums">
+                @if (mon.amountLabel !== 'Settled Amount') {
+                  <div class="pd-summary__fact">
+                    <dt>{{ mon.amountLabel }}</dt>
+                    <dd>{{ mon.originalAmount | currency: mon.currency : 'symbol' : '1.2-2' }}</dd>
+                  </div>
+                }
+
+                <div class="pd-summary__fact">
+                  <dt>Settled Amount</dt>
+                  <dd>
+                    @if (mon.settledAmount !== null && pay.status !== 'FAILED') {
+                      {{ mon.settledAmount | currency: mon.currency : 'symbol' : '1.2-2' }}
+                    } @else {
+                      {{ mon.settledAmountText }}
+                    }
+                  </dd>
+                </div>
+
+                <div class="pd-summary__fact">
+                  <dt>
+                    @if (store.refundSync()?.refundAmountsVerified === false) {
+                      Recorded Refunded Amount (Unverified)
+                    } @else {
+                      Verified Refunded Amount
+                    }
+                  </dt>
+                  <dd>{{ mon.refundedAmount | currency: mon.currency : 'symbol' : '1.2-2' }}</dd>
+                </div>
+
+                <div class="pd-summary__fact">
+                  <dt>Remaining Refundable Balance</dt>
+                  <dd>{{ mon.refundableBalance | currency: mon.currency : 'symbol' : '1.2-2' }}</dd>
+                </div>
+
+                <div class="pd-summary__fact">
+                  <dt>Currency</dt>
+                  <dd>{{ mon.currency }}</dd>
+                </div>
+
+                @if (store.methodLabel(); as methodLabel) {
+                  <div class="pd-summary__fact">
+                    <dt>Payment Method</dt>
+                    <dd>{{ methodLabel }}</dd>
+                  </div>
+                }
+
+                @if (pay.provider) {
+                  <div class="pd-summary__fact">
+                    <dt>Provider</dt>
+                    <dd>{{ pay.provider }}</dd>
+                  </div>
+                }
+
+                <div class="pd-summary__fact">
+                  <dt>Gateway Transaction ID</dt>
+                  <dd>{{ pay.gatewayTransactionId || 'Not assigned' }}</dd>
+                </div>
+
+                @if (store.eventDispatchLabel(); as dispatchLabel) {
+                  <div class="pd-summary__fact">
+                    <dt>Payment Event Dispatch</dt>
+                    <dd>{{ dispatchLabel }}</dd>
+                  </div>
+                }
+
+                <div class="pd-summary__fact">
+                  <dt>Transaction Date</dt>
+                  <dd>
+                    @if (pay.transactionDate; as txDate) {
+                      {{ txDate | date: 'medium' }}
+                    } @else {
+                      Unavailable
+                    }
+                  </dd>
+                </div>
+
+                <div class="pd-summary__fact">
+                  <dt>Record Created</dt>
+                  <dd>
+                    @if (pay.createdAt; as createdAt) {
+                      {{ createdAt | date: 'medium' }}
+                    } @else {
+                      Unavailable
+                    }
+                  </dd>
+                </div>
+              </dl>
+
+              @if (pay.eventError) {
+                <p class="pd-summary__inline-alert" role="status">
+                  <app-icon name="alert" size="xs" />
+                  <span>Event dispatch note: {{ pay.eventError }}</span>
+                </p>
+              }
+
+              @if (pay.simulated) {
+                <p class="pd-summary__sim-note text-muted">
+                  Simulated development payment record — no real funds were charged or refunded.
+                </p>
+              }
+            </section>
+          }
+
+          <app-payment-transactions-list [transactions]="pay.transactions" />
+        </div>
+
+        <div class="pd-page__secondary">
+          <section class="pd-order-card surface-card" aria-labelledby="pd-order-heading">
+            <div class="pd-order-card__head">
+              <div>
+                <p class="pd-order-card__eyebrow text-muted">LINKED ORDER &amp; RECEIPT ACCESS</p>
+                <h2 id="pd-order-heading" class="pd-order-card__title">
+                  @if (store.orderContext()?.order; as ord) {
+                    {{ ord.orderNumber }}
+                  } @else {
+                    Order #{{ pay.orderId }}
+                  }
+                </h2>
+              </div>
+            </div>
+
+            @if (store.orderContext(); as ctx) {
+              @if (ctx.status === 'verified' && ctx.order && ctx.confirmationEval) {
+                <div class="pd-order-card__badges">
+                  @if (orderLifecycleBadge(); as lc) {
+                    <app-badge [variant]="lc.variant" size="sm" [wrap]="true">
+                      {{ lc.label }}
+                    </app-badge>
+                  }
+                  @if (store.linkedOrderPayment(); as op) {
+                    <app-badge [variant]="op.badge.variant" size="sm" [wrap]="true">
+                      {{ op.badge.label }}
+                    </app-badge>
+                  }
+                </div>
+
+                @if (store.linkedOrderPayment()?.coarseRefundNote; as coarseNote) {
+                  <p class="pd-order-card__note pd-order-card__note--info" role="note">
+                    <app-icon name="info" size="xs" />
+                    <span>{{ coarseNote }}</span>
+                  </p>
+                }
+
+                <dl class="pd-order-card__facts tabular-nums">
+                  <div class="pd-order-card__fact">
+                    <dt>Authoritative Order Total</dt>
+                    <dd>{{ ctx.order.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+                  </div>
+                  <div class="pd-order-card__fact">
+                    <dt>Inventory Status</dt>
+                    <dd>{{ ctx.order.inventoryStatus }}</dd>
+                  </div>
+                </dl>
+
+                @if (ctx.confirmationEval.receiptPermitted) {
+                  <p
+                    class="pd-order-card__note"
+                    [class]="
+                      ctx.confirmationEval.printPermitted
+                        ? 'pd-order-card__note pd-order-card__note--ok'
+                        : 'pd-order-card__note pd-order-card__note--warn'
+                    "
+                    role="status"
+                  >
+                    <app-icon
+                      [name]="ctx.confirmationEval.printPermitted ? 'check-circle' : 'alert'"
+                      size="xs"
+                    />
+                    <span>
+                      @if (ctx.confirmationEval.printPermitted) {
+                        Confirmation and printable simulated receipt are available for this order.
+                      } @else {
+                        {{
+                          ctx.confirmationEval.blockingReason ??
+                            'Order confirmation is available read-only while reconciliation completes; printing is disabled until reconciled.'
+                        }}
+                      }
+                    </span>
+                  </p>
+                } @else {
+                  <p class="pd-order-card__note pd-order-card__note--info" role="status">
+                    <app-icon name="info" size="xs" />
+                    <span>
+                      {{ ctx.confirmationEval.blockingReason ?? ctx.confirmationEval.description }}
+                    </span>
+                  </p>
+                }
+
+                <div class="pd-order-card__actions">
+                  @if (ctx.confirmationEval.receiptPermitted) {
+                    <a
+                      class="pd-order-card__cta pd-order-card__cta--primary"
+                      [routerLink]="['/orders', pay.orderId, 'confirmation']"
+                    >
+                      View Confirmation &amp; Receipt
+                    </a>
+                  } @else if (ctx.confirmationEval.kind === 'unknown-or-processing') {
+                    <a
+                      class="pd-order-card__cta pd-order-card__cta--primary"
+                      [routerLink]="['/checkout/payment', pay.orderId]"
+                    >
+                      Check Payment Status
+                    </a>
+                  }
+
+                  <a
+                    class="pd-order-card__cta pd-order-card__cta--secondary"
+                    [routerLink]="['/account/orders', pay.orderId]"
+                  >
+                    View Order Details
+                  </a>
+                </div>
+              } @else {
+                <p class="pd-order-card__note pd-order-card__note--warn" role="status">
+                  <app-icon name="alert" size="xs" />
+                  <span>
+                    {{
+                      ctx.errorMessage ??
+                        'Linked order verification is temporarily unavailable. Receipt eligibility cannot be confirmed until Order Service responds.'
+                    }}
+                  </span>
+                </p>
+
+                <div class="pd-order-card__actions">
+                  <a
+                    class="pd-order-card__cta pd-order-card__cta--secondary"
+                    [routerLink]="['/account/orders', pay.orderId]"
+                  >
+                    View Order Details
+                  </a>
+                </div>
+              }
+            }
+          </section>
+
+          @if (store.monetary(); as mon) {
+            <app-payment-refunds-list
+              [refunds]="store.refunds()"
+              [monetary]="mon"
+              [refundSync]="store.refundSync()"
+            />
+          }
+        </div>
+      </div>
+    </div>
+  }
+</div>

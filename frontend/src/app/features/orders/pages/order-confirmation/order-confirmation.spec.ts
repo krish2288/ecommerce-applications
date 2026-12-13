@@ -2,12 +2,13 @@ import { DOCUMENT } from '@angular/common';
 import { computed, provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, ParamMap, provideRouter } from '@angular/router';
-import { BehaviorSubject, of } from 'rxjs';
+import { BehaviorSubject, Observable, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { AuthUser } from '../../../../core/auth/auth.model';
 import { AuthStore } from '../../../../core/auth/auth.store';
+import { ApiError } from '../../../../core/errors/api-error.model';
 import { PaymentApiService } from '../../../payments/data/payment-api.service';
-import { PaymentDto, PaymentLookupOutcome } from '../../../payments/data/payment.model';
+import { PaymentDto, PaymentLookupOutcome, PaymentRefundDto } from '../../../payments/data/payment.model';
 import { OrderApiService } from '../../data/order-api.service';
 import { OrderDto } from '../../data/order.model';
 import { OrderConfirmationPage } from './order-confirmation';
@@ -76,6 +77,7 @@ describe('OrderConfirmationPage', () => {
     orderIdParam?: string;
     order?: OrderDto;
     lookupOutcome?: PaymentLookupOutcome;
+    refundsResult$?: Observable<readonly PaymentRefundDto[]>;
   }) {
     const param$ = new BehaviorSubject<ParamMap>(
       convertToParamMap({ orderId: options?.orderIdParam ?? '91' }),
@@ -88,6 +90,9 @@ describe('OrderConfirmationPage', () => {
           options?.lookupOutcome ?? { kind: 'found', payment: makePayment() },
         ),
       );
+    const getPaymentRefunds = vi
+      .fn()
+      .mockReturnValue(options?.refundsResult$ ?? of<readonly PaymentRefundDto[]>([]));
     const printSpy = vi.fn();
 
     TestBed.configureTestingModule({
@@ -111,7 +116,7 @@ describe('OrderConfirmationPage', () => {
           },
         },
         { provide: OrderApiService, useValue: { getOrderById, getOrderItems: vi.fn() } },
-        { provide: PaymentApiService, useValue: { lookupPaymentByOrderId } },
+        { provide: PaymentApiService, useValue: { lookupPaymentByOrderId, getPaymentRefunds } },
       ],
     });
 
@@ -249,5 +254,62 @@ describe('OrderConfirmationPage', () => {
     const el = pendingRelease.fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('inventory has not yet been confirmed as released');
     expect(el.textContent).not.toContain('reserved inventory has been released');
+  });
+
+  it('hides all print buttons, adds print-block class, and blocks print handler when refund records are unavailable or pending on direct confirmation load', async () => {
+    const refund: PaymentRefundDto = {
+      id: 31,
+      refundReference: 'RFND-031',
+      paymentId: 50,
+      orderId: 91,
+      amount: 40,
+      currency: 'USD',
+      status: 'COMPLETED',
+      reason: 'Return',
+      gatewayRefundId: 'SIM-RFND-31',
+      simulated: true,
+      failureReason: null,
+      createdAt: '2026-12-13T13:00:00Z',
+    };
+    const unavailable = setup({
+      order: makeOrder({ paymentStatus: 'REFUNDED' }),
+      lookupOutcome: {
+        kind: 'found',
+        payment: makePayment({
+          status: 'PARTIALLY_REFUNDED',
+          refundedAmount: 40,
+          refundableBalance: 254.98,
+          refunds: [refund],
+        }),
+      },
+      refundsResult$: throwError(
+        () =>
+          new ApiError({
+            kind: 'GATEWAY',
+            status: 503,
+            errorCode: 'SERVICE_UNAVAILABLE',
+            message: 'Service temporarily unavailable',
+            fieldErrors: null,
+            requestId: null,
+            timestamp: null,
+            path: '/api/payments/50/refunds',
+            isNetworkError: false,
+          }),
+      ),
+    });
+    await unavailable.fixture.whenStable();
+
+    const el = unavailable.fixture.nativeElement as HTMLElement;
+    const printButtons = Array.from(el.querySelectorAll('button')).filter((b) =>
+      b.textContent?.includes('Print / Save Receipt as PDF'),
+    );
+    expect(printButtons.length).toBe(0);
+    expect(el.querySelector('.conf-page__receipt-wrap--print-blocked')).not.toBeNull();
+    expect(el.querySelector('.conf-receipt__status-banner')?.textContent).toContain(
+      'Printing Disabled',
+    );
+    (unavailable.fixture.componentInstance as unknown as { onPrintReceipt: () => void }).onPrintReceipt();
+    expect(unavailable.printSpy).not.toHaveBeenCalled();
+    unavailable.viewSpy?.mockRestore();
   });
 });

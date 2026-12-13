@@ -1,0 +1,204 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.ph-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: clamp(var(--sp-4), 3vw, var(--sp-6));
+}
+
+.ph-card__top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--sp-3) var(--sp-5);
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.ph-card__identity {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+
+  p,
+  h2 {
+    margin: 0;
+  }
+}
+
+.ph-card__eyebrow {
+  font-size: var(--fs-eyebrow);
+  font-weight: var(--fw-medium);
+  letter-spacing: var(--ls-eyebrow);
+  text-transform: uppercase;
+}
+
+.ph-card__ref {
+  font-family: var(--font-display);
+  font-size: var(--fs-section-title);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ph-card__meta,
+.ph-card__date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-body-sm);
+}
+
+.ph-card__amount-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+
+  @include mx.respond-above('nav') {
+    align-items: flex-end;
+    text-align: right;
+  }
+}
+
+.ph-card__amount-label {
+  font-size: var(--fs-eyebrow);
+  text-transform: uppercase;
+  letter-spacing: var(--ls-eyebrow);
+}
+
+.ph-card__amount {
+  font-family: var(--font-display);
+  font-size: clamp(1.1875rem, 2vw, 1.5rem);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+}
+
+.ph-card__settlement {
+  font-size: var(--fs-label);
+}
+
+.ph-card__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.ph-card__refund-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--sp-3);
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-stone);
+  border: 1px solid var(--border-default);
+}
+
+.ph-card__refund-item {
+  min-width: 0;
+
+  dt {
+    font-size: var(--fs-label);
+    color: var(--text-muted);
+  }
+
+  dd {
+    margin: 2px 0 0;
+    font-size: var(--fs-body-sm);
+    font-weight: var(--fw-semibold);
+    color: var(--text-primary);
+  }
+}
+
+.ph-card__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-body-sm);
+  line-height: 1.5;
+
+  &--warning {
+    background-color: var(--status-warning-bg);
+    border: 1px solid var(--status-warning-border);
+    color: var(--status-warning);
+  }
+
+  &--error {
+    background-color: var(--status-error-bg);
+    border: 1px solid var(--status-error-border);
+    color: var(--status-error);
+  }
+
+  &--info {
+    background-color: var(--bg-stone);
+    border: 1px solid var(--border-default);
+    color: var(--text-secondary);
+  }
+}
+
+.ph-card__activity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-label);
+}
+
+.ph-card__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border-default);
+}
+
+.ph-card__cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  text-decoration: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+
+  &--primary {
+    background-color: var(--cta-primary-bg);
+    color: var(--cta-primary-text);
+    border: 1px solid var(--cta-primary-bg);
+
+    &:hover {
+      background-color: var(--cta-primary-bg-hover);
+      border-color: var(--cta-primary-bg-hover);
+    }
+  }
+
+  &--secondary {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border-control);
+
+    &:hover {
+      background-color: var(--bg-stone);
+    }
+  }
+}

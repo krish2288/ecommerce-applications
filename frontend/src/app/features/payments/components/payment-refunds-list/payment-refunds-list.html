@@ -1,0 +1,98 @@
+<section class="pay-refunds surface-card" aria-labelledby="pay-refunds-heading">
+  <div class="pay-refunds__header">
+    <div>
+      <p class="pay-refunds__eyebrow text-muted">REFUND LEDGER</p>
+      <h2 id="pay-refunds-heading" class="pay-refunds__title">Refunds &amp; Refundable Balance</h2>
+    </div>
+    <span class="pay-refunds__count text-secondary tabular-nums">
+      {{ refunds().length }}
+      {{ refunds().length === 1 ? 'record' : 'records' }}
+    </span>
+  </div>
+
+  @if (refundSync()?.notice; as notice) {
+    <p class="pay-refunds__notice" role="status">
+      <app-icon name="info" size="xs" />
+      <span>{{ notice }}</span>
+    </p>
+  }
+
+  <dl class="pay-refunds__summary tabular-nums">
+    <div class="pay-refunds__sum-item">
+      <dt>{{ monetary().amountLabel }}</dt>
+      <dd>{{ monetary().originalAmount | currency: monetary().currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+    <div class="pay-refunds__sum-item">
+      <dt>
+        @if (refundSync()?.refundAmountsVerified === false) {
+          Recorded Refunded Amount (Unverified)
+        } @else {
+          Refunded Amount
+        }
+      </dt>
+      <dd>{{ monetary().refundedAmount | currency: monetary().currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+    <div class="pay-refunds__sum-item">
+      <dt>Remaining Refundable Balance</dt>
+      <dd>{{ monetary().refundableBalance | currency: monetary().currency : 'symbol' : '1.2-2' }}</dd>
+    </div>
+  </dl>
+
+  @if (refunds().length === 0) {
+    <p class="pay-refunds__empty text-secondary">
+      No refund records have been recorded for this payment.
+    </p>
+  } @else {
+    <ul class="pay-refunds__list" role="list">
+      @for (rfnd of refunds(); track rfnd.id) {
+        <li class="pay-refunds__item">
+          <div class="pay-refunds__item-top">
+            <div class="pay-refunds__item-id">
+              <strong class="tabular-nums">{{ rfnd.refundReference }}</strong>
+              <app-badge [variant]="statusBadge(rfnd.status).variant" size="sm" [wrap]="true">
+                {{ statusBadge(rfnd.status).label }}
+              </app-badge>
+              @if (rfnd.simulated) {
+                <app-badge variant="neutral" size="sm" [showIcon]="false" [wrap]="true">
+                  Simulated
+                </app-badge>
+              }
+            </div>
+            <span class="pay-refunds__amount tabular-nums">
+              {{ rfnd.amount | currency: rfnd.currency : 'symbol' : '1.2-2' }}
+            </span>
+          </div>
+
+          <p class="pay-refunds__reason">
+            {{ rfnd.reason }}
+          </p>
+
+          <dl class="pay-refunds__meta tabular-nums">
+            @if (rfnd.gatewayRefundId) {
+              <div>
+                <dt>Gateway Refund ID</dt>
+                <dd>{{ rfnd.gatewayRefundId }}</dd>
+              </div>
+            }
+            <div>
+              <dt>Recorded</dt>
+              <dd>
+                @if (rfnd.createdAt; as createdAt) {
+                  {{ createdAt | date: 'medium' }}
+                } @else {
+                  Unavailable
+                }
+              </dd>
+            </div>
+          </dl>
+
+          @if (rfnd.failureReason) {
+            <p class="pay-refunds__failure" role="status">
+              {{ rfnd.failureReason }}
+            </p>
+          }
+        </li>
+      }
+    </ul>
+  }
+</section>

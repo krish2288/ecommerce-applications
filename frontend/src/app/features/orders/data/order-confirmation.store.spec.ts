@@ -77,6 +77,7 @@ describe('OrderConfirmationStore', () => {
     const lookupPaymentByOrderId = vi
       .fn()
       .mockReturnValue(of<PaymentLookupOutcome>({ kind: 'found', payment: makePayment() }));
+    const getPaymentRefunds = vi.fn().mockReturnValue(of([]));
     const startMonitoring = vi.fn();
     const stop = vi.fn();
 
@@ -93,7 +94,7 @@ describe('OrderConfirmationStore', () => {
           },
         },
         { provide: OrderApiService, useValue: { getOrderById, getOrderItems } },
-        { provide: PaymentApiService, useValue: { lookupPaymentByOrderId } },
+        { provide: PaymentApiService, useValue: { lookupPaymentByOrderId, getPaymentRefunds } },
         { provide: PaymentReconciliationService, useValue: { startMonitoring, stop } },
       ],
     });
@@ -107,6 +108,7 @@ describe('OrderConfirmationStore', () => {
       getOrderById,
       getOrderItems,
       lookupPaymentByOrderId,
+      getPaymentRefunds,
       startMonitoring,
       stop,
     };
@@ -211,5 +213,112 @@ describe('OrderConfirmationStore', () => {
     expect(store.loadState()).toBe('error');
     expect(store.errorStatus()).toBe(403);
     expect(lookupPaymentByOrderId).not.toHaveBeenCalled();
+  });
+
+  it('independently verifies GET /api/payments/{id}/refunds on direct load and blocks print on unavailable, contradictory, or 403 refund responses while skipping /refunds on settled orders', () => {
+    const validRefund = {
+      id: 7,
+      refundReference: 'RFND-007',
+      paymentId: 50,
+      orderId: 91,
+      amount: 20,
+      currency: 'USD',
+      status: 'COMPLETED' as const,
+      reason: 'Return',
+      gatewayRefundId: 'SIM-RFND-7',
+      simulated: true,
+      failureReason: null,
+      createdAt: '2026-12-13T13:00:00Z',
+    };
+    const partialPayment = makePayment({
+      status: 'PARTIALLY_REFUNDED',
+      refundedAmount: 20,
+      refundableBalance: 98,
+      refunds: [validRefund],
+    });
+
+    const settledSetup = setup();
+    settledSetup.store.loadConfirmation('91');
+    expect(settledSetup.getPaymentRefunds).not.toHaveBeenCalled();
+    expect(settledSetup.store.evaluation()?.printPermitted).toBe(true);
+
+    TestBed.resetTestingModule();
+
+    const unavailableSetup = setup();
+    unavailableSetup.getOrderById.mockReturnValue(of(makeOrder({ paymentStatus: 'REFUNDED' })));
+    unavailableSetup.lookupPaymentByOrderId.mockReturnValue(
+      of<PaymentLookupOutcome>({ kind: 'found', payment: partialPayment }),
+    );
+    unavailableSetup.getPaymentRefunds.mockReturnValue(
+      throwError(
+        () =>
+          new ApiError({
+            kind: 'GATEWAY',
+            status: 503,
+            errorCode: 'SERVICE_UNAVAILABLE',
+            message: 'Refund ledger unavailable',
+            fieldErrors: null,
+            requestId: null,
+            timestamp: null,
+            path: '/api/payments/50/refunds',
+            isNetworkError: false,
+          }),
+      ),
+    );
+    unavailableSetup.store.loadConfirmation('91');
+    expect(unavailableSetup.getPaymentRefunds).toHaveBeenCalledWith(50);
+    expect(unavailableSetup.store.refundSync()?.status).toBe('unavailable');
+    expect(unavailableSetup.store.evaluation()?.printPermitted).toBe(false);
+
+    TestBed.resetTestingModule();
+
+    const contradictorySetup = setup();
+    contradictorySetup.getOrderById.mockReturnValue(of(makeOrder({ paymentStatus: 'REFUNDED' })));
+    contradictorySetup.lookupPaymentByOrderId.mockReturnValue(
+      of<PaymentLookupOutcome>({ kind: 'found', payment: partialPayment }),
+    );
+    contradictorySetup.getPaymentRefunds.mockReturnValue(of([{ ...validRefund, amount: 10 }]));
+    contradictorySetup.store.loadConfirmation('91');
+    expect(contradictorySetup.store.refundSync()?.status).toBe('contradictory');
+    expect(contradictorySetup.store.evaluation()?.printPermitted).toBe(false);
+
+    TestBed.resetTestingModule();
+
+    const verifiedSetup = setup();
+    verifiedSetup.getOrderById.mockReturnValue(of(makeOrder({ paymentStatus: 'REFUNDED' })));
+    verifiedSetup.lookupPaymentByOrderId.mockReturnValue(
+      of<PaymentLookupOutcome>({ kind: 'found', payment: partialPayment }),
+    );
+    verifiedSetup.getPaymentRefunds.mockReturnValue(of([validRefund]));
+    verifiedSetup.store.loadConfirmation('91');
+    expect(verifiedSetup.store.refundSync()?.status).toBe('verified');
+    expect(verifiedSetup.store.evaluation()?.printPermitted).toBe(true);
+
+    TestBed.resetTestingModule();
+
+    const forbiddenSetup = setup();
+    forbiddenSetup.getOrderById.mockReturnValue(of(makeOrder({ paymentStatus: 'REFUNDED' })));
+    forbiddenSetup.lookupPaymentByOrderId.mockReturnValue(
+      of<PaymentLookupOutcome>({ kind: 'found', payment: partialPayment }),
+    );
+    forbiddenSetup.getPaymentRefunds.mockReturnValue(
+      throwError(
+        () =>
+          new ApiError({
+            kind: 'FORBIDDEN',
+            status: 403,
+            errorCode: 'FORBIDDEN',
+            message: 'Forbidden',
+            fieldErrors: null,
+            requestId: null,
+            timestamp: null,
+            path: '/api/payments/50/refunds',
+            isNetworkError: false,
+          }),
+      ),
+    );
+    forbiddenSetup.store.loadConfirmation('91');
+    expect(forbiddenSetup.store.loadState()).toBe('error');
+    expect(forbiddenSetup.store.errorStatus()).toBe(403);
   });
 });

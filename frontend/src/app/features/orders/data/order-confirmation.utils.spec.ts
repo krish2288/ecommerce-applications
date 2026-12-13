@@ -285,6 +285,23 @@ describe('order-confirmation.utils', () => {
     );
     expect(fullRefund.kind).toBe('refund-related');
     expect(fullRefund.markConfirmationComplete).toBe(false);
+    expect(fullRefund.printPermitted).toBe(false);
+
+    const contradictoryRefund = evaluateOrderConfirmation(
+      makeOrder({ paymentStatus: 'REFUNDED' }),
+      {
+        kind: 'found',
+        payment: makePayment({
+          status: 'COMPLETED',
+          refundedAmount: 0,
+          refundableBalance: 118,
+          refunds: [],
+        }),
+      },
+      10,
+    );
+    expect(contradictoryRefund.kind).toBe('refund-related');
+    expect(contradictoryRefund.printPermitted).toBe(false);
 
     const unavailable = evaluateOrderConfirmation(
       makeOrder(),
@@ -293,5 +310,120 @@ describe('order-confirmation.utils', () => {
     );
     expect(unavailable.kind).toBe('payment-unavailable');
     expect(unavailable.receiptPermitted).toBe(false);
+  });
+
+  it('blocks adjusted receipt printing for pending, failed, duplicate, mismatched-parent, or contradictory refund records while permitting verified refunds', () => {
+    const validCompletedRefund = {
+      id: 1,
+      refundReference: 'RFND-001',
+      paymentId: 50,
+      orderId: 91,
+      amount: 20,
+      currency: 'USD',
+      status: 'COMPLETED' as const,
+      reason: 'Partial adjustment',
+      gatewayRefundId: 'SIM-RFND-1',
+      simulated: true,
+      failureReason: null,
+      createdAt: '2026-12-13T12:15:00Z',
+    };
+
+    const verifiedPartial = evaluateOrderConfirmation(
+      makeOrder(),
+      {
+        kind: 'found',
+        payment: makePayment({
+          status: 'PARTIALLY_REFUNDED',
+          refundedAmount: 20,
+          refundableBalance: 98,
+          refunds: [validCompletedRefund],
+        }),
+      },
+      10,
+      { status: 'verified', refunds: [validCompletedRefund], refundAmountsVerified: true, notice: null },
+    );
+    expect(verifiedPartial.printPermitted).toBe(true);
+
+    const unavailableSync = evaluateOrderConfirmation(
+      makeOrder(),
+      {
+        kind: 'found',
+        payment: makePayment({
+          status: 'PARTIALLY_REFUNDED',
+          refundedAmount: 20,
+          refundableBalance: 98,
+          refunds: [validCompletedRefund],
+        }),
+      },
+      10,
+      { status: 'unavailable', refunds: [validCompletedRefund], refundAmountsVerified: false, notice: '503' },
+    );
+    expect(unavailableSync.printPermitted).toBe(false);
+
+    const pendingRow = evaluateOrderConfirmation(
+      makeOrder(),
+      {
+        kind: 'found',
+        payment: makePayment({
+          status: 'PARTIALLY_REFUNDED',
+          refundedAmount: 20,
+          refundableBalance: 98,
+          refunds: [
+            validCompletedRefund,
+            { ...validCompletedRefund, id: 2, refundReference: 'RFND-002', status: 'PENDING' },
+          ],
+        }),
+      },
+      10,
+    );
+    expect(pendingRow.printPermitted).toBe(false);
+
+    const failedRow = evaluateOrderConfirmation(
+      makeOrder(),
+      {
+        kind: 'found',
+        payment: makePayment({
+          status: 'PARTIALLY_REFUNDED',
+          refundedAmount: 20,
+          refundableBalance: 98,
+          refunds: [
+            validCompletedRefund,
+            { ...validCompletedRefund, id: 3, refundReference: 'RFND-003', status: 'FAILED' },
+          ],
+        }),
+      },
+      10,
+    );
+    expect(failedRow.printPermitted).toBe(false);
+
+    const wrongParent = evaluateOrderConfirmation(
+      makeOrder(),
+      {
+        kind: 'found',
+        payment: makePayment({
+          status: 'PARTIALLY_REFUNDED',
+          refundedAmount: 20,
+          refundableBalance: 98,
+          refunds: [{ ...validCompletedRefund, paymentId: 999 }],
+        }),
+      },
+      10,
+    );
+    expect(wrongParent.printPermitted).toBe(false);
+
+    const zeroRefundOnRefundedStatus = evaluateOrderConfirmation(
+      makeOrder({ paymentStatus: 'REFUNDED' }),
+      {
+        kind: 'found',
+        payment: makePayment({
+          status: 'REFUNDED',
+          refundedAmount: 0,
+          refundableBalance: 118,
+          refunds: [],
+        }),
+      },
+      10,
+    );
+    expect(zeroRefundOnRefundedStatus.printPermitted).toBe(false);
   });
 });

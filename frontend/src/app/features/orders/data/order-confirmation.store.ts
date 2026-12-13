@@ -12,6 +12,11 @@ import { catchError, forkJoin, map, of, Subject, switchMap } from 'rxjs';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ApiError } from '../../../core/errors/api-error.model';
 import { PaymentApiService } from '../../payments/data/payment-api.service';
+import { PaymentDetailRefundSyncState } from '../../payments/data/payment-history.model';
+import {
+  fetchPaymentRefundVerification,
+  hasRefundSignal,
+} from '../../payments/data/payment-ledger.utils';
 import { PaymentDto, PaymentLookupOutcome } from '../../payments/data/payment.model';
 import {
   PaymentReconciliationEvent,
@@ -40,6 +45,7 @@ interface ConfirmationLoadResponse {
   readonly ok: boolean;
   readonly order: OrderDto | null;
   readonly paymentLookup: PaymentLookupOutcome | null;
+  readonly refundSync: PaymentDetailRefundSyncState | null;
   readonly errorStatus: number | null;
   readonly errorMessage: string | null;
 }
@@ -67,6 +73,7 @@ export class OrderConfirmationStore {
   private readonly _errorMessage = signal<string | null>(null);
   private readonly _order = signal<OrderDto | null>(null);
   private readonly _paymentLookup = signal<PaymentLookupOutcome | null>(null);
+  private readonly _refundSync = signal<PaymentDetailRefundSyncState | null>(null);
   private readonly _pollingActive = signal<boolean>(false);
   private readonly _pollingTimedOut = signal<boolean>(false);
 
@@ -80,6 +87,7 @@ export class OrderConfirmationStore {
   readonly errorMessage = this._errorMessage.asReadonly();
   readonly order = this._order.asReadonly();
   readonly paymentLookup = this._paymentLookup.asReadonly();
+  readonly refundSync = this._refundSync.asReadonly();
   readonly pollingActive = this._pollingActive.asReadonly();
   readonly pollingTimedOut = this._pollingTimedOut.asReadonly();
 
@@ -95,7 +103,7 @@ export class OrderConfirmationStore {
       return null;
     }
     const userId = this.authStore.user()?.userId ?? null;
-    return evaluateOrderConfirmation(ord, lookup, userId);
+    return evaluateOrderConfirmation(ord, lookup, userId, this._refundSync());
   });
 
   constructor() {
@@ -110,6 +118,7 @@ export class OrderConfirmationStore {
                   ok: false,
                   order: null,
                   paymentLookup: null,
+                  refundSync: null,
                   errorStatus: null,
                   errorMessage: null,
                 });
@@ -121,6 +130,7 @@ export class OrderConfirmationStore {
                   ok: false,
                   order: null,
                   paymentLookup: null,
+                  refundSync: null,
                   errorStatus: 403,
                   errorMessage: 'You are not authorized to view this order confirmation.',
                 });
@@ -140,14 +150,50 @@ export class OrderConfirmationStore {
                     paymentLookup: this.paymentApi.lookupPaymentByOrderId(req.orderId),
                   }),
                 ),
-                map(({ resolvedOrder, paymentLookup }): ConfirmationLoadResponse => ({
-                  request: req,
-                  ok: true,
-                  order: resolvedOrder,
-                  paymentLookup,
-                  errorStatus: null,
-                  errorMessage: null,
-                })),
+                switchMap(({ resolvedOrder, paymentLookup }) => {
+                  if (paymentLookup.kind !== 'found') {
+                    return of<ConfirmationLoadResponse>({
+                      request: req,
+                      ok: true,
+                      order: resolvedOrder,
+                      paymentLookup,
+                      refundSync: null,
+                      errorStatus: null,
+                      errorMessage: null,
+                    });
+                  }
+
+                  return fetchPaymentRefundVerification(
+                    this.paymentApi,
+                    paymentLookup.payment,
+                    resolvedOrder.paymentStatus,
+                  ).pipe(
+                    map((refundOutcome): ConfirmationLoadResponse => {
+                      if (refundOutcome.forbidden) {
+                        return {
+                          request: req,
+                          ok: false,
+                          order: null,
+                          paymentLookup: null,
+                          refundSync: null,
+                          errorStatus: 403,
+                          errorMessage:
+                            refundOutcome.state.notice ??
+                            'You are not authorized to access refund records for this order.',
+                        };
+                      }
+                      return {
+                        request: req,
+                        ok: true,
+                        order: resolvedOrder,
+                        paymentLookup,
+                        refundSync: refundOutcome.state,
+                        errorStatus: null,
+                        errorMessage: null,
+                      };
+                    }),
+                  );
+                }),
               );
             }),
             catchError((err: unknown) => {
@@ -161,6 +207,7 @@ export class OrderConfirmationStore {
                 ok: false,
                 order: null,
                 paymentLookup: null,
+                refundSync: null,
                 errorStatus: status,
                 errorMessage: message,
               });
@@ -176,6 +223,7 @@ export class OrderConfirmationStore {
         if (!res.ok || !res.order || !res.paymentLookup) {
           this._order.set(null);
           this._paymentLookup.set(null);
+          this._refundSync.set(null);
           this._errorStatus.set(res.errorStatus);
           this._errorMessage.set(
             res.errorMessage ?? 'Unable to verify authoritative order confirmation.',
@@ -187,6 +235,7 @@ export class OrderConfirmationStore {
         if (res.paymentLookup.kind === 'forbidden') {
           this._order.set(null);
           this._paymentLookup.set(null);
+          this._refundSync.set(null);
           this._errorStatus.set(403);
           this._errorMessage.set(res.paymentLookup.message);
           this._loadState.set('error');
@@ -195,6 +244,7 @@ export class OrderConfirmationStore {
 
         this._order.set(res.order);
         this._paymentLookup.set(res.paymentLookup);
+        this._refundSync.set(res.refundSync);
         this._errorStatus.set(null);
         this._errorMessage.set(null);
         this._loadState.set('loaded');
@@ -203,6 +253,7 @@ export class OrderConfirmationStore {
           res.order,
           res.paymentLookup,
           res.request.userId,
+          res.refundSync,
         );
         if (evalResult.shouldPoll) {
           this.startBoundedReconciliation(res.request);
@@ -240,6 +291,7 @@ export class OrderConfirmationStore {
       this.loadRequests$.complete();
       this._order.set(null);
       this._paymentLookup.set(null);
+      this._refundSync.set(null);
     });
   }
 
@@ -249,6 +301,7 @@ export class OrderConfirmationStore {
     this.stopPolling();
     this._order.set(null);
     this._paymentLookup.set(null);
+    this._refundSync.set(null);
     this._errorStatus.set(null);
     this._errorMessage.set(null);
 
@@ -316,23 +369,52 @@ export class OrderConfirmationStore {
           this.stopPolling();
           this._order.set(null);
           this._paymentLookup.set(null);
+          this._refundSync.set(null);
           this._errorStatus.set(403);
           this._errorMessage.set('Order ownership verification failed.');
           this._loadState.set('error');
           return;
         }
-        this._order.set(event.order);
-        this._paymentLookup.set(event.paymentLookup);
-
-        const nextEval = evaluateOrderConfirmation(
-          event.order,
-          event.paymentLookup,
-          req.userId,
-        );
-        if (event.terminal || !nextEval.shouldPoll) {
-          this._pollingActive.set(false);
-          this.reconciliation.stop();
+        if (
+          event.paymentLookup.kind === 'found' &&
+          (hasRefundSignal(event.paymentLookup.payment) || event.order.paymentStatus === 'REFUNDED')
+        ) {
+          const foundPayment = event.paymentLookup.payment;
+          fetchPaymentRefundVerification(
+            this.paymentApi,
+            foundPayment,
+            event.order.paymentStatus,
+          )
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((refundOutcome) => {
+              if (this.isStaleRequest(req)) {
+                return;
+              }
+              if (refundOutcome.forbidden) {
+                this.stopPolling();
+                this._order.set(null);
+                this._paymentLookup.set(null);
+                this._refundSync.set(null);
+                this._errorStatus.set(403);
+                this._errorMessage.set(
+                  refundOutcome.state.notice ??
+                    'You are not authorized to access refund records for this order.',
+                );
+                this._loadState.set('error');
+                return;
+              }
+              this.applySnapshotOutcome(
+                req,
+                event.order,
+                event.paymentLookup,
+                refundOutcome.state,
+                event.terminal,
+              );
+            });
+          return;
         }
+
+        this.applySnapshotOutcome(req, event.order, event.paymentLookup, null, event.terminal);
         return;
       }
 
@@ -341,6 +423,24 @@ export class OrderConfirmationStore {
         this._pollingTimedOut.set(true);
       }
     });
+  }
+
+  private applySnapshotOutcome(
+    req: ConfirmationLoadRequest,
+    order: OrderDto,
+    paymentLookup: PaymentLookupOutcome,
+    refundSync: PaymentDetailRefundSyncState | null,
+    terminal: boolean,
+  ): void {
+    this._order.set(order);
+    this._paymentLookup.set(paymentLookup);
+    this._refundSync.set(refundSync);
+
+    const nextEval = evaluateOrderConfirmation(order, paymentLookup, req.userId, refundSync);
+    if (terminal || !nextEval.shouldPoll) {
+      this._pollingActive.set(false);
+      this.reconciliation.stop();
+    }
   }
 
   private stopPolling(): void {
@@ -363,6 +463,7 @@ export class OrderConfirmationStore {
     this.stopPolling();
     this._order.set(null);
     this._paymentLookup.set(null);
+    this._refundSync.set(null);
     this._errorStatus.set(null);
     this._errorMessage.set(null);
     this._loadState.set('idle');

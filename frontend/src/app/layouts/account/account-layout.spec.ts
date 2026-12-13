@@ -63,6 +63,7 @@ describe('AccountLayout & Account Routing', () => {
               { path: 'orders/:id', component: DummyAccountChild },
               { path: 'profile', canDeactivate: [profileUnsavedGuard], component: DummyAccountChild },
               { path: 'payments', component: DummyAccountChild },
+              { path: 'payments/:id', component: DummyAccountChild },
               { path: 'notifications', component: DummyAccountChild },
             ],
           },
@@ -94,12 +95,37 @@ describe('AccountLayout & Account Routing', () => {
     };
   }
 
-  it('redirects guests from /account/orders and /account/orders/55 to login with returnUrl', async () => {
+  it('redirects guests from /account/orders, /account/orders/55, /account/payments, and /account/payments/12 to login with returnUrl', async () => {
     const { router } = setup(false);
     await router.navigateByUrl('/account/orders');
     expect(router.url).toBe('/auth/login?returnUrl=%2Faccount%2Forders');
     await router.navigateByUrl('/account/orders/55');
     expect(router.url).toBe('/auth/login?returnUrl=%2Faccount%2Forders%2F55');
+    await router.navigateByUrl('/account/payments');
+    expect(router.url).toBe('/auth/login?returnUrl=%2Faccount%2Fpayments');
+    await router.navigateByUrl('/account/payments/12');
+    expect(router.url).toBe('/auth/login?returnUrl=%2Faccount%2Fpayments%2F12');
+  });
+
+  it('highlights Payments and updates AccountHeader section label on /account/payments and /account/payments/:id', async () => {
+    setup(true, 'CUSTOMER');
+    const harness = await RouterTestingHarness.create('/account/payments');
+    harness.fixture.detectChanges();
+    await harness.fixture.whenStable();
+    harness.fixture.detectChanges();
+
+    const el = harness.fixture.nativeElement as HTMLElement;
+    const paymentsLink = el.querySelector('.account-nav a[href="/account/payments"]') as HTMLAnchorElement;
+    expect(paymentsLink.classList.contains('account-nav__link--active')).toBe(true);
+    expect(el.textContent).toContain('Payment History');
+
+    await harness.navigateByUrl('/account/payments/42');
+    harness.fixture.detectChanges();
+    await harness.fixture.whenStable();
+    harness.fixture.detectChanges();
+
+    expect(paymentsLink.classList.contains('account-nav__link--active')).toBe(true);
+    expect(el.textContent).toContain('Payment Details');
   });
 
   it('highlights My Orders and updates AccountHeader section label on /account/orders/:id', async () => {
@@ -132,7 +158,7 @@ describe('AccountLayout & Account Routing', () => {
     const ordersLink = el.querySelector('.account-nav a[href="/account/orders"]') as HTMLAnchorElement;
     expect(ordersLink.classList.contains('account-nav__link--active')).toBe(true);
     expect(ordersLink.getAttribute('aria-current')).toBe('page');
-    expect(el.querySelector('a[href="/account/payments"]')?.textContent).toContain('Soon');
+    expect(el.querySelector('a[href="/account/payments"]')?.textContent).not.toContain('Soon');
     expect(el.querySelector('a[href="/account/notifications"]')?.textContent).toContain('Soon');
     expect(el.querySelector('a[href="/admin"]')).toBeNull();
 

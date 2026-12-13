@@ -1,0 +1,96 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.ph-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+.ph-page__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.ph-page__title-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-width: 64ch;
+
+  h1,
+  p {
+    margin: 0;
+  }
+}
+
+.ph-page__title {
+  font-family: var(--font-display);
+  font-size: var(--fs-page-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-page-title);
+  letter-spacing: var(--ls-page-title);
+  color: var(--text-primary);
+}
+
+.ph-page__subtitle {
+  font-size: var(--fs-body);
+}
+
+.ph-page__count {
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+}
+
+.ph-page__actions {
+  flex-shrink: 0;
+}
+
+.ph-page__skeletons,
+.ph-page__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.ph-page__skel-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: clamp(var(--sp-4), 3vw, var(--sp-6));
+}
+
+.ph-page__skel-top {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.ph-page__empty-links {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--sp-2);
+}
+
+.ph-page__text-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+}
+
+.ph-page__pagination {
+  padding-top: var(--sp-2);
+}

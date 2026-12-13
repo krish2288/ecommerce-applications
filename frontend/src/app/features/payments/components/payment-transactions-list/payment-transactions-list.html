@@ -1,0 +1,73 @@
+<section class="pay-tx surface-card" aria-labelledby="pay-tx-heading">
+  <div class="pay-tx__header">
+    <div>
+      <p class="pay-tx__eyebrow text-muted">TRANSACTION ATTEMPT LEDGER</p>
+      <h2 id="pay-tx-heading" class="pay-tx__title">Recorded Gateway Attempts</h2>
+    </div>
+    <span class="pay-tx__count text-secondary tabular-nums">
+      {{ transactions().length }}
+      {{ transactions().length === 1 ? 'entry' : 'entries' }}
+    </span>
+  </div>
+
+  @if (transactions().length === 0) {
+    <p class="pay-tx__empty text-secondary">
+      No individual gateway attempt entries were recorded for this payment record.
+    </p>
+  } @else {
+    <div
+      class="pay-tx__table-wrap"
+      tabindex="0"
+      role="region"
+      aria-labelledby="pay-tx-caption"
+    >
+      <table class="pay-tx__table tabular-nums">
+        <caption id="pay-tx-caption" class="sr-only">
+          Recorded gateway transaction attempts for this payment
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Reference</th>
+            <th scope="col">Attempt</th>
+            <th scope="col">Type</th>
+            <th scope="col">Method</th>
+            <th scope="col">Amount</th>
+            <th scope="col">Status</th>
+            <th scope="col">Recorded</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (tx of transactions(); track tx.id) {
+            <tr>
+              <th scope="row" class="pay-tx__ref-cell">
+                <span class="pay-tx__ref">{{ tx.transactionReference }}</span>
+                @if (tx.gatewayTransactionId) {
+                  <span class="pay-tx__sub text-muted">Gateway ID: {{ tx.gatewayTransactionId }}</span>
+                }
+                @if (tx.failureReason) {
+                  <span class="pay-tx__failure">{{ tx.failureReason }}</span>
+                }
+              </th>
+              <td data-col="attempt">#{{ tx.attemptNumber }}</td>
+              <td data-col="type">{{ tx.transactionType }}</td>
+              <td data-col="method">{{ methodLabel(tx.paymentMethod) }}</td>
+              <td data-col="amount">{{ tx.amount | currency: tx.currency : 'symbol' : '1.2-2' }}</td>
+              <td data-col="status">
+                <app-badge [variant]="statusBadge(tx.status).variant" size="sm" [wrap]="true">
+                  {{ statusBadge(tx.status).label }}
+                </app-badge>
+              </td>
+              <td data-col="recorded">
+                @if (tx.createdAt; as created) {
+                  {{ created | date: 'medium' }}
+                } @else {
+                  Unavailable
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+</section>

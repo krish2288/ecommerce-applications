@@ -1,0 +1,202 @@
+.pay-tx {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: clamp(var(--sp-4), 3vw, var(--sp-6));
+  min-width: 0;
+}
+
+.pay-tx__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+
+  p,
+  h2 {
+    margin: 0;
+  }
+}
+
+.pay-tx__eyebrow {
+  font-size: var(--fs-eyebrow);
+  font-weight: var(--fw-medium);
+  letter-spacing: var(--ls-eyebrow);
+  text-transform: uppercase;
+}
+
+.pay-tx__title {
+  font-family: var(--font-display);
+  font-size: var(--fs-section-title);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+  margin-top: 2px;
+}
+
+.pay-tx__count {
+  font-size: var(--fs-label);
+  font-weight: var(--fw-medium);
+}
+
+.pay-tx__empty {
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-canvas);
+  font-size: var(--fs-body-sm);
+}
+
+.pay-tx__table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  container-type: inline-size;
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.pay-tx__table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--fs-body-sm);
+  --label-attempt: 'Attempt';
+  --label-type: 'Type';
+  --label-method: 'Method';
+  --label-amount: 'Amount';
+  --label-status: 'Status';
+  --label-recorded: 'Recorded';
+
+  th,
+  td {
+    padding: var(--sp-3) var(--sp-2);
+    border-bottom: 1px solid var(--border-default);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  thead th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    background-color: var(--bg-surface);
+    font-size: var(--fs-label);
+    font-weight: var(--fw-semibold);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+}
+
+.pay-tx__ref-cell {
+  font-weight: var(--fw-medium);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+}
+
+.pay-tx__ref {
+  display: block;
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+.pay-tx__sub {
+  display: block;
+  font-size: var(--fs-label);
+  overflow-wrap: anywhere;
+}
+
+.pay-tx__failure {
+  display: block;
+  font-size: var(--fs-label);
+  color: var(--status-error);
+  overflow-wrap: anywhere;
+}
+
+@container (width < 600px) {
+  .pay-tx__table,
+  .pay-tx__table thead,
+  .pay-tx__table tbody,
+  .pay-tx__table tr,
+  .pay-tx__table th,
+  .pay-tx__table td {
+    display: block;
+  }
+
+  .pay-tx__table thead {
+    display: none;
+  }
+
+  .pay-tx__table tr {
+    margin-block-end: var(--sp-3);
+    padding: var(--sp-3);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-canvas);
+
+    &:last-child {
+      margin-block-end: 0;
+    }
+  }
+
+  .pay-tx__table th,
+  .pay-tx__table td {
+    padding: var(--sp-1) 0;
+    border-bottom: none;
+  }
+
+  .pay-tx__table th.pay-tx__ref-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-bottom: var(--sp-2);
+    margin-bottom: var(--sp-2);
+    border-bottom: 1px solid var(--border-default);
+  }
+
+  .pay-tx__table td {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+
+  .pay-tx__table td[data-col='attempt']::before {
+    content: var(--label-attempt) ': ';
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+  }
+  .pay-tx__table td[data-col='type']::before {
+    content: var(--label-type) ': ';
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+  }
+  .pay-tx__table td[data-col='method']::before {
+    content: var(--label-method) ': ';
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+  }
+  .pay-tx__table td[data-col='amount']::before {
+    content: var(--label-amount) ': ';
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+  }
+  .pay-tx__table td[data-col='status']::before {
+    content: var(--label-status) ': ';
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+  }
+  .pay-tx__table td[data-col='recorded']::before {
+    content: var(--label-recorded) ': ';
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+  }
+}

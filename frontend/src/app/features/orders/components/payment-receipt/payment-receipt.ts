@@ -52,8 +52,12 @@ export class PaymentReceipt {
         return 'Order Synchronization Pending — Payment is recorded, while final order and stock confirmation are completing.';
       case 'historical-completed':
         return 'Historical Transaction Record — Paid order migrated from earlier ledger metadata.';
-      case 'refund-related':
-        return `Refund-Adjusted Transaction Record — Payment status: ${this.statusLabel()}.`;
+      case 'refund-related': {
+        const evalState = this.evaluation();
+        return evalState.printPermitted
+          ? `Refund-Adjusted Transaction Record — Payment status: ${this.statusLabel()}.`
+          : `Refund-Adjusted Transaction Record (Printing Disabled) — ${evalState.blockingReason ?? 'Refund ledger verification required.'}`;
+      }
       default:
         return null;
     }

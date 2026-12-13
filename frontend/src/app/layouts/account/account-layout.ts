@@ -41,6 +41,9 @@ export class AccountLayout {
     if (path.startsWith('/account/profile')) {
       return 'Profile & Contact Details';
     }
+    if (path.startsWith('/account/payments/')) {
+      return 'Payment Details';
+    }
     if (path.startsWith('/account/payments')) {
       return 'Payment History';
     }
