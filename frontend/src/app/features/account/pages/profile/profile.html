@@ -1,0 +1,164 @@
+<section class="profile-page container" aria-labelledby="profile-heading">
+  <div class="profile-page__breadcrumb">
+    <app-breadcrumb [items]="breadcrumbs" />
+  </div>
+
+  <header class="profile-page__header">
+    <p class="type-eyebrow">CUSTOMER ACCOUNT</p>
+    <h1 id="profile-heading" class="profile-page__title">Profile & Contact Details</h1>
+    <p class="profile-page__subtitle text-secondary">
+      Manage your name and contact phone number synchronized with your BREVIK account.
+    </p>
+  </header>
+
+  @if (profileStore.isLoading() && !profileStore.profile()) {
+    <div class="profile-grid" aria-busy="true" aria-label="Loading profile details">
+      <div class="surface-card profile-card">
+        <app-skeleton width="38%" height="22px" />
+        <app-skeleton width="100%" height="44px" />
+        <app-skeleton width="100%" height="44px" />
+        <app-skeleton width="100%" height="44px" />
+      </div>
+      <div class="surface-card profile-card">
+        <app-skeleton width="55%" height="20px" />
+        <app-skeleton width="80%" height="16px" />
+        <app-skeleton width="65%" height="16px" />
+      </div>
+    </div>
+  } @else if (profileStore.hasError() && !profileStore.profile()) {
+    <app-error-state
+      title="Unable to load profile"
+      [message]="profileStore.loadError() ?? 'We could not retrieve your profile right now.'"
+      retryLabel="Retry"
+      [retrying]="profileStore.isLoading()"
+      (retry)="retryLoad()"
+    />
+  } @else if (profileStore.profile(); as currentProfile) {
+    <div class="profile-grid">
+      <article class="surface-card profile-card" aria-labelledby="profile-form-heading">
+        <h2 id="profile-form-heading" class="profile-card__heading">Personal Details</h2>
+
+        @if (profileStore.saveError(); as saveErr) {
+          <div class="profile-alert" role="alert" aria-live="assertive">
+            <app-icon name="alert" size="sm" />
+            <span>{{ saveErr }}</span>
+          </div>
+        }
+
+        <form class="profile-form" [formGroup]="form" (ngSubmit)="onSubmit()" novalidate>
+          <div class="profile-form__row">
+            <app-input
+              label="First name"
+              type="text"
+              name="firstName"
+              autocomplete="given-name"
+              [required]="true"
+              [error]="fieldError('firstName')"
+              formControlName="firstName"
+            />
+
+            <app-input
+              label="Last name"
+              type="text"
+              name="lastName"
+              autocomplete="family-name"
+              [required]="true"
+              [error]="fieldError('lastName')"
+              formControlName="lastName"
+            />
+          </div>
+
+          <app-input
+            label="Email address"
+            type="email"
+            name="email"
+            [readonly]="true"
+            hint="Email address is locked to your registered account identity."
+            formControlName="email"
+          />
+
+          <app-input
+            label="Phone number"
+            type="tel"
+            name="phone"
+            autocomplete="tel"
+            inputMode="tel"
+            placeholder="+1 555 010 9900"
+            hint="Optional · 10 to 20 characters"
+            [error]="phoneClearError()"
+            formControlName="phone"
+          />
+
+          <div class="profile-form__actions">
+            <app-button
+              type="button"
+              variant="outline"
+              size="md"
+              [disabled]="!isDirty() || profileStore.saving()"
+              (pressed)="discardChanges()"
+            >
+              Discard Changes
+            </app-button>
+
+            <app-button
+              type="submit"
+              variant="primary"
+              size="md"
+              [disabled]="!canSubmit()"
+              [loading]="profileStore.saving()"
+              loadingLabel="Saving profile details"
+            >
+              Save Changes
+            </app-button>
+          </div>
+        </form>
+      </article>
+
+      <aside class="surface-card profile-card profile-summary" aria-labelledby="profile-meta-heading">
+        <h2 id="profile-meta-heading" class="profile-card__heading">Account Identity</h2>
+
+        <dl class="profile-meta">
+          <div class="profile-meta__row">
+            <dt>Account Role</dt>
+            <dd>
+              <app-badge [variant]="currentProfile.role === 'ADMIN' ? 'info' : 'neutral'">
+                {{ roleLabel() }}
+              </app-badge>
+            </dd>
+          </div>
+
+          <div class="profile-meta__row">
+            <dt>Account Status</dt>
+            <dd>
+              <app-badge [variant]="statusBadgeVariant()">
+                {{ currentProfile.status }}
+              </app-badge>
+            </dd>
+          </div>
+
+          <div class="profile-meta__row">
+            <dt>Member Since</dt>
+            <dd class="tabular-nums">{{ currentProfile.createdAt | date: 'mediumDate' }}</dd>
+          </div>
+        </dl>
+
+        <nav class="profile-quicklinks" aria-label="Account destinations">
+          <a class="profile-quicklink" routerLink="/account/orders">
+            <span>My Orders</span>
+            <app-icon name="chevron-right" size="xs" />
+          </a>
+          <a class="profile-quicklink" routerLink="/account/notifications">
+            <span>Notifications</span>
+            <app-icon name="chevron-right" size="xs" />
+          </a>
+          @if (authStore.isAdmin()) {
+            <a class="profile-quicklink" routerLink="/admin">
+              <span>Admin Workspace</span>
+              <app-icon name="chevron-right" size="xs" />
+            </a>
+          }
+        </nav>
+      </aside>
+    </div>
+  }
+</section>

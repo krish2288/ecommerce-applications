@@ -1,0 +1,113 @@
+<section class="auth-card surface-card" aria-labelledby="register-heading">
+  <header class="auth-card__header">
+    <p class="type-eyebrow auth-card__eyebrow">NEW CUSTOMER ACCOUNT</p>
+    <h1 id="register-heading" class="auth-card__title">Create a BREVIK account</h1>
+    <p class="auth-card__subtitle text-secondary">
+      Register with your name, email, and a password to save bags and track orders.
+    </p>
+  </header>
+
+  @if (serverErrorMessage(); as errorMsg) {
+    <div class="auth-alert" role="alert" aria-live="assertive">
+      <app-icon name="alert" size="sm" />
+      <span>{{ errorMsg }}</span>
+    </div>
+  }
+
+  <form class="auth-form" [formGroup]="form" (ngSubmit)="onSubmit()" novalidate>
+    <div class="auth-form__row">
+      <app-input
+        label="First name"
+        type="text"
+        name="firstName"
+        autocomplete="given-name"
+        placeholder="Aria"
+        [required]="true"
+        [error]="fieldError('firstName')"
+        formControlName="firstName"
+      />
+
+      <app-input
+        label="Last name"
+        type="text"
+        name="lastName"
+        autocomplete="family-name"
+        placeholder="Kerr"
+        [required]="true"
+        [error]="fieldError('lastName')"
+        formControlName="lastName"
+      />
+    </div>
+
+    <app-input
+      label="Email address"
+      type="email"
+      name="email"
+      autocomplete="email"
+      inputMode="email"
+      placeholder="name@example.com"
+      [required]="true"
+      [error]="fieldError('email')"
+      formControlName="email"
+    />
+
+    <app-input
+      label="Phone number"
+      type="tel"
+      name="phone"
+      autocomplete="tel"
+      inputMode="tel"
+      placeholder="+1 555 010 9900"
+      hint="Optional (10 to 20 characters when provided)"
+      [error]="fieldError('phone')"
+      formControlName="phone"
+    />
+
+    <app-input
+      label="Password"
+      type="password"
+      name="password"
+      autocomplete="new-password"
+      placeholder="Create a password"
+      hint="Must be 6 to 100 characters."
+      [required]="true"
+      [passwordToggle]="true"
+      [error]="fieldError('password')"
+      formControlName="password"
+    />
+
+    <app-input
+      label="Confirm password"
+      type="password"
+      name="confirmPassword"
+      autocomplete="new-password"
+      placeholder="Re-enter your password"
+      [required]="true"
+      [passwordToggle]="true"
+      [error]="confirmPasswordError()"
+      formControlName="confirmPassword"
+    />
+
+    <div class="auth-form__submit">
+      <app-button
+        type="submit"
+        variant="primary"
+        size="lg"
+        [fullWidth]="true"
+        [loading]="isSubmitting()"
+        loadingLabel="Creating account, please wait"
+      >
+        Create Account
+      </app-button>
+    </div>
+  </form>
+
+  <footer class="auth-card__footer">
+    <p class="text-secondary">
+      Already have an account?
+      <a class="auth-card__link" routerLink="/auth/login" [queryParams]="loginQueryParams()">
+        Sign in
+      </a>
+    </p>
+  </footer>
+</section>

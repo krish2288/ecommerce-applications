@@ -4,11 +4,24 @@ import { provideRouter, Router } from '@angular/router';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
 import { ApiClient } from './core/api/api-client';
+import { AuthStore } from './core/auth/auth.store';
 import { App } from './app';
 import { routes } from './app.routes';
 
+function createUnsignedJwt(sub: string, email: string, role: string): string {
+  const b64u = (obj: unknown) =>
+    btoa(JSON.stringify(obj)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u({
+    sub,
+    email,
+    role,
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  })}.sig`;
+}
+
 describe('App', () => {
   beforeEach(async () => {
+    sessionStorage.clear();
     await TestBed.configureTestingModule({
       imports: [App],
       providers: [
@@ -17,13 +30,46 @@ describe('App', () => {
         {
           provide: ApiClient,
           useValue: {
-            get: vi.fn().mockReturnValue(
-              of({ success: true, message: 'OK', data: [], timestamp: '' }),
-            ),
+            get: vi.fn().mockImplementation((endpoint: string) => {
+              if (endpoint === '/users/me') {
+                return of({
+                  success: true,
+                  message: 'OK',
+                  data: {
+                    id: 10,
+                    firstName: 'Aria',
+                    lastName: 'Kerr',
+                    email: 'aria@brevik.test',
+                    phone: '+15550109900',
+                    role: 'CUSTOMER',
+                    status: 'ACTIVE',
+                    createdAt: '2026-03-01T00:00:00Z',
+                  },
+                  timestamp: '',
+                });
+              }
+              if (endpoint === '/notifications/unread-count') {
+                return of({ success: true, message: 'OK', data: { count: 0 }, timestamp: '' });
+              }
+              if (endpoint === '/cart') {
+                return of({
+                  success: true,
+                  message: 'OK',
+                  data: { id: 1, customerId: 10, items: [], subtotal: 0, totalItems: 0 },
+                  timestamp: '',
+                });
+              }
+              return of({ success: true, message: 'OK', data: [], timestamp: '' });
+            }),
           },
         },
       ],
     }).compileComponents();
+    TestBed.inject(AuthStore).initializeSession();
+  });
+
+  afterEach(() => {
+    sessionStorage.clear();
   });
 
   it('should create the root shell', () => {
@@ -31,9 +77,10 @@ describe('App', () => {
     expect(fixture.componentInstance).toBeTruthy();
   });
 
-  it('should render Foundation inside StorefrontLayout at root and keep /auth/login outside shell', async () => {
+  it('routes root inside StorefrontLayout, keeps /auth/* in AuthLayout, and enforces auth/role/guest guards', async () => {
     const fixture = TestBed.createComponent(App);
     const router = TestBed.inject(Router);
+    const authStore = TestBed.inject(AuthStore);
 
     await router.navigateByUrl('/');
     await fixture.whenStable();
@@ -42,14 +89,45 @@ describe('App', () => {
     expect(compiled.querySelector('app-storefront-layout')).toBeTruthy();
     expect(compiled.querySelector('h1')?.textContent?.trim()).toBe('BREVIK');
 
-    await router.navigateByUrl('/catalog/category/4');
+    // Anonymous /account/profile redirects to /auth/login?returnUrl=%2Faccount%2Fprofile
+    await router.navigateByUrl('/account/profile');
     await fixture.whenStable();
-    expect(router.url).toBe('/catalog?categoryId=4');
-    expect(compiled.querySelector('app-storefront-layout')).toBeTruthy();
+    expect(router.url).toBe('/auth/login?returnUrl=%2Faccount%2Fprofile');
+    expect(compiled.querySelector('app-auth-layout')).toBeTruthy();
+    expect(compiled.querySelector('app-storefront-layout')).toBeNull();
 
+    // Register route uses AuthLayout
+    await router.navigateByUrl('/auth/register');
+    await fixture.whenStable();
+    expect(router.url).toBe('/auth/register');
+    expect(compiled.querySelector('app-register-page')).toBeTruthy();
+
+    // Authenticate as CUSTOMER
+    const token = createUnsignedJwt('10', 'aria@brevik.test', 'CUSTOMER');
+    authStore.setAuthenticatedSession({
+      token,
+      type: 'Bearer',
+      userId: 10,
+      email: 'aria@brevik.test',
+      firstName: 'Aria',
+      lastName: 'Kerr',
+      role: 'CUSTOMER',
+    });
+
+    // /auth/login redirects authenticated user away via guestGuard
     await router.navigateByUrl('/auth/login');
     await fixture.whenStable();
-    expect(router.url).toBe('/auth/login');
-    expect(compiled.querySelector('app-storefront-layout')).toBeFalsy();
+    expect(router.url).toBe('/');
+
+    // /account resolves to /account/profile inside StorefrontLayout
+    await router.navigateByUrl('/account');
+    await fixture.whenStable();
+    expect(router.url).toBe('/account/profile');
+    expect(compiled.querySelector('app-profile-page')).toBeTruthy();
+
+    // CUSTOMER blocked from /admin -> /forbidden
+    await router.navigateByUrl('/admin');
+    await fixture.whenStable();
+    expect(router.url).toBe('/forbidden');
   });
 });

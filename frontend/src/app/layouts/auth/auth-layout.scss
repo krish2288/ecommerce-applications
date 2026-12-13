@@ -1,0 +1,196 @@
+@use '../../../styles/abstracts/mixins' as mx;
+
+.skip-to-content {
+  position: fixed;
+  top: var(--sp-2);
+  left: var(--sp-2);
+  z-index: calc(var(--z-toast) + 1);
+  padding: var(--sp-2) var(--sp-4);
+  background-color: var(--bg-obsidian);
+  color: var(--text-inverse);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  text-decoration: none;
+  border-radius: var(--radius-md);
+  transform: translateY(-200%);
+  transition: transform var(--dur-fast) var(--ease-standard);
+
+  &:focus {
+    transform: translateY(0);
+    @include mx.focus-ring(2px);
+  }
+}
+
+.auth-shell {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 1fr;
+  background-color: var(--bg-canvas);
+
+  @include mx.respond-above('lg') {
+    grid-template-columns: minmax(360px, 440px) 1fr;
+  }
+}
+
+.auth-panel {
+  display: none;
+  background-color: var(--bg-obsidian);
+  color: var(--text-inverse);
+  border-right: 1px solid var(--border-obsidian);
+  padding: var(--sp-10) var(--sp-8);
+
+  @include mx.respond-above('lg') {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--sp-8);
+  }
+}
+
+.auth-panel__top {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-10);
+}
+
+.auth-panel__brand {
+  display: inline-flex;
+  align-self: flex-start;
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+
+  &:focus-visible {
+    @include mx.focus-ring(3px);
+  }
+}
+
+.auth-panel__copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.auth-panel__eyebrow {
+  margin: 0;
+  font-size: var(--fs-eyebrow);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--ls-eyebrow);
+  color: var(--accent-bronze-light);
+}
+
+.auth-panel__headline {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 2.2vw, 2rem);
+  font-weight: var(--fw-semibold);
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: var(--text-inverse);
+}
+
+.auth-panel__description {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--text-inverse-muted);
+}
+
+.auth-panel__footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  padding-top: var(--sp-6);
+  border-top: 1px solid var(--border-obsidian);
+}
+
+.auth-panel__assurances {
+  margin: 0;
+  padding: 0 0 0 var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  font-size: var(--fs-body-sm);
+  color: var(--text-inverse-muted);
+}
+
+.auth-panel__copyright {
+  margin: 0;
+  font-size: var(--fs-label);
+  color: var(--text-inverse-muted);
+}
+
+.auth-workspace {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.auth-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--gutter-inline);
+  border-bottom: 1px solid var(--border-default);
+  background-color: var(--bg-surface);
+
+  @include mx.respond-above('lg') {
+    justify-content: flex-end;
+    background-color: transparent;
+    border-bottom-color: transparent;
+    padding-top: var(--sp-6);
+  }
+}
+
+.auth-topbar__brand {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+
+  &:focus-visible {
+    @include mx.focus-ring(3px);
+  }
+
+  @include mx.respond-above('lg') {
+    display: none;
+  }
+}
+
+.auth-topbar__return {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 36px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-standard);
+
+  &:hover {
+    background-color: var(--bg-stone);
+  }
+
+  &:focus-visible {
+    @include mx.focus-ring(2px);
+  }
+}
+
+.auth-main {
+  flex: 1 0 auto;
+  display: grid;
+  place-items: center;
+  padding: clamp(var(--sp-5), 4vw, var(--sp-10)) var(--gutter-inline);
+  outline: none;
+}
+
+.auth-main__container {
+  width: 100%;
+  max-width: 480px;
+}

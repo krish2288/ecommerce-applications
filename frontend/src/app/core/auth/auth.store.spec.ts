@@ -115,6 +115,7 @@ describe('AuthStore', () => {
 
     expect(store.expireSessionIfEpochMatches(currentEpoch)).toBe(true);
     expect(store.isAnonymous()).toBe(true);
+    expect(store.sessionEndReason()).toBe('expired');
     expect(tokenStorage.load()).toBeNull();
   });
 
@@ -146,5 +147,19 @@ describe('AuthStore', () => {
     expect(store.getValidToken(Date.now())).toBe(shortLivedToken);
     expect(store.getValidToken(Date.now() + 120_000)).toBeNull();
     expect(store.isAnonymous()).toBe(true);
+    expect(store.sessionEndReason()).toBe('expired');
+
+    store.setAuthenticatedSession({
+      token: shortLivedToken,
+      type: 'Bearer',
+      userId: 5,
+      email: 'buyer@brevik.test',
+      firstName: 'Buyer',
+      lastName: 'User',
+      role: 'CUSTOMER',
+    });
+    expect(store.sessionEndReason()).toBeNull();
+    store.logout();
+    expect(store.sessionEndReason()).toBe('logout');
   });
 });

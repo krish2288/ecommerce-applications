@@ -9,6 +9,8 @@ import {
 import { isTokenExpired, parseJwtClaims } from './token-expiry';
 import { TokenStorage } from './token-storage';
 
+export type SessionEndReason = 'logout' | 'expired' | null;
+
 /**
  * Single source of truth for zoneless Signals-based authentication state.
  * Distinguishes `'initializing'`, `'anonymous'`, and `'authenticated'` states
@@ -23,10 +25,12 @@ export class AuthStore {
   private readonly _token = signal<string | null>(null);
   private readonly _user = signal<AuthUser | null>(null);
   private readonly _sessionEpoch = signal(0);
+  private readonly _sessionEndReason = signal<SessionEndReason>(null);
 
   readonly status = this._status.asReadonly();
   readonly user = this._user.asReadonly();
   readonly sessionEpoch = this._sessionEpoch.asReadonly();
+  readonly sessionEndReason = this._sessionEndReason.asReadonly();
   readonly role = computed(() => this._user()?.role ?? null);
   readonly isInitializing = computed(() => this._status() === 'initializing');
   readonly isAnonymous = computed(() => this._status() === 'anonymous');
@@ -40,12 +44,14 @@ export class AuthStore {
     if (!persisted) {
       this._token.set(null);
       this._user.set(null);
+      this._sessionEndReason.set(null);
       this._status.set('anonymous');
       return;
     }
 
     this._token.set(persisted.token);
     this._user.set(persisted.user);
+    this._sessionEndReason.set(null);
     this._status.set('authenticated');
   }
 
@@ -78,6 +84,7 @@ export class AuthStore {
     this._sessionEpoch.update((n) => n + 1);
     this._token.set(token);
     this._user.set(user);
+    this._sessionEndReason.set(null);
     this._status.set('authenticated');
     this.tokenStorage.save({ token, user });
     return true;
@@ -113,7 +120,7 @@ export class AuthStore {
    * Never deletes server-backed shopping cart state.
    */
   logout(): void {
-    this.clearSessionState();
+    this.clearSessionState('logout');
   }
 
   /**
@@ -124,7 +131,7 @@ export class AuthStore {
     if (this._status() !== 'authenticated' || this._sessionEpoch() !== capturedEpoch) {
       return false;
     }
-    this.clearSessionState();
+    this.clearSessionState('expired');
     return true;
   }
 
@@ -138,16 +145,17 @@ export class AuthStore {
     }
     const token = this._token();
     if (!token || isTokenExpired(token, nowMs)) {
-      this.clearSessionState();
+      this.clearSessionState('expired');
       return null;
     }
     return token;
   }
 
-  private clearSessionState(): void {
+  private clearSessionState(reason: SessionEndReason = null): void {
     this._sessionEpoch.update((n) => n + 1);
     this._token.set(null);
     this._user.set(null);
+    this._sessionEndReason.set(reason);
     this.tokenStorage.clear();
     this._status.set('anonymous');
   }

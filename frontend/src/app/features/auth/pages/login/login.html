@@ -1,0 +1,64 @@
+<section class="auth-card surface-card" aria-labelledby="login-heading">
+  <header class="auth-card__header">
+    <p class="type-eyebrow auth-card__eyebrow">CUSTOMER ACCESS</p>
+    <h1 id="login-heading" class="auth-card__title">Sign in to BREVIK</h1>
+    <p class="auth-card__subtitle text-secondary">
+      Enter your registered email and password to continue.
+    </p>
+  </header>
+
+  @if (serverErrorMessage(); as errorMsg) {
+    <div class="auth-alert" role="alert" aria-live="assertive">
+      <app-icon name="alert" size="sm" />
+      <span>{{ errorMsg }}</span>
+    </div>
+  }
+
+  <form class="auth-form" [formGroup]="form" (ngSubmit)="onSubmit()" novalidate>
+    <app-input
+      label="Email address"
+      type="email"
+      name="email"
+      autocomplete="email"
+      inputMode="email"
+      placeholder="name@example.com"
+      [required]="true"
+      [error]="fieldError('email')"
+      formControlName="email"
+    />
+
+    <app-input
+      label="Password"
+      type="password"
+      name="password"
+      autocomplete="current-password"
+      placeholder="Enter your password"
+      [required]="true"
+      [passwordToggle]="true"
+      [error]="fieldError('password')"
+      formControlName="password"
+    />
+
+    <div class="auth-form__submit">
+      <app-button
+        type="submit"
+        variant="primary"
+        size="lg"
+        [fullWidth]="true"
+        [loading]="isSubmitting()"
+        loadingLabel="Signing in, please wait"
+      >
+        Sign In
+      </app-button>
+    </div>
+  </form>
+
+  <footer class="auth-card__footer">
+    <p class="text-secondary">
+      New to BREVIK?
+      <a class="auth-card__link" routerLink="/auth/register" [queryParams]="registerQueryParams()">
+        Create an account
+      </a>
+    </p>
+  </footer>
+</section>

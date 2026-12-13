@@ -1,0 +1,46 @@
+<a class="skip-to-content" href="#auth-main">Skip to authentication form</a>
+
+<div class="auth-shell">
+  <aside class="auth-panel" aria-label="BREVIK authentication overview">
+    <div class="auth-panel__top">
+      <a class="auth-panel__brand" routerLink="/" aria-label="BREVIK storefront home">
+        <app-brand-logo variant="horizontal" surface="dark" size="lg" [decorative]="true" />
+      </a>
+
+      <div class="auth-panel__copy">
+        <p class="auth-panel__eyebrow">BREVIK ACCOUNT ACCESS</p>
+        <h2 class="auth-panel__headline">Architectural commerce built on verified sessions.</h2>
+        <p class="auth-panel__description">
+          Access your synchronized shopping bag, order history, and account preferences through gateway-secured authentication.
+        </p>
+      </div>
+    </div>
+
+    <div class="auth-panel__footer">
+      <ul class="auth-panel__assurances" aria-label="Account guarantees">
+        <li>Server-synchronized shopping bag across devices</li>
+        <li>Complimentary standard shipping on orders $100+</li>
+        <li>Protected gateway role and profile verification</li>
+      </ul>
+      <p class="auth-panel__copyright tabular-nums">© {{ currentYear }} BREVIK Storefront.</p>
+    </div>
+  </aside>
+
+  <div class="auth-workspace">
+    <header class="auth-topbar">
+      <a class="auth-topbar__brand" routerLink="/" aria-label="BREVIK storefront home">
+        <app-brand-logo variant="horizontal" surface="light" size="md" [decorative]="true" />
+      </a>
+      <a class="auth-topbar__return" routerLink="/">
+        <app-icon name="chevron-left" size="xs" />
+        <span>Return to Storefront</span>
+      </a>
+    </header>
+
+    <main id="auth-main" class="auth-main" tabindex="-1">
+      <div class="auth-main__container">
+        <router-outlet />
+      </div>
+    </main>
+  </div>
+</div>

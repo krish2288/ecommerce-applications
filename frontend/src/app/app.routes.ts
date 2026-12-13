@@ -4,7 +4,6 @@ import { adminRoleGuard } from './core/guards/admin-role.guard';
 import { authGuard } from './core/guards/auth.guard';
 import { guestGuard } from './core/guards/guest.guard';
 import { RouteStatusData } from './features/system/route-status/route-status';
-import { StorefrontLayout } from './layouts/storefront/storefront-layout';
 
 const loadFoundation = () =>
   import('./features/foundation/foundation').then((m) => m.Foundation);
@@ -14,35 +13,30 @@ const loadRouteStatus = () =>
 
 export const routes: Routes = [
   {
-    path: 'auth/login',
-    canActivate: [guestGuard],
-    loadComponent: loadRouteStatus,
-    title: 'Sign In — BREVIK',
-    data: {
-      kind: 'upcoming',
-      eyebrow: 'AUTHENTICATION',
-      title: 'Customer & Admin Sign In',
-      description:
-        'Authentication forms, validation, and session recovery are scheduled for Phase 9.4.',
-      scheduledPhase: 'Phase 9.4',
-      primaryActionLabel: 'Back to Storefront',
-      primaryActionRoute: '/',
-    } satisfies RouteStatusData,
-  },
-  {
-    path: 'auth/register',
-    canActivate: [guestGuard],
-    loadComponent: loadRouteStatus,
-    title: 'Create Account — BREVIK',
-    data: {
-      kind: 'upcoming',
-      eyebrow: 'AUTHENTICATION',
-      title: 'Create BREVIK Account',
-      description: 'Customer account registration is scheduled for Phase 9.4.',
-      scheduledPhase: 'Phase 9.4',
-      primaryActionLabel: 'Back to Storefront',
-      primaryActionRoute: '/',
-    } satisfies RouteStatusData,
+    path: 'auth',
+    loadComponent: () =>
+      import('./layouts/auth/auth-layout').then((m) => m.AuthLayout),
+    children: [
+      {
+        path: 'login',
+        canActivate: [guestGuard],
+        loadComponent: () =>
+          import('./features/auth/pages/login/login').then((m) => m.LoginPage),
+        title: 'Sign In — BREVIK',
+      },
+      {
+        path: 'register',
+        canActivate: [guestGuard],
+        loadComponent: () =>
+          import('./features/auth/pages/register/register').then((m) => m.RegisterPage),
+        title: 'Create Account — BREVIK',
+      },
+      {
+        path: '',
+        pathMatch: 'full',
+        redirectTo: 'login',
+      },
+    ],
   },
   {
     path: 'checkout',
@@ -78,7 +72,8 @@ export const routes: Routes = [
   },
   {
     path: '',
-    component: StorefrontLayout,
+    loadComponent: () =>
+      import('./layouts/storefront/storefront-layout').then((m) => m.StorefrontLayout),
     children: [
       {
         path: '',
@@ -141,19 +136,15 @@ export const routes: Routes = [
       },
       {
         path: 'account',
+        pathMatch: 'full',
+        redirectTo: 'account/profile',
+      },
+      {
+        path: 'account/profile',
         canActivate: [authGuard],
-        loadComponent: loadRouteStatus,
-        title: 'Account Overview — BREVIK',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'CUSTOMER ACCOUNT',
-          title: 'Account Overview',
-          description:
-            'Profile settings and saved account details are scheduled for Phase 9.8.',
-          scheduledPhase: 'Phase 9.8',
-          primaryActionLabel: 'Return to Storefront Home',
-          primaryActionRoute: '/',
-        } satisfies RouteStatusData,
+        loadComponent: () =>
+          import('./features/account/pages/profile/profile').then((m) => m.ProfilePage),
+        title: 'My Profile — BREVIK',
       },
       {
         path: 'account/orders',
