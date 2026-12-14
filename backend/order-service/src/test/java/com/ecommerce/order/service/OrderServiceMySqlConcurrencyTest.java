@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ecommerce.order.repository.OrderOutboxEventRepository;
 import com.ecommerce.order.repository.OrderRepository;
 import com.ecommerce.order.security.AuthenticatedUser;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -143,7 +144,7 @@ class OrderServiceMySqlConcurrencyTest {
                     cancelWins++;
                     assertThat(persisted.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
                     assertThat(persisted.getPaymentClaimStatus()).isEqualTo(Order.PaymentClaimStatus.NONE);
-                    assertThat(cancelEvents).hasSize(1);
+                    assertOrderCancelledOutboxComposition(cancelEvents, persisted.getId(), 1, List.of(1L));
                 }
             }
             assertThat(claimWins + cancelWins).isEqualTo(8);
@@ -356,15 +357,31 @@ class OrderServiceMySqlConcurrencyTest {
         OrderDTO cancelledPending = orderService.cancelOrder(pendingOrder.getId(), customerUser);
         assertThat(cancelledPending.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
         assertThat(cancelledPending.getInventoryStatus()).isEqualTo(Order.InventoryStatus.PENDING);
-        assertThat(outboxRepository.findByAggregateIdAndEventType(pendingOrder.getId(), "ORDER_CANCELLED")).hasSize(2);
+        assertOrderCancelledOutboxComposition(
+                outboxRepository.findByAggregateIdAndEventType(pendingOrder.getId(), "ORDER_CANCELLED"),
+                pendingOrder.getId(), 1, List.of(1L, 2L));
 
-        // Duplicate cancellation must be idempotent and enqueue ZERO additional ORDER_CANCELLED events.
+        // Duplicate cancellation must be idempotent and enqueue ZERO additional ORDER_CANCELLED summary or item events.
         orderService.cancelOrder(pendingOrder.getId(), customerUser);
-        assertThat(outboxRepository.findByAggregateIdAndEventType(pendingOrder.getId(), "ORDER_CANCELLED")).hasSize(2);
+        assertOrderCancelledOutboxComposition(
+                outboxRepository.findByAggregateIdAndEventType(pendingOrder.getId(), "ORDER_CANCELLED"),
+                pendingOrder.getId(), 1, List.of(1L, 2L));
 
         // Delayed PAYMENT_FAILED on an already CANCELLED order must NOT re-emit duplicate ORDER_CANCELLED events.
         orderService.handlePaymentFailed(pendingOrder.getId(), "PAY-LATE", "Timeout");
-        assertThat(outboxRepository.findByAggregateIdAndEventType(pendingOrder.getId(), "ORDER_CANCELLED")).hasSize(2);
+        assertOrderCancelledOutboxComposition(
+                outboxRepository.findByAggregateIdAndEventType(pendingOrder.getId(), "ORDER_CANCELLED"),
+                pendingOrder.getId(), 1, List.of(1L, 2L));
+
+        // Direct PAYMENT_FAILED on a multi-item PENDING order must emit item-level stock releases ONLY (zero order-level summary).
+        Order payFailedOrder = persistMultiItemOrder(10L, Order.InventoryStatus.RESERVED,
+                OrderItem.ReservationStatus.RESERVED, OrderItem.ReservationStatus.RESERVED);
+        orderService.handlePaymentFailed(payFailedOrder.getId(), "PAY-FAIL-COMP", "Simulated gateway decline");
+        Order failedPersisted = orderRepository.findWithItemsById(payFailedOrder.getId()).orElseThrow();
+        assertThat(failedPersisted.getOrderStatus()).isEqualTo(Order.OrderStatus.FAILED);
+        assertOrderCancelledOutboxComposition(
+                outboxRepository.findByAggregateIdAndEventType(payFailedOrder.getId(), "ORDER_CANCELLED"),
+                payFailedOrder.getId(), 0, List.of(1L, 2L));
 
         // Contradictory release payload (e.g., negative, mismatched positive, or zero against RESERVED)
         // must NOT transition partialOrder or already settled orders; valid zero-qty release settles PENDING.
@@ -444,8 +461,10 @@ class OrderServiceMySqlConcurrencyTest {
                 OrderItem.ReservationStatus.RESERVED, OrderItem.ReservationStatus.FAILED);
         OrderDTO cancelled = orderService.cancelOrder(mixedOrder.getId(), customerUser);
 
-        // Must enqueue release ONLY for RESERVED/PENDING items, NOT for already FAILED item2
-        assertThat(outboxRepository.findByAggregateIdAndEventType(mixedOrder.getId(), "ORDER_CANCELLED")).hasSize(1);
+        // Must enqueue 1 order-level ORDER_CANCELLED summary PLUS release ONLY for RESERVED/PENDING item1, NOT failed item2
+        assertOrderCancelledOutboxComposition(
+                outboxRepository.findByAggregateIdAndEventType(mixedOrder.getId(), "ORDER_CANCELLED"),
+                mixedOrder.getId(), 1, List.of(1L));
         assertThat(cancelled.getInventoryStatus()).isEqualTo(Order.InventoryStatus.PARTIALLY_RESERVED);
 
         // Inventory confirms release for item1 -> mixed (RELEASED + FAILED) settles to RELEASED without getting stuck
@@ -493,8 +512,9 @@ class OrderServiceMySqlConcurrencyTest {
                 Order afterRace = orderRepository.findWithItemsById(order.getId()).orElseThrow();
                 assertThat(afterRace.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
                 assertThat(afterRace.getInventoryStatus()).isNotEqualTo(Order.InventoryStatus.RESERVED);
-                assertThat(outboxRepository.findByAggregateIdAndEventType(order.getId(), "ORDER_CANCELLED"))
-                        .hasSizeGreaterThanOrEqualTo(2);
+                List<OrderOutboxEvent> raceEvents =
+                        outboxRepository.findByAggregateIdAndEventType(order.getId(), "ORDER_CANCELLED");
+                assertThat(raceEvents).hasSizeGreaterThanOrEqualTo(3);
 
                 orderService.handleInventoryReleased(order.getId(), 1L);
                 orderService.handleInventoryReleased(order.getId(), 2L);
@@ -509,6 +529,41 @@ class OrderServiceMySqlConcurrencyTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    private void assertOrderCancelledOutboxComposition(
+            List<OrderOutboxEvent> events,
+            Long expectedOrderId,
+            int expectedSummaryCount,
+            List<Long> expectedItemProductIds) {
+        int summaryCount = 0;
+        List<Long> actualItemProductIds = new ArrayList<>();
+        java.util.Set<String> seenEventIds = new java.util.HashSet<>();
+
+        for (OrderOutboxEvent evt : events) {
+            assertThat(evt.getEventType()).isEqualTo("ORDER_CANCELLED");
+            assertThat(evt.getEventId()).isNotBlank();
+            assertThat(seenEventIds.add(evt.getEventId())).as("Unique eventId").isTrue();
+            try {
+                JsonNode node = objectMapper.readTree(evt.getPayloadJson());
+                assertThat(node.path("eventType").asText()).isEqualTo("ORDER_CANCELLED");
+                assertThat(node.path("orderId").asLong()).isEqualTo(expectedOrderId);
+                if (node.hasNonNull("productId")) {
+                    actualItemProductIds.add(node.path("productId").asLong());
+                    assertThat(node.path("quantity").asInt()).isGreaterThan(0);
+                } else {
+                    summaryCount++;
+                    assertThat(node.path("orderStatus").asText()).isEqualTo("CANCELLED");
+                    assertThat(node.hasNonNull("customerId")).isTrue();
+                    assertThat(node.path("orderNumber").asText()).isNotBlank();
+                }
+            } catch (Exception ex) {
+                throw new AssertionError("Invalid ORDER_CANCELLED outbox JSON", ex);
+            }
+        }
+
+        assertThat(summaryCount).as("Order-level summary event count").isEqualTo(expectedSummaryCount);
+        assertThat(actualItemProductIds).containsExactlyInAnyOrderElementsOf(expectedItemProductIds);
     }
 
     private Order persistMultiItemOrder(

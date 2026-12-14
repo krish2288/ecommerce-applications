@@ -627,7 +627,9 @@ public class OrderService {
         assertEligibleForUnpaidCancellation(order);
 
         order.setOrderStatus(Order.OrderStatus.CANCELLED);
-        List<OrderOutboxEvent> outboxEvents = releaseOrderInventoryViaOutbox(order);
+        List<OrderOutboxEvent> outboxEvents = new ArrayList<>();
+        outboxEvents.addAll(enqueueOrderStatusEvent(order, "ORDER_CANCELLED", null));
+        outboxEvents.addAll(releaseOrderInventoryViaOutbox(order));
 
         Order saved = orderRepository.save(order);
         dispatchOutboxAfterCommit(outboxEvents);
@@ -680,10 +682,9 @@ public class OrderService {
 
         order.setOrderStatus(newStatus);
         List<OrderOutboxEvent> outboxEvents = new ArrayList<>();
+        outboxEvents.addAll(enqueueOrderStatusEvent(order, "ORDER_" + newStatus.name(), null));
         if (newStatus == Order.OrderStatus.CANCELLED) {
             outboxEvents.addAll(releaseOrderInventoryViaOutbox(order));
-        } else {
-            outboxEvents.addAll(enqueueOrderStatusEvent(order, "ORDER_" + newStatus.name(), null));
         }
 
         Order saved = orderRepository.save(order);

@@ -481,9 +481,32 @@ class OrderServiceTest {
 
     @Test
     void getOrderById_throwsWhenMissing() {
-        when(orderRepository.findWithItemsById(999L)).thenReturn(Optional.empty());
+        when(orderRepository.findWithItemsById(999L)).thenReturn(Optional.ofNullable(null));
         assertThatThrownBy(() -> orderService.getOrderById(999L, customerUser))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void multiItemCancelOrder_emitsSingleOrderLevelCancelledAlertAndPerItemReleaseEvents() {
+        Order multiOrder = sampleOrder(305L, 10L, Order.OrderStatus.PENDING, Order.InventoryStatus.RESERVED);
+        OrderItem secondItem = new OrderItem();
+        secondItem.setId(2L);
+        secondItem.setProductId(2L);
+        secondItem.setProductName("Item 2");
+        secondItem.setQuantity(3);
+        secondItem.setUnitPrice(new BigDecimal("25.00"));
+        secondItem.setSubtotal(new BigDecimal("75.00"));
+        secondItem.setReservationStatus(OrderItem.ReservationStatus.RESERVED);
+        multiOrder.addItem(secondItem);
+
+        when(orderRepository.findByIdForUpdate(305L)).thenReturn(Optional.of(multiOrder));
+
+        OrderDTO cancelled = orderService.cancelOrder(305L, customerUser);
+        assertThat(cancelled.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
+
+        verify(orderEventProducer, times(1)).publishOrderStatusEvent(multiOrder, "ORDER_CANCELLED");
+        verify(orderEventProducer, times(1)).publishOrderCancelled(305L, "ORD-305", 10L, 1L, 2);
+        verify(orderEventProducer, times(1)).publishOrderCancelled(305L, "ORD-305", 10L, 2L, 3);
     }
 
     private CatalogProductResponse activeProduct(Long id, String sku, String name, String finalPrice) {

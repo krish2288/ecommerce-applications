@@ -66,7 +66,16 @@ class NotificationKafkaTest {
         verify(notificationService).recordObservedEventWithoutNotification("e3", "order-events", "ORDER_CANCELLED", 100L);
         verify(notificationService, never()).recordAndDeliverEvent(
                 any(), any(), eq("ORDER_CANCELLED"), anyLong(), anyLong(), any(), any(), any());
-        verify(acknowledgment, times(3)).acknowledge();
+
+        // Order-level ORDER_CANCELLED (without productId) MUST create customer ORDER_CANCELLED notification
+        consumer.handleEvent(
+                "{\"eventId\":\"e4\",\"eventType\":\"ORDER_CANCELLED\",\"orderId\":100,\"orderNumber\":\"ORD-100\",\"customerId\":10,\"orderStatus\":\"CANCELLED\"}",
+                "order-events",
+                acknowledgment);
+        verify(notificationService, times(1)).recordAndDeliverEvent(
+                eq("e4"), eq("order-events"), eq("ORDER_CANCELLED"), eq(10L), eq(100L),
+                eq("ORDER_CANCELLED:order:100"), eq(Notification.NotificationType.ORDER_CANCELLED), any());
+        verify(acknowledgment, times(4)).acknowledge();
     }
 
     @Test

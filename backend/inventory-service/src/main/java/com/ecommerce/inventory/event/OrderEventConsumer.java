@@ -154,7 +154,12 @@ public class OrderEventConsumer {
         Long orderId = longOrNull(event, "orderId");
         Long productId = longOrNull(event, "productId");
         Integer quantity = intOrNull(event, "quantity");
+        String orderStatus = textOrNull(event, "orderStatus");
 
+        if (orderId != null && productId == null && quantity == null && "CANCELLED".equalsIgnoreCase(orderStatus)) {
+            logger.debug("Ignoring order-level ORDER_CANCELLED summary event for orderId={}", orderId);
+            return;
+        }
         if (orderId == null || productId == null || quantity == null || quantity < 1) {
             logger.warn("Discarding invalid ORDER_CANCELLED payload: orderId={}, productId={}, quantity={}",
                     orderId, productId, quantity);

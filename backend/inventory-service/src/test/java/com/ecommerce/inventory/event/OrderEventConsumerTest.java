@@ -204,4 +204,15 @@ class OrderEventConsumerTest {
         verify(eventProducer).publishInventoryDeductedEvent(205L, 2L, 3);
         verify(acknowledgment).acknowledge();
     }
+
+    @Test
+    @DisplayName("Order-level ORDER_CANCELLED summary event is acknowledged cleanly without stock mutation")
+    void handleOrderCancelled_SummaryEventWithoutProductId_IgnoredSafely() {
+        String payload = """
+                {"eventType":"ORDER_CANCELLED","orderId":305,"orderNumber":"ORD-305","customerId":10,"orderStatus":"CANCELLED"}
+                """;
+        consumer.handleOrderEvent(payload, acknowledgment);
+        verifyNoInteractions(inventoryService, eventProducer);
+        verify(acknowledgment).acknowledge();
+    }
 }
