@@ -384,6 +384,14 @@ describe('App', () => {
           timestamp: '',
         });
       }
+      if (endpoint === '/orders' || endpoint === '/orders/customer/10') {
+        return of({
+          success: true,
+          message: 'OK',
+          data: { content: [], number: 0, size: 20, totalElements: 0, totalPages: 0, first: true, last: true, empty: true },
+          timestamp: '',
+        });
+      }
       if (endpoint === '/orders/stats') {
         return of({
           success: true,
@@ -445,5 +453,10 @@ describe('App', () => {
     await fixture.whenStable();
     expect(router.url).toBe('/admin/inventory');
     expect(compiled.querySelector('app-admin-inventory-page')).toBeTruthy();
+
+    await router.navigateByUrl('/admin/orders');
+    await fixture.whenStable();
+    expect(router.url).toBe('/admin/orders');
+    expect(compiled.querySelector('app-admin-orders-page')).toBeTruthy();
   });
 });

@@ -54,8 +54,11 @@ describe('AdminLayout', () => {
       el.querySelector('.admin-sidebar a[href="/admin/inventory"] .admin-nav__phase'),
     ).toBeNull();
     expect(
-      el.querySelector('.admin-sidebar a[href="/admin/orders"] .admin-nav__phase')?.textContent?.trim(),
-    ).toBe('9.13');
+      el.querySelector('.admin-sidebar a[href="/admin/orders"] .admin-nav__phase'),
+    ).toBeNull();
+    expect(
+      el.querySelector('.admin-sidebar a[href="/admin/payments"] .admin-nav__phase')?.textContent?.trim(),
+    ).toBe('9.14');
     expect(el.querySelector('.admin-sidebar a[href="/admin/categories"]')).toBeTruthy();
     expect(el.querySelector('.admin-sidebar a[href="/admin/inventory"]')).toBeTruthy();
     expect(el.querySelector('.admin-sidebar a[href="/admin/orders"]')).toBeTruthy();

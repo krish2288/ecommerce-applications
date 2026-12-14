@@ -107,4 +107,22 @@ describe('OrderApiService', () => {
       'Idempotency-Key',
     );
   });
+
+  it('invokes admin order listing, customer lookup, and status update with strict validation', async () => {
+    const { service, get, put } = setup();
+
+    await firstValueFrom(service.getAllOrders(1, 20));
+    expect(get).toHaveBeenCalledWith('/orders', { params: { page: 1, size: 20 } });
+
+    await firstValueFrom(service.getOrdersByCustomerId(10, 0, 15));
+    expect(get).toHaveBeenCalledWith('/orders/customer/10', { params: { page: 0, size: 15 } });
+
+    await firstValueFrom(service.updateOrderStatus(42, 'PROCESSING'));
+    expect(put).toHaveBeenCalledWith('/orders/42/status', { orderStatus: 'PROCESSING' });
+
+    await expect(firstValueFrom(service.getOrdersByCustomerId(0))).rejects.toThrow('Invalid customer');
+    await expect(firstValueFrom(service.updateOrderStatus(-5, 'SHIPPED'))).rejects.toThrow(
+      'Invalid order',
+    );
+  });
 });

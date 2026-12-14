@@ -1,0 +1,2 @@
+ALTER TABLE orders
+    MODIFY COLUMN reconciliation_status VARCHAR(64) NOT NULL DEFAULT 'NONE';

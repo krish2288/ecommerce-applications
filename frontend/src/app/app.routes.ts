@@ -127,18 +127,19 @@ export const routes: Routes = [
       },
       {
         path: 'orders',
-        loadComponent: loadRouteStatus,
-        title: 'Orders — BREVIK Admin',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'COMMERCE MANAGEMENT',
-          title: 'Order Operations',
-          description:
-            'Order inspection and strict lifecycle status transitions will be activated in Phase 9.13.',
-          scheduledPhase: 'Phase 9.13',
-          primaryActionLabel: 'Return to Operational Overview',
-          primaryActionRoute: '/admin/overview',
-        } satisfies RouteStatusData,
+        loadComponent: () =>
+          import('./features/admin/pages/orders/admin-orders').then(
+            (m) => m.AdminOrdersPage,
+          ),
+        title: 'Order Management — BREVIK Admin',
+      },
+      {
+        path: 'orders/:orderId',
+        loadComponent: () =>
+          import('./features/admin/pages/orders/admin-orders').then(
+            (m) => m.AdminOrdersPage,
+          ),
+        title: 'Order Inspection — BREVIK Admin',
       },
       {
         path: 'payments',

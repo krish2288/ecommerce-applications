@@ -79,7 +79,7 @@ public class Order {
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
-    @Column(name = "reconciliation_status", nullable = false, length = 30)
+    @Column(name = "reconciliation_status", nullable = false, length = 64)
     private ReconciliationStatus reconciliationStatus = ReconciliationStatus.NONE;
 
     @Column(name = "shipping_address", nullable = false, length = 500)

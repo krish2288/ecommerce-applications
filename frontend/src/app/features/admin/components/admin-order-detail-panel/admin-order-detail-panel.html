@@ -1,0 +1,239 @@
+@if (detailStatus() === 'loading') {
+  <div class="aod surface-card" [class.aod--drawer]="insideDrawer()" aria-busy="true">
+    <app-skeleton width="55%" height="24px" />
+    <app-skeleton width="70%" height="14px" />
+    <app-skeleton width="100%" height="68px" />
+    <app-skeleton width="100%" height="120px" />
+  </div>
+} @else if (detailStatus() === 'invalid-id' || detailStatus() === 'not-found' || detailStatus() === 'malformed' || detailStatus() === 'error') {
+  <div class="aod surface-card aod--state" [class.aod--drawer]="insideDrawer()" role="alert">
+    <app-icon name="alert" size="md" />
+    <h3>
+      @if (detailStatus() === 'invalid-id') {
+        Invalid Order Identifier
+      } @else if (detailStatus() === 'not-found') {
+        Order Not Found
+      } @else {
+        Unable to Load Order
+      }
+    </h3>
+    <p>{{ detailError() ?? 'Order details could not be loaded.' }}</p>
+    @if (selectedOrderId(); as retryId) {
+      <app-button variant="outline" size="md" (pressed)="retryRequested.emit(retryId)">
+        Retry Inspection
+      </app-button>
+    }
+  </div>
+} @else if (order(); as current) {
+  <article class="aod surface-card" [class.aod--drawer]="insideDrawer()" [attr.aria-label]="'Inspection for order ' + current.orderNumber">
+    <header class="aod__head">
+      <div class="aod__title-block">
+        <div class="aod__num-row">
+          <h2 class="aod__num tabular-nums">{{ current.orderNumber }}</h2>
+          <a
+            [routerLink]="['/admin/orders', current.id]"
+            class="aod__permalink"
+            aria-label="Open direct link to this order"
+          >
+            #{{ current.id }}
+          </a>
+        </div>
+        <p class="aod__sub tabular-nums">
+          Customer #{{ current.customerId }}
+          @if (current.createdAt; as created) {
+            · Placed {{ created | date: 'medium' }}
+          }
+        </p>
+      </div>
+    </header>
+
+    <dl class="aod__status-grid">
+      <div class="aod__status-item">
+        <dt>Order Lifecycle</dt>
+        <dd>
+          @if (orderBadge(); as badge) {
+            <app-badge [variant]="badge.variant">{{ badge.label }}</app-badge>
+          }
+        </dd>
+      </div>
+      <div class="aod__status-item">
+        <dt>Inventory State</dt>
+        <dd>
+          @if (inventoryBadge(); as badge) {
+            <app-badge [variant]="badge.variant">{{ badge.label }}</app-badge>
+          }
+        </dd>
+      </div>
+      <div class="aod__status-item">
+        <dt>Payment Record</dt>
+        <dd>
+          @if (paymentBadge(); as badge) {
+            <app-badge [variant]="badge.variant">{{ badge.label }}</app-badge>
+          }
+        </dd>
+      </div>
+      @if (reconciliationBadge(); as recon) {
+        <div class="aod__status-item">
+          <dt>Reconciliation</dt>
+          <dd>
+            <app-badge [variant]="recon.variant">{{ recon.label }}</app-badge>
+          </dd>
+        </div>
+      }
+    </dl>
+
+    @if (detailError(); as staleErr) {
+      <div class="aod__alert aod__alert--warn" role="status">
+        <app-icon name="info" size="sm" />
+        <p>{{ staleErr }}</p>
+      </div>
+    }
+
+    @if (unresolvedRecord(); as unres) {
+      <div class="aod__alert aod__alert--warn" role="alert">
+        <app-icon name="alert" size="sm" />
+        <div class="aod__alert-body">
+          <strong>Status Verification Pending</strong>
+          <p>{{ unres.message }}</p>
+          <app-button
+            variant="outline"
+            size="md"
+            [disabled]="mutating()"
+            (pressed)="verifyRequested.emit(current.id)"
+          >
+            Verify Current Order Status
+          </app-button>
+        </div>
+      </div>
+    }
+
+    @if (current.failureReason; as reason) {
+      <div class="aod__alert aod__alert--err" role="note">
+        <app-icon name="info" size="sm" />
+        <div class="aod__alert-body">
+          <strong>Operational Reason</strong>
+          <p>{{ reason }}</p>
+        </div>
+      </div>
+    }
+
+    <section class="aod__section" aria-label="Shipping address">
+      <h3 class="aod__section-title">Shipping Address</h3>
+      <p class="aod__address">{{ current.shippingAddress }}</p>
+    </section>
+
+    <section class="aod__section" aria-label="Order line items">
+      <h3 class="aod__section-title">Order Items ({{ current.items.length }})</h3>
+      <ul class="aod__items" role="list">
+        @for (item of current.items; track item.id) {
+          @let ib = itemBadge(item.reservationStatus);
+          <li class="aod__item">
+            <div class="aod__item-top">
+              <strong class="aod__item-name">{{ item.productName }}</strong>
+              <app-badge [variant]="ib.variant">{{ ib.label }}</app-badge>
+            </div>
+            <div class="aod__item-meta tabular-nums">
+              <span>
+                @if (item.productSku) {
+                  {{ item.productSku }} ·
+                }
+                Qty {{ item.quantity }} &times; {{ item.unitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+              </span>
+              <strong>{{ item.subtotal | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+            </div>
+          </li>
+        }
+      </ul>
+    </section>
+
+    <section class="aod__section" aria-label="Financial breakdown">
+      <h3 class="aod__section-title">Financial Summary</h3>
+      <dl class="aod__totals tabular-nums">
+        <div>
+          <dt>Items Subtotal</dt>
+          <dd>{{ current.totalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+        </div>
+        <div>
+          <dt>Estimated Tax</dt>
+          <dd>{{ current.taxAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+        </div>
+        <div>
+          <dt>Shipping</dt>
+          <dd>{{ current.shippingAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+        </div>
+        <div class="aod__totals-grand">
+          <dt>Order Total</dt>
+          <dd>{{ current.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+        </div>
+      </dl>
+    </section>
+
+    @if (transitions(); as tx) {
+      <section class="aod__section aod__controls" aria-label="Lifecycle actions">
+        <h3 class="aod__section-title">
+          Allowed Transitions from {{ current.orderStatus }}
+        </h3>
+
+        @if (tx.reconciliationBlocked) {
+          <div class="aod__alert aod__alert--err" role="alert">
+            <app-icon name="alert" size="sm" />
+            <p>
+              <strong>Advancement Blocked:</strong> Inventory stock deduction requires reconciliation before this order can progress.
+            </p>
+          </div>
+        }
+
+        @if (tx.paidCancelBlocked) {
+          <div class="aod__alert aod__alert--info" role="note">
+            <app-icon name="shield" size="sm" />
+            <p>
+              <strong>Paid Order Safeguard:</strong> Paid and post-confirmation orders cannot be cancelled directly from Order Operations without a verified refund workflow.
+            </p>
+          </div>
+        }
+
+        @if (tx.nextStep; as nextAction) {
+          <div class="aod__action-box">
+            <p class="aod__action-desc">{{ nextAction.description }}</p>
+            <app-button
+              variant="primary"
+              size="md"
+              [fullWidth]="true"
+              [loading]="mutating()"
+              [disabled]="mutating()"
+              (pressed)="actionRequested.emit({ order: current, action: nextAction })"
+            >
+              {{ nextAction.label }}
+            </app-button>
+          </div>
+        }
+
+        @if (tx.cancelAction; as cancelAct) {
+          <div class="aod__action-box">
+            <p class="aod__action-desc">{{ cancelAct.description }}</p>
+            <app-button
+              variant="danger"
+              size="md"
+              [fullWidth]="true"
+              [loading]="mutating()"
+              [disabled]="mutating()"
+              (pressed)="actionRequested.emit({ order: current, action: cancelAct })"
+            >
+              {{ cancelAct.label }}
+            </app-button>
+          </div>
+        }
+
+        @if (!tx.nextStep && !tx.cancelAction && tx.blockedReason) {
+          <p class="aod__blocked-note">{{ tx.blockedReason }}</p>
+        }
+      </section>
+    }
+  </article>
+} @else {
+  <div class="aod surface-card aod--state" [class.aod--drawer]="insideDrawer()">
+    <app-icon name="cart" size="md" />
+    <h3>Select an Order</h3>
+    <p>Choose an order from the list to inspect line items, inventory allocation, payment state, and allowed lifecycle transitions.</p>
+  </div>
+}

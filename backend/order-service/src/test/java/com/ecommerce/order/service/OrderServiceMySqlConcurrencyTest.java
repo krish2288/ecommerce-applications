@@ -531,6 +531,109 @@ class OrderServiceMySqlConcurrencyTest {
         }
     }
 
+    @Test
+    void concurrentAdminFulfillmentTransitions_serializeStrictlyAndBlockReconciliationRequired() throws Exception {
+        Order order = persistReservedPendingOrder(10L, "admin-fulfill");
+        order.setOrderStatus(Order.OrderStatus.CONFIRMED);
+        order.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+        order.setPaymentClaimStatus(Order.PaymentClaimStatus.COMPLETED);
+        order.setInventoryStatus(Order.InventoryStatus.CONFIRMED);
+        for (OrderItem item : order.getItems()) {
+            item.setReservationStatus(OrderItem.ReservationStatus.CONFIRMED);
+        }
+        order = orderRepository.saveAndFlush(order);
+        final Long orderId = order.getId();
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CyclicBarrier barrier = new CyclicBarrier(2);
+            var first = pool.submit(() -> {
+                barrier.await();
+                return orderService.updateOrderStatus(orderId, Order.OrderStatus.PROCESSING).getOrderStatus().name();
+            });
+            var second = pool.submit(() -> {
+                barrier.await();
+                return orderService.updateOrderStatus(orderId, Order.OrderStatus.PROCESSING).getOrderStatus().name();
+            });
+
+            boolean firstOk = outcomeSucceeded(first);
+            boolean secondOk = outcomeSucceeded(second);
+            assertThat(firstOk ^ secondOk).as("Exactly one concurrent CONFIRMED->PROCESSING wins").isTrue();
+
+            Order reloaded = orderRepository.findById(orderId).orElseThrow();
+            assertThat(reloaded.getOrderStatus()).isEqualTo(Order.OrderStatus.PROCESSING);
+            assertThat(outboxRepository.findByAggregateIdAndEventType(orderId, "ORDER_PROCESSING")).hasSize(1);
+
+            // Advance sequentially to OUT_FOR_DELIVERY and verify DELIVERED outbox event,
+            // plus block PROCESSING progression if reconciliation becomes required.
+            assertThat(orderService.updateOrderStatus(orderId, Order.OrderStatus.SHIPPED).getOrderStatus())
+                    .isEqualTo(Order.OrderStatus.SHIPPED);
+            assertThat(orderService.updateOrderStatus(orderId, Order.OrderStatus.OUT_FOR_DELIVERY).getOrderStatus())
+                    .isEqualTo(Order.OrderStatus.OUT_FOR_DELIVERY);
+            assertThat(orderService.updateOrderStatus(orderId, Order.OrderStatus.DELIVERED).getOrderStatus())
+                    .isEqualTo(Order.OrderStatus.DELIVERED);
+            assertThat(outboxRepository.findByAggregateIdAndEventType(orderId, "ORDER_OUT_FOR_DELIVERY")).hasSize(1);
+            assertThat(outboxRepository.findByAggregateIdAndEventType(orderId, "ORDER_DELIVERED")).hasSize(1);
+
+            Order reconOrder = persistReservedPendingOrder(10L, "admin-recon");
+            reconOrder.setOrderStatus(Order.OrderStatus.CONFIRMED);
+            reconOrder.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+            reconOrder.setPaymentClaimStatus(Order.PaymentClaimStatus.COMPLETED);
+            reconOrder.setReconciliationStatus(Order.ReconciliationStatus.INVENTORY_RECONCILIATION_REQUIRED);
+            final Long reconId = orderRepository.saveAndFlush(reconOrder).getId();
+
+            assertThatThrownBy(() -> orderService.updateOrderStatus(reconId, Order.OrderStatus.PROCESSING))
+                    .isInstanceOf(OrderStateException.class)
+                    .hasMessageContaining("reconciliation");
+
+            // Paid CONFIRMED order with RESERVED or PARTIALLY_CONFIRMED inventory must wait for inventory confirmation
+            Order awaitingDeduction = persistMultiItemOrder(
+                    10L,
+                    Order.InventoryStatus.RESERVED,
+                    OrderItem.ReservationStatus.RESERVED,
+                    OrderItem.ReservationStatus.RESERVED);
+            awaitingDeduction.setOrderStatus(Order.OrderStatus.CONFIRMED);
+            awaitingDeduction.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+            awaitingDeduction.setPaymentClaimStatus(Order.PaymentClaimStatus.COMPLETED);
+            final Long dedId = orderRepository.saveAndFlush(awaitingDeduction).getId();
+
+            assertThatThrownBy(() -> orderService.updateOrderStatus(dedId, Order.OrderStatus.PROCESSING))
+                    .isInstanceOf(OrderStateException.class)
+                    .hasMessageContaining("Waiting for inventory confirmation");
+
+            orderService.handleInventoryDeducted(dedId, 1L);
+            Order partial = orderRepository.findById(dedId).orElseThrow();
+            assertThat(partial.getInventoryStatus()).isEqualTo(Order.InventoryStatus.PARTIALLY_CONFIRMED);
+            assertThatThrownBy(() -> orderService.updateOrderStatus(dedId, Order.OrderStatus.PROCESSING))
+                    .isInstanceOf(OrderStateException.class)
+                    .hasMessageContaining("Waiting for inventory confirmation");
+
+            CyclicBarrier dedBarrier = new CyclicBarrier(2);
+            var deductF = pool.submit(() -> {
+                dedBarrier.await();
+                orderService.handleInventoryDeducted(dedId, 2L);
+                return "DEDUCTED";
+            });
+            var advanceF = pool.submit(() -> {
+                dedBarrier.await();
+                return orderService.updateOrderStatus(dedId, Order.OrderStatus.PROCESSING).getOrderStatus().name();
+            });
+            assertThat(outcomeSucceeded(deductF)).isTrue();
+            boolean advanceWon = outcomeSucceeded(advanceF);
+            Order postRace = orderRepository.findById(dedId).orElseThrow();
+            assertThat(postRace.getInventoryStatus()).isEqualTo(Order.InventoryStatus.CONFIRMED);
+            if (!advanceWon) {
+                assertThat(postRace.getOrderStatus()).isEqualTo(Order.OrderStatus.CONFIRMED);
+                assertThat(orderService.updateOrderStatus(dedId, Order.OrderStatus.PROCESSING).getOrderStatus())
+                        .isEqualTo(Order.OrderStatus.PROCESSING);
+            } else {
+                assertThat(postRace.getOrderStatus()).isEqualTo(Order.OrderStatus.PROCESSING);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     private void assertOrderCancelledOutboxComposition(
             List<OrderOutboxEvent> events,
             Long expectedOrderId,

@@ -1,0 +1,48 @@
+.aod, .aod__title-block, .aod__alert-body, .aod__section, .aod__items, .aod__item, .aod__totals, .aod__action-box { display: flex; flex-direction: column; min-width: 0; }
+.aod { gap: var(--sp-4); padding: var(--sp-4); }
+.aod--drawer { border: 0; box-shadow: none; padding: 0; }
+.aod--state { align-items: center; text-align: center; padding: var(--sp-6) var(--sp-4); color: var(--text-secondary);
+  h3 { margin: 0; font-size: var(--fs-h5); color: var(--text-primary); }
+  p { margin: 0; font-size: var(--fs-body-sm); max-width: 34ch; }
+}
+.aod__head { display: flex; justify-content: space-between; gap: var(--sp-3); border-bottom: 1px solid var(--border-default); padding-bottom: var(--sp-3); }
+.aod__title-block { gap: 4px; }
+.aod__num-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.aod__num { margin: 0; font-family: var(--font-display); font-size: var(--fs-h5); font-weight: var(--fw-semibold); color: var(--text-primary); overflow-wrap: break-word; }
+.aod__permalink { display: inline-flex; align-items: center; min-height: 28px; padding: 2px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border-default); font-size: var(--fs-xs); color: var(--text-secondary); text-decoration: none;
+  &:hover { color: var(--text-primary); background: var(--bg-stone); }
+  &:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+}
+.aod__sub { margin: 0; font-size: var(--fs-xs); color: var(--text-secondary); }
+.aod__status-grid { display: grid; gap: var(--sp-2); margin: 0; padding: var(--sp-3); border-radius: var(--radius-sm); background: var(--bg-canvas); }
+.aod__status-item { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
+  dt { font-size: var(--fs-xs); color: var(--text-secondary); }
+  dd { margin: 0; }
+}
+.aod__alert { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-3); border-radius: var(--radius-sm); font-size: var(--fs-xs); line-height: 1.5;
+  p, strong { margin: 0; }
+}
+.aod__alert-body, .aod__section, .aod__items, .aod__action-box { gap: var(--sp-2); }
+.aod__alert--warn { border: 1px solid var(--status-warning-border); background: var(--status-warning-bg); color: var(--status-warning); }
+.aod__alert--err { border: 1px solid var(--status-error-border); background: var(--status-error-bg); color: var(--status-error); }
+.aod__alert--info { border: 1px solid var(--status-info-border); background: var(--status-info-bg); color: var(--status-info); }
+.aod__section-title { margin: 0; font-size: var(--fs-xs); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); }
+.aod__address { margin: 0; font-size: var(--fs-body-sm); color: var(--text-primary); overflow-wrap: break-word; }
+.aod__items { margin: 0; padding: 0; list-style: none; }
+.aod__item { gap: 4px; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--surface-card); }
+.aod__item-top, .aod__item-meta { display: flex; justify-content: space-between; gap: var(--sp-2); }
+.aod__item-top { align-items: flex-start; }
+.aod__item-name { font-size: var(--fs-body-sm); color: var(--text-primary); overflow-wrap: break-word; }
+.aod__item-meta { align-items: center; font-size: var(--fs-xs); color: var(--text-secondary);
+  strong { color: var(--text-primary); }
+}
+.aod__totals { gap: 6px; margin: 0; padding: var(--sp-3); border-radius: var(--radius-sm); background: var(--bg-canvas);
+  > div { display: flex; justify-content: space-between; font-size: var(--fs-xs); color: var(--text-secondary); }
+  dd { margin: 0; color: var(--text-primary); }
+}
+.aod__totals-grand { padding-top: 6px; border-top: 1px solid var(--border-default); font-weight: var(--fw-semibold);
+  dt, dd { color: var(--text-primary); font-size: var(--fs-body-sm); }
+}
+.aod__controls { padding-top: var(--sp-2); border-top: 1px solid var(--border-default); }
+.aod__action-box ::ng-deep .ui-btn--md { min-height: 44px; }
+.aod__action-desc, .aod__blocked-note { margin: 0; font-size: var(--fs-xs); color: var(--text-secondary); line-height: 1.5; }

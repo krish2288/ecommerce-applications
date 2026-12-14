@@ -426,11 +426,24 @@ class OrderServiceTest {
         assertThatThrownBy(() -> orderService.updateOrderStatus(100L, Order.OrderStatus.DELIVERED))
                 .isInstanceOf(OrderStateException.class);
 
-        // Valid progression once reserved & paid
+        // Valid confirmation once reserved & paid; fulfillment still blocked until inventory deduction confirms
         pendingOrder.setInventoryStatus(Order.InventoryStatus.RESERVED);
         pendingOrder.setPaymentStatus(Order.PaymentStatus.COMPLETED);
         assertThat(orderService.updateOrderStatus(100L, Order.OrderStatus.CONFIRMED).getOrderStatus())
                 .isEqualTo(Order.OrderStatus.CONFIRMED);
+        assertThatThrownBy(() -> orderService.updateOrderStatus(100L, Order.OrderStatus.PROCESSING))
+                .isInstanceOf(OrderStateException.class)
+                .hasMessageContaining("inventory");
+
+        pendingOrder.setInventoryStatus(Order.InventoryStatus.PARTIALLY_CONFIRMED);
+        assertThatThrownBy(() -> orderService.updateOrderStatus(100L, Order.OrderStatus.PROCESSING))
+                .isInstanceOf(OrderStateException.class)
+                .hasMessageContaining("inventory");
+
+        // After inventory deduction confirms all items, PROCESSING -> SHIPPED proceeds safely
+        pendingOrder.setInventoryStatus(Order.InventoryStatus.RESERVED);
+        orderService.handleInventoryDeducted(100L, 1L);
+        assertThat(pendingOrder.getInventoryStatus()).isEqualTo(Order.InventoryStatus.CONFIRMED);
         assertThat(orderService.updateOrderStatus(100L, Order.OrderStatus.PROCESSING).getOrderStatus())
                 .isEqualTo(Order.OrderStatus.PROCESSING);
         assertThat(orderService.updateOrderStatus(100L, Order.OrderStatus.SHIPPED).getOrderStatus())
@@ -439,6 +452,48 @@ class OrderServiceTest {
         // Already shipped orders cannot be cancelled
         assertThatThrownBy(() -> orderService.cancelOrder(100L, customerUser))
                 .isInstanceOf(OrderStateException.class);
+    }
+
+    @Test
+    void updateOrderStatus_blocksReconciliationRequiredAndPreconditionsAcrossFulfillmentAndFailed() {
+        Order reconciliationOrder = sampleOrder(105L, 10L, Order.OrderStatus.CONFIRMED, Order.InventoryStatus.RESERVED);
+        reconciliationOrder.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+        reconciliationOrder.setPaymentClaimStatus(Order.PaymentClaimStatus.COMPLETED);
+        reconciliationOrder.setReconciliationStatus(Order.ReconciliationStatus.INVENTORY_RECONCILIATION_REQUIRED);
+        when(orderRepository.findByIdForUpdate(105L)).thenReturn(Optional.of(reconciliationOrder));
+
+        assertThatThrownBy(() -> orderService.updateOrderStatus(105L, Order.OrderStatus.PROCESSING))
+                .isInstanceOf(OrderStateException.class)
+                .hasMessageContaining("reconciliation");
+
+        Order refundedOrder = sampleOrder(106L, 10L, Order.OrderStatus.CONFIRMED, Order.InventoryStatus.CONFIRMED);
+        refundedOrder.setPaymentStatus(Order.PaymentStatus.REFUNDED);
+        when(orderRepository.findByIdForUpdate(106L)).thenReturn(Optional.of(refundedOrder));
+
+        assertThatThrownBy(() -> orderService.updateOrderStatus(106L, Order.OrderStatus.PROCESSING))
+                .isInstanceOf(OrderStateException.class);
+
+        Order releasedOrder = sampleOrder(107L, 10L, Order.OrderStatus.PROCESSING, Order.InventoryStatus.RELEASED);
+        releasedOrder.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+        when(orderRepository.findByIdForUpdate(107L)).thenReturn(Optional.of(releasedOrder));
+
+        assertThatThrownBy(() -> orderService.updateOrderStatus(107L, Order.OrderStatus.SHIPPED))
+                .isInstanceOf(OrderStateException.class);
+
+        Order activeClaimPending = sampleOrder(108L, 10L, Order.OrderStatus.PENDING, Order.InventoryStatus.RESERVED);
+        activeClaimPending.setPaymentClaimStatus(Order.PaymentClaimStatus.ACTIVE);
+        when(orderRepository.findByIdForUpdate(108L)).thenReturn(Optional.of(activeClaimPending));
+
+        assertThatThrownBy(() -> orderService.updateOrderStatus(108L, Order.OrderStatus.FAILED))
+                .isInstanceOf(OrderStateException.class);
+
+        Order unpaidPending = sampleOrder(109L, 10L, Order.OrderStatus.PENDING, Order.InventoryStatus.RESERVED);
+        when(orderRepository.findByIdForUpdate(109L)).thenReturn(Optional.of(unpaidPending));
+
+        OrderDTO failedDto = orderService.updateOrderStatus(109L, Order.OrderStatus.FAILED);
+        assertThat(failedDto.getOrderStatus()).isEqualTo(Order.OrderStatus.FAILED);
+        verify(orderEventProducer).publishOrderStatusEvent(unpaidPending, "ORDER_FAILED");
+        verify(orderEventProducer).publishOrderCancelled(109L, "ORD-109", 10L, 1L, 2);
     }
 
     @Test

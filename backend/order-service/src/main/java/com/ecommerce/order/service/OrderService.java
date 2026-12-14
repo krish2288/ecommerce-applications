@@ -645,7 +645,7 @@ public class OrderService {
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId, "ORDER_NOT_FOUND"));
 
-        if (newStatus == Order.OrderStatus.CANCELLED) {
+        if (newStatus == Order.OrderStatus.CANCELLED || newStatus == Order.OrderStatus.FAILED) {
             assertEligibleForUnpaidCancellation(order);
         }
 
@@ -663,27 +663,14 @@ public class OrderService {
                     "INVALID_STATE_TRANSITION");
         }
 
-        if (newStatus == Order.OrderStatus.CONFIRMED
-                && (order.getInventoryStatus() != Order.InventoryStatus.RESERVED
-                || order.getPaymentStatus() != Order.PaymentStatus.COMPLETED)) {
-            throw new OrderStateException(
-                    "Cannot confirm order before inventory is reserved and payment is completed",
-                    "ORDER_PRECONDITION_NOT_MET");
-        }
-
-        if ((newStatus == Order.OrderStatus.SHIPPED
-                || newStatus == Order.OrderStatus.OUT_FOR_DELIVERY
-                || newStatus == Order.OrderStatus.DELIVERED)
-                && order.getReconciliationStatus() == Order.ReconciliationStatus.INVENTORY_RECONCILIATION_REQUIRED) {
-            throw new OrderStateException(
-                    "Order requires inventory reconciliation before fulfillment progression",
-                    "INVENTORY_RECONCILIATION_REQUIRED");
+        if (isFulfillmentStatus(newStatus)) {
+            assertFulfillmentPreconditions(order, newStatus);
         }
 
         order.setOrderStatus(newStatus);
         List<OrderOutboxEvent> outboxEvents = new ArrayList<>();
         outboxEvents.addAll(enqueueOrderStatusEvent(order, "ORDER_" + newStatus.name(), null));
-        if (newStatus == Order.OrderStatus.CANCELLED) {
+        if (newStatus == Order.OrderStatus.CANCELLED || newStatus == Order.OrderStatus.FAILED) {
             outboxEvents.addAll(releaseOrderInventoryViaOutbox(order));
         }
 
@@ -1209,6 +1196,54 @@ public class OrderService {
             throw new OrderStateException(
                     "Cannot cancel order in status: " + order.getOrderStatus(),
                     "ORDER_CANNOT_BE_CANCELLED");
+        }
+    }
+
+    private boolean isFulfillmentStatus(Order.OrderStatus status) {
+        return status == Order.OrderStatus.CONFIRMED
+                || status == Order.OrderStatus.PROCESSING
+                || status == Order.OrderStatus.SHIPPED
+                || status == Order.OrderStatus.OUT_FOR_DELIVERY
+                || status == Order.OrderStatus.DELIVERED;
+    }
+
+    private void assertFulfillmentPreconditions(Order order, Order.OrderStatus newStatus) {
+        if (order.getReconciliationStatus() == Order.ReconciliationStatus.INVENTORY_RECONCILIATION_REQUIRED) {
+            throw new OrderStateException(
+                    "Order requires inventory reconciliation before fulfillment progression",
+                    "INVENTORY_RECONCILIATION_REQUIRED");
+        }
+        if (order.getPaymentStatus() == Order.PaymentStatus.REFUNDED) {
+            throw new OrderStateException(
+                    "Cannot advance fulfillment after payment refund",
+                    "ORDER_PRECONDITION_NOT_MET");
+        }
+        if (order.getPaymentStatus() != Order.PaymentStatus.COMPLETED) {
+            throw new OrderStateException(
+                    newStatus == Order.OrderStatus.CONFIRMED
+                            ? "Cannot confirm order before inventory is reserved and payment is completed"
+                            : "Cannot advance order without completed payment",
+                    "ORDER_PRECONDITION_NOT_MET");
+        }
+        if (order.getPaymentClaimStatus() == Order.PaymentClaimStatus.ACTIVE
+                || order.getPaymentClaimStatus() == Order.PaymentClaimStatus.UNKNOWN) {
+            throw new OrderStateException(
+                    "Cannot advance order while payment outcome is unconfirmed",
+                    "ORDER_PRECONDITION_NOT_MET");
+        }
+        if (newStatus == Order.OrderStatus.CONFIRMED) {
+            if (order.getInventoryStatus() != Order.InventoryStatus.RESERVED) {
+                throw new OrderStateException(
+                        "Cannot confirm order before inventory is reserved and payment is completed",
+                        "ORDER_PRECONDITION_NOT_MET");
+            }
+            return;
+        }
+        if (order.getInventoryStatus() != Order.InventoryStatus.CONFIRMED) {
+            throw new OrderStateException(
+                    "Waiting for inventory confirmation before advancing fulfillment (inventoryStatus="
+                            + order.getInventoryStatus() + ")",
+                    "ORDER_PRECONDITION_NOT_MET");
         }
     }
 

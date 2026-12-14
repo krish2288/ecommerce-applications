@@ -1,0 +1,132 @@
+<!-- Desktop semantic table (>= 1180px) -->
+<div
+  class="aot-table-wrap surface-card"
+  tabindex="0"
+  role="region"
+  aria-labelledby="aot-table-caption"
+>
+  <table class="aot-table">
+    <caption id="aot-table-caption" class="sr-only">
+      Customer orders sorted newest first with lifecycle, inventory, and payment states
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col" class="aot-col-order">Order / Customer</th>
+        <th scope="col" class="aot-col-total">Total</th>
+        <th scope="col" class="aot-col-badge">Order</th>
+        <th scope="col" class="aot-col-badge">Inventory &amp; Payment</th>
+        <th scope="col" class="aot-col-action">Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (order of orders(); track order.id) {
+        @let oBadge = orderBadge(order);
+        @let iBadge = inventoryBadge(order);
+        @let pBadge = paymentBadge(order);
+        <tr [class.aot-row--selected]="isSelected(order.id)">
+          <td>
+            <div class="aot-order">
+              <strong class="aot-order__num tabular-nums">{{ order.orderNumber }}</strong>
+              <span class="aot-order__meta tabular-nums">
+                @if (order.createdAt; as created) {
+                  {{ created | date: 'short' }} ·
+                }
+                Cust #{{ order.customerId }} · #{{ order.id }}
+              </span>
+              @if (order.reconciliationStatus === 'INVENTORY_RECONCILIATION_REQUIRED') {
+                <span class="aot-flag aot-flag--err">Inventory reconciliation required</span>
+              } @else if (hasUnresolved(order.id)) {
+                <span class="aot-flag aot-flag--warn">Status verification pending</span>
+              }
+            </div>
+          </td>
+          <td class="aot-total tabular-nums">
+            <strong>{{ order.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+            <span class="aot-items-count">{{ order.items.length }} {{ order.items.length === 1 ? 'item' : 'items' }}</span>
+          </td>
+          <td class="aot-badge-cell">
+            <app-badge [variant]="oBadge.variant">{{ oBadge.label }}</app-badge>
+          </td>
+          <td class="aot-badge-cell">
+            <div class="aot-stacked-badges">
+              <app-badge [variant]="iBadge.variant">{{ iBadge.label }}</app-badge>
+              <app-badge [variant]="pBadge.variant">{{ pBadge.label }}</app-badge>
+            </div>
+          </td>
+          <td class="aot-action-cell">
+            <app-button
+              [variant]="isSelected(order.id) ? 'primary' : 'outline'"
+              size="md"
+              [disabled]="busy()"
+              [ariaLabel]="'Inspect order ' + order.orderNumber"
+              (pressed)="inspectRequested.emit(order)"
+            >
+              Inspect
+            </app-button>
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</div>
+
+<!-- Responsive cards (< 1180px) -->
+<ul class="aot-cards" role="list" aria-label="Customer orders list">
+  @for (order of orders(); track order.id) {
+    @let oBadge = orderBadge(order);
+    @let iBadge = inventoryBadge(order);
+    @let pBadge = paymentBadge(order);
+    <li class="aot-card surface-card" [class.aot-card--selected]="isSelected(order.id)">
+      <div class="aot-card__head">
+        <div class="aot-order">
+          <strong class="aot-order__num tabular-nums">{{ order.orderNumber }}</strong>
+          <span class="aot-order__meta tabular-nums">
+            @if (order.createdAt; as created) {
+              {{ created | date: 'medium' }} ·
+            }
+            Customer #{{ order.customerId }} · #{{ order.id }}
+          </span>
+        </div>
+        <strong class="aot-card__total tabular-nums">
+          {{ order.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </strong>
+      </div>
+
+      @if (order.reconciliationStatus === 'INVENTORY_RECONCILIATION_REQUIRED') {
+        <p class="aot-flag aot-flag--err">Inventory reconciliation required</p>
+      } @else if (hasUnresolved(order.id)) {
+        <p class="aot-flag aot-flag--warn">Status verification pending</p>
+      }
+
+      <div class="aot-card__badges">
+        <div class="aot-card__badge-row">
+          <span class="aot-card__badge-label">Order</span>
+          <app-badge [variant]="oBadge.variant">{{ oBadge.label }}</app-badge>
+        </div>
+        <div class="aot-card__badge-row">
+          <span class="aot-card__badge-label">Inventory</span>
+          <app-badge [variant]="iBadge.variant">{{ iBadge.label }}</app-badge>
+        </div>
+        <div class="aot-card__badge-row">
+          <span class="aot-card__badge-label">Payment</span>
+          <app-badge [variant]="pBadge.variant">{{ pBadge.label }}</app-badge>
+        </div>
+      </div>
+
+      <div class="aot-card__foot">
+        <span class="aot-items-count tabular-nums">
+          {{ order.items.length }} {{ order.items.length === 1 ? 'item' : 'items' }}
+        </span>
+        <app-button
+          [variant]="isSelected(order.id) ? 'primary' : 'outline'"
+          size="md"
+          [disabled]="busy()"
+          [ariaLabel]="'Inspect order ' + order.orderNumber"
+          (pressed)="inspectRequested.emit(order)"
+        >
+          Inspect Order
+        </app-button>
+      </div>
+    </li>
+  }
+</ul>

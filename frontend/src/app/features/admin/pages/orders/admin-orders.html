@@ -1,0 +1,331 @@
+<section class="ao-page" aria-labelledby="ao-heading">
+  <header class="ao-header">
+    <div class="ao-header__titles">
+      <div class="ao-header__heading-row">
+        <h1 id="ao-heading" class="ao-header__title">Order Management</h1>
+        @if (store.listStatus() === 'loaded') {
+          <app-badge [variant]="hasLookupFilter() ? 'info' : 'neutral'">
+            {{
+              hasLookupFilter()
+                ? store.totalElements() + ' matching'
+                : store.totalElements() + ' total orders'
+            }}
+          </app-badge>
+        }
+      </div>
+      <p class="ao-header__sub text-secondary tabular-nums">
+        @if (store.lastSyncAt(); as syncedAt) {
+          Last verified order sync: {{ syncedAt | date: 'medium' }}
+          @if (store.isStale()) {
+            · Showing last verified snapshot (refresh failed)
+          }
+        } @else if (store.isLoading()) {
+          Loading customer orders…
+        } @else {
+          Order inspection, fulfillment transitions, and unpaid cancellation safeguards
+        }
+      </p>
+    </div>
+
+    <div class="ao-header__actions">
+      <app-button
+        variant="outline"
+        size="md"
+        leadingIcon="refresh"
+        [loading]="store.isLoading()"
+        [disabled]="store.isLoading() || store.isMutating()"
+        (pressed)="onRefresh()"
+      >
+        Refresh Orders
+      </app-button>
+    </div>
+  </header>
+
+  <div class="ao-notice" role="note">
+    <app-icon name="info" size="sm" />
+    <p>
+      Sorted newest first (server-backed pagination; global status filter unavailable in current API). Use exact lookup below for Order Number, Order ID, or Customer ID.
+    </p>
+  </div>
+
+  @if (store.storageCorrupted()) {
+    <div class="ao-alert ao-alert--err" role="alert">
+      <app-icon name="alert" size="sm" />
+      <div class="ao-alert__body">
+        <strong>Order Recovery Warning: Local Recovery Data Unreadable</strong>
+        <p>
+          Stored recovery information from an interrupted status update could not be read. Status mutations remain locked until you inspect current server states and confirm clearing this warning.
+        </p>
+        <app-checkbox
+          label="I verified current order statuses and confirm clearing local recovery metadata."
+          [checked]="acknowledgedCorruptedStorage()"
+          (checkedChange)="acknowledgedCorruptedStorage.set($event)"
+        />
+        <div>
+          <app-button
+            variant="outline"
+            size="md"
+            [disabled]="!acknowledgedCorruptedStorage()"
+            (pressed)="onAcknowledgeCorruptedStorage()"
+          >
+            Confirm &amp; Reset Recovery State
+          </app-button>
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (store.isStale()) {
+    <div class="ao-alert ao-alert--warn" role="alert">
+      <app-icon name="alert" size="sm" />
+      <p>
+        <strong>Stale Snapshot Shown:</strong>&nbsp;{{ store.listError() ?? 'Latest order refresh failed. Rows below reflect the previous verified snapshot.' }}
+      </p>
+    </div>
+  }
+
+  <!-- Operational Order Stats Strip (independent of list state) -->
+  <section class="ao-stats surface-card" aria-label="Order lifecycle totals">
+    @if (store.statsStatus() === 'loading') {
+      <div class="ao-stats__grid">
+        @for (_ of [1, 2, 3, 4, 5, 6]; track $index) {
+          <div class="ao-stat">
+            <app-skeleton width="70px" height="12px" />
+            <app-skeleton width="44px" height="22px" />
+          </div>
+        }
+      </div>
+    } @else if (store.stats(); as stats) {
+      <div class="ao-stats__head">
+        <span class="ao-stats__title">Authoritative Order Totals</span>
+        @if (store.statsStatus() === 'stale') {
+          <app-badge variant="warning">Stale stats</app-badge>
+        }
+      </div>
+      <dl class="ao-stats__grid tabular-nums">
+        <div class="ao-stat">
+          <dt>Total</dt>
+          <dd>{{ stats.totalOrders }}</dd>
+        </div>
+        <div class="ao-stat">
+          <dt>Pending</dt>
+          <dd>{{ stats.pendingOrders }}</dd>
+        </div>
+        <div class="ao-stat">
+          <dt>Confirmed</dt>
+          <dd>{{ stats.confirmedOrders }}</dd>
+        </div>
+        <div class="ao-stat">
+          <dt>Processing</dt>
+          <dd>{{ stats.processingOrders }}</dd>
+        </div>
+        <div class="ao-stat">
+          <dt>Shipped</dt>
+          <dd>{{ stats.shippedOrders }}</dd>
+        </div>
+        <div class="ao-stat">
+          <dt title="Computed from Total minus backend-reported buckets; includes Out for Delivery">
+            Out for Deliv. / Other
+          </dt>
+          <dd>{{ stats.unbucketedOrdersCount }}</dd>
+        </div>
+        <div class="ao-stat">
+          <dt>Delivered</dt>
+          <dd>{{ stats.deliveredOrders }}</dd>
+        </div>
+        <div class="ao-stat">
+          <dt>Cancelled</dt>
+          <dd>{{ stats.cancelledOrders }}</dd>
+        </div>
+        <div class="ao-stat">
+          <dt>Failed</dt>
+          <dd>{{ stats.failedOrders }}</dd>
+        </div>
+      </dl>
+    } @else {
+      <div class="ao-stats__unavailable">
+        <span class="text-secondary">
+          {{ store.statsError() ?? 'Order statistics unavailable right now.' }}
+        </span>
+        <app-button variant="outline" size="md" (pressed)="store.refreshStatsOnly()">
+          Retry Stats
+        </app-button>
+      </div>
+    }
+  </section>
+
+  <!-- Lookup & Pagination Controls -->
+  <form
+    class="ao-toolbar surface-card"
+    (submit)="$event.preventDefault(); onApplyLookup()"
+    aria-label="Order lookup and pagination controls"
+  >
+    <div class="ao-toolbar__field">
+      <app-select
+        label="Query Mode"
+        [options]="modeOptions"
+        [value]="draftMode()"
+        (valueChange)="onModeChange($event)"
+      />
+    </div>
+
+    @if (draftMode() !== 'all') {
+      <div class="ao-toolbar__field ao-toolbar__field--grow">
+        <app-input
+          [label]="
+            draftMode() === 'order-number'
+              ? 'Order Number'
+              : draftMode() === 'order-id'
+                ? 'Order ID'
+                : 'Customer ID'
+          "
+          [placeholder]="lookupPlaceholder()"
+          [value]="draftQueryText()"
+          [error]="lookupError()"
+          (valueChange)="draftQueryText.set($event); lookupError.set(null)"
+        />
+      </div>
+      <div class="ao-toolbar__btns">
+        <app-button variant="primary" size="md" type="submit" [disabled]="store.isLoading()">
+          Lookup
+        </app-button>
+        <app-button variant="outline" size="md" type="button" (pressed)="onResetLookup()">
+          Reset
+        </app-button>
+      </div>
+    }
+
+    @if (draftMode() === 'all' || draftMode() === 'customer-id') {
+      <div class="ao-toolbar__field ao-toolbar__field--size">
+        <app-select
+          label="Page Size"
+          [options]="pageSizeOptions"
+          [value]="query().size"
+          (valueChange)="onPageSizeChange($event)"
+        />
+      </div>
+    }
+  </form>
+
+  <!-- Main Workspace -->
+  @if (store.listStatus() === 'loading') {
+    <div class="ao-skel surface-card" aria-busy="true">
+      <app-skeleton width="100%" height="44px" />
+      <app-skeleton width="100%" height="44px" />
+      <app-skeleton width="100%" height="44px" />
+      <app-skeleton width="100%" height="44px" />
+    </div>
+  } @else if (store.listStatus() === 'error' || store.listStatus() === 'malformed' || store.listStatus() === 'unauthorized') {
+    <app-error-state
+      [title]="
+        store.listStatus() === 'unauthorized'
+          ? 'Administrator Access Required'
+          : 'Unable to Load Orders'
+      "
+      [message]="store.listError() ?? 'Order service is currently unavailable.'"
+      [retryLabel]="store.listStatus() === 'unauthorized' ? null : 'Retry'"
+      (retry)="onRefresh()"
+    />
+  } @else if (query().mode !== 'all' && query().q.trim().length === 0) {
+    <app-empty-state
+      icon="search"
+      title="Enter a Lookup Value"
+      description="Provide an exact Order Number, numeric Order ID, or Customer ID above and select Lookup."
+      actionLabel="Show All Orders"
+      (actionClick)="onResetLookup()"
+    />
+  } @else if (store.orders().length === 0) {
+    <div class="ao-split">
+      <div class="ao-split__main">
+        <app-empty-state
+          icon="cart"
+          [title]="hasLookupFilter() ? 'No Matching Orders Found' : 'No Orders Recorded'"
+          [description]="
+            hasLookupFilter()
+              ? 'No orders matched your exact lookup criteria.'
+              : 'No customer orders exist in the order database yet.'
+          "
+          [actionLabel]="hasLookupFilter() ? 'Show All Orders' : null"
+          (actionClick)="onResetLookup()"
+        />
+      </div>
+      @if (isDesktopSplit() && (store.detailOrder() || store.detailStatus() !== 'idle')) {
+        <aside class="ao-split__detail" aria-label="Order inspection panel">
+          <app-admin-order-detail-panel
+            [order]="store.detailOrder()"
+            [selectedOrderId]="store.selectedOrderId()"
+            [detailStatus]="store.detailStatus()"
+            [detailError]="store.detailError()"
+            [unresolvedRecord]="selectedUnresolvedRecord()"
+            [mutating]="store.isMutating()"
+            (actionRequested)="onTransitionRequested($event)"
+            (verifyRequested)="onVerifyUnresolved($event)"
+            (retryRequested)="store.inspectOrderById($event)"
+          />
+        </aside>
+      }
+    </div>
+  } @else {
+    <div class="ao-split">
+      <div class="ao-split__main">
+        <app-admin-order-table
+          [orders]="store.orders()"
+          [selectedOrderId]="store.selectedOrderId()"
+          [unresolvedIds]="unresolvedOrderIds()"
+          [busy]="store.isMutating()"
+          (inspectRequested)="onInspectOrder($event)"
+        />
+
+        @if (store.totalPages() > 1) {
+          <app-pagination
+            [pageIndex]="store.pageNumber()"
+            [totalPages]="store.totalPages()"
+            [totalElements]="store.totalElements()"
+            [pageSize]="store.pageSize()"
+            ariaLabel="Admin order pages"
+            (pageChange)="onPageChange($event)"
+          />
+        }
+      </div>
+
+      @if (isDesktopSplit()) {
+        <aside class="ao-split__detail" aria-label="Order inspection panel">
+          <app-admin-order-detail-panel
+            [order]="store.detailOrder()"
+            [selectedOrderId]="store.selectedOrderId()"
+            [detailStatus]="store.detailStatus()"
+            [detailError]="store.detailError()"
+            [unresolvedRecord]="selectedUnresolvedRecord()"
+            [mutating]="store.isMutating()"
+            (actionRequested)="onTransitionRequested($event)"
+            (verifyRequested)="onVerifyUnresolved($event)"
+            (retryRequested)="store.inspectOrderById($event)"
+          />
+        </aside>
+      }
+    </div>
+  }
+</section>
+
+@if (!isDesktopSplit()) {
+  <app-drawer
+    [open]="mobileDrawerOpen()"
+    placement="right"
+    desktopWidth="460px"
+    [title]="store.detailOrder()?.orderNumber ? 'Order ' + store.detailOrder()!.orderNumber : 'Order Inspection'"
+    (closed)="closeMobileDrawer()"
+  >
+    <app-admin-order-detail-panel
+      [insideDrawer]="true"
+      [order]="store.detailOrder()"
+      [selectedOrderId]="store.selectedOrderId()"
+      [detailStatus]="store.detailStatus()"
+      [detailError]="store.detailError()"
+      [unresolvedRecord]="selectedUnresolvedRecord()"
+      [mutating]="store.isMutating()"
+      (actionRequested)="onTransitionRequested($event)"
+      (verifyRequested)="onVerifyUnresolved($event)"
+      (retryRequested)="store.inspectOrderById($event)"
+    />
+  </app-drawer>
+}

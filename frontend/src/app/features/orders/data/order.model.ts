@@ -75,6 +75,10 @@ export interface CreateOrderRequestDto {
   readonly items?: readonly OrderItemRequestDto[];
 }
 
+export interface UpdateOrderStatusRequestDto {
+  readonly orderStatus: KnownOrderStatus;
+}
+
 export interface OrderItemDto {
   readonly id: number;
   readonly productId: number;

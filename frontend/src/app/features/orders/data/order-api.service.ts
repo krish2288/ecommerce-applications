@@ -5,9 +5,12 @@ import { ApiResponse } from '../../../core/api/api-response.model';
 import { PageResponse } from '../../../core/api/page-response.model';
 import {
   CreateOrderRequestDto,
+  KnownOrderStatus,
+  ORDER_STATUS_VALUES,
   OrderDashboardStatsDto,
   OrderDto,
   OrderItemDto,
+  UpdateOrderStatusRequestDto,
 } from './order.model';
 
 function requireData<T>(res: ApiResponse<T>): T {
@@ -112,5 +115,49 @@ export class OrderApiService {
     return this.api
       .get<OrderDashboardStatsDto>('/orders/stats')
       .pipe(map((res) => res.data ?? null));
+  }
+
+  /** Authoritative admin order listing sorted newest first (`GET /api/orders`, ADMIN role). */
+  getAllOrders(page = 0, size = 20): Observable<PageResponse<OrderDto>> {
+    const safePage = Number.isSafeInteger(page) && page >= 0 ? page : 0;
+    const safeSize = Number.isSafeInteger(size) && size >= 1 && size <= 100 ? size : 20;
+    return this.api
+      .get<PageResponse<OrderDto>>('/orders', {
+        params: { page: safePage, size: safeSize },
+      })
+      .pipe(map(requireData));
+  }
+
+  /** Customer orders lookup (`GET /api/orders/customer/{customerId}`, ADMIN or owner). */
+  getOrdersByCustomerId(
+    customerId: number,
+    page = 0,
+    size = 20,
+  ): Observable<PageResponse<OrderDto>> {
+    if (!Number.isSafeInteger(customerId) || customerId < 1) {
+      return throwError(() => new Error('Invalid customer identifier.'));
+    }
+    const safePage = Number.isSafeInteger(page) && page >= 0 ? page : 0;
+    const safeSize = Number.isSafeInteger(size) && size >= 1 && size <= 100 ? size : 20;
+    return this.api
+      .get<PageResponse<OrderDto>>(`/orders/customer/${customerId}`, {
+        params: { page: safePage, size: safeSize },
+      })
+      .pipe(map(requireData));
+  }
+
+  /** Admin order lifecycle transition (`PUT /api/orders/{id}/status`, ADMIN role, zero auto retries). */
+  updateOrderStatus(
+    orderId: number,
+    orderStatus: KnownOrderStatus,
+  ): Observable<OrderDto> {
+    if (!Number.isSafeInteger(orderId) || orderId < 1) {
+      return throwError(() => new Error('Invalid order identifier.'));
+    }
+    if (!(ORDER_STATUS_VALUES as readonly string[]).includes(orderStatus)) {
+      return throwError(() => new Error('Unsupported target order status.'));
+    }
+    const body: UpdateOrderStatusRequestDto = { orderStatus };
+    return this.api.put<OrderDto>(`/orders/${orderId}/status`, body).pipe(map(requireData));
   }
 }

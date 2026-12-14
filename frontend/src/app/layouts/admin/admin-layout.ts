@@ -48,7 +48,6 @@ export const ADMIN_NAVIGATION_ITEMS: readonly AdminNavItem[] = [
     route: '/admin/orders',
     icon: 'cart',
     section: 'COMMERCE MANAGEMENT',
-    scheduledPhase: '9.13',
   },
   {
     id: 'payments',
