@@ -1,0 +1,80 @@
+.apd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+  min-width: 0;
+}
+
+.apd--drawer { border: 0; border-radius: 0; box-shadow: none; padding: var(--sp-1) 0; }
+
+.apd--state {
+  align-items: flex-start;
+  color: var(--text-secondary);
+  h3 { margin: 0; color: var(--text-primary); font-size: var(--fs-body); }
+  p { margin: 0; font-size: var(--fs-body-sm); line-height: 1.5; }
+}
+
+.apd__title-block, .apd__alert-body, .apd__section, .apd__kv-list, .apd__ledger {
+  display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0;
+}
+
+.apd__title-block { gap: 2px; }
+.apd__alert-body { gap: 4px; }
+.apd__kv-list { gap: var(--sp-1); margin: 0; font-size: var(--fs-body-sm); }
+
+.apd__head, .apd__num-row, .apd__section-head, .apd__order-row, .apd__ledger-top, .apd__ledger-meta, .apd__kv-list > div {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2);
+}
+
+.apd__kv-list > div { flex-wrap: nowrap; align-items: baseline; }
+.apd__kv-list dt { color: var(--text-secondary); font-size: var(--fs-xs); }
+.apd__kv-list dd { margin: 0; color: var(--text-primary); text-align: right; }
+
+.apd__num-row { justify-content: flex-start; align-items: baseline; }
+
+.apd__ref {
+  margin: 0; font-family: var(--font-display); font-size: var(--fs-h5);
+  font-weight: var(--fw-semibold); color: var(--text-primary); overflow-wrap: anywhere;
+}
+
+.apd__permalink, .apd__order-link { font-size: var(--fs-xs); color: var(--accent-bronze-dark); text-decoration: underline; text-underline-offset: 2px; }
+.apd__order-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 var(--sp-2); font-weight: var(--fw-semibold); }
+.apd__sub, .apd__ledger-meta { margin: 0; font-size: var(--fs-xs); color: var(--text-secondary); line-height: 1.45; overflow-wrap: anywhere; }
+
+.apd__status-grid, .apd__refund-totals {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2);
+  margin: 0; padding: var(--sp-2) var(--sp-3); background: var(--bg-canvas); border-radius: var(--radius-sm);
+  dt { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); }
+  dd { margin: 0; }
+}
+
+.apd__refund-totals { grid-template-columns: repeat(3, minmax(0, 1fr)); dd { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-primary); } }
+
+.apd__alert, .apd__readonly-note {
+  display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-3);
+  border-radius: var(--radius-sm); font-size: var(--fs-xs); line-height: 1.5;
+  p { margin: 0; overflow-wrap: anywhere; }
+}
+
+.apd__alert--warn, .apd__readonly-note { border: 1px solid var(--status-warning-border); background: var(--status-warning-bg); color: var(--status-warning); }
+.apd__alert--err { border: 1px solid var(--status-error-border); background: var(--status-error-bg); color: var(--status-error); }
+.apd__alert--info { border: 1px solid var(--status-info-border); background: var(--status-info-bg); color: var(--status-info); }
+
+.apd__section { padding-top: var(--sp-3); border-top: 1px solid var(--border-subtle); }
+.apd__section-title { margin: 0; font-size: var(--fs-xs); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); }
+
+.apd__wrap-val, .apd__plain-err { overflow-wrap: anywhere; }
+.apd__wrap-val { max-width: 65%; }
+.apd__kv-total { padding-top: var(--sp-2); margin-top: 4px; border-top: 1px solid var(--border-subtle); font-weight: var(--fw-semibold); dt { color: var(--text-primary); } }
+.apd__plain-err { margin: 2px 0 0; font-size: var(--fs-xs); color: var(--status-error); }
+
+.apd__order-box, .apd__ledger-item {
+  display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm); background: var(--bg-canvas); border: 1px solid var(--border-subtle); min-width: 0;
+}
+
+.apd__order-badges { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.apd__order-unavail { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--text-secondary); p { margin: 0; } }
+.apd__ledger { margin: 0; padding: 0; list-style: none; }
+.apd__ledger-top strong { color: var(--text-primary); overflow-wrap: anywhere; }

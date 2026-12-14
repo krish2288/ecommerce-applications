@@ -1,0 +1,355 @@
+@if (detailStatus() === 'loading') {
+  <div class="apd surface-card" [class.apd--drawer]="insideDrawer()" aria-busy="true">
+    <app-skeleton width="58%" height="24px" />
+    <app-skeleton width="74%" height="14px" />
+    <app-skeleton width="100%" height="76px" />
+    <app-skeleton width="100%" height="130px" />
+  </div>
+} @else if (
+  detailStatus() === 'invalid-id' ||
+  detailStatus() === 'not-found' ||
+  detailStatus() === 'malformed' ||
+  detailStatus() === 'error'
+) {
+  <div class="apd surface-card apd--state" [class.apd--drawer]="insideDrawer()" role="alert">
+    <app-icon name="alert" size="md" />
+    <h3>
+      @if (detailStatus() === 'invalid-id') {
+        Invalid Payment Identifier
+      } @else if (detailStatus() === 'not-found') {
+        Payment Not Found
+      } @else {
+        Unable to Load Payment
+      }
+    </h3>
+    <p>{{ detailError() ?? 'Payment details could not be loaded.' }}</p>
+    @if (selectedPaymentId(); as retryId) {
+      <app-button variant="outline" size="md" (pressed)="retryPaymentRequested.emit(retryId)">
+        Retry Inspection
+      </app-button>
+    }
+  </div>
+} @else if (payment(); as current) {
+  <article
+    class="apd surface-card"
+    [class.apd--drawer]="insideDrawer()"
+    [attr.aria-label]="'Inspection for payment ' + current.paymentReference"
+  >
+    <header class="apd__head">
+      <div class="apd__title-block">
+        <div class="apd__num-row">
+          <h2 class="apd__ref tabular-nums">{{ current.paymentReference }}</h2>
+          <a
+            [routerLink]="['/admin/payments', current.id]"
+            class="apd__permalink"
+            aria-label="Open direct link to this payment"
+          >
+            #{{ current.id }}
+          </a>
+        </div>
+        <p class="apd__sub tabular-nums">
+          Order #{{ current.orderId }} · Customer #{{ current.customerId }} · {{ methodLabel() }}
+          @if (current.simulated) {
+            (Simulated)
+          }
+        </p>
+        <p class="apd__sub tabular-nums">
+          @if (timestampInfo().timestamp; as txIso) {
+            {{ timestampInfo().label }}: {{ txIso | date: 'medium' }}
+          }
+          @if (current.createdAt && current.createdAt !== timestampInfo().timestamp) {
+            · Created: {{ current.createdAt | date: 'medium' }}
+          }
+        </p>
+      </div>
+    </header>
+
+    <dl class="apd__status-grid">
+      <div class="apd__status-item">
+        <dt>Payment Status</dt>
+        <dd>
+          @if (statusBadge(); as badge) {
+            <app-badge [variant]="badge.variant">{{ badge.label }}</app-badge>
+          }
+        </dd>
+      </div>
+      <div class="apd__status-item">
+        <dt>Outbound Event</dt>
+        <dd>
+          @if (syncBadge(); as sb) {
+            <app-badge [variant]="sb.variant">{{ sb.label }}</app-badge>
+          } @else {
+            <span class="apd__sub">{{ current.eventDispatchStatus ?? 'Not sent' }}</span>
+          }
+        </dd>
+      </div>
+    </dl>
+
+    @if (detailError(); as staleErr) {
+      <div class="apd__alert apd__alert--warn" role="status">
+        <app-icon name="info" size="sm" />
+        <p>{{ staleErr }}</p>
+      </div>
+    }
+
+    @for (item of attentionItems(); track item.title) {
+      <div
+        class="apd__alert"
+        [class.apd__alert--err]="item.severity === 'error'"
+        [class.apd__alert--warn]="item.severity === 'warning'"
+        [class.apd__alert--info]="item.severity === 'info'"
+        [attr.role]="item.severity === 'error' ? 'alert' : 'note'"
+      >
+        <app-icon [name]="item.severity === 'info' ? 'info' : 'alert'" size="sm" />
+        <div class="apd__alert-body">
+          <strong>{{ item.title }}</strong>
+          <p>{{ item.message }}</p>
+        </div>
+      </div>
+    }
+
+    @if (monetary(); as mon) {
+      @let monView = monetarySummary();
+      <section class="apd__section" aria-label="Financial summary">
+        <div class="apd__section-head">
+          <h3 class="apd__section-title">Financial Summary ({{ mon.currency }})</h3>
+          @if (monView && !monView.isMonetaryConsistent) {
+            <app-badge variant="error">Verification mismatch</app-badge>
+          } @else if (refundSync()?.status === 'unavailable' && monView?.isSettledPayment) {
+            <app-badge variant="warning">Refund ledger unavailable</app-badge>
+          }
+        </div>
+        <dl class="apd__kv-list tabular-nums">
+          <div>
+            <dt>{{ mon.amountLabel }}</dt>
+            <dd>
+              <strong>{{ mon.originalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+            </dd>
+          </div>
+          <div>
+            <dt>Settlement Status</dt>
+            <dd>{{ mon.settledAmountText }}</dd>
+          </div>
+          @if (monView?.isSettledPayment || mon.refundedAmount > 0) {
+            <div>
+              <dt>Completed Refunds</dt>
+              <dd>{{ mon.refundedAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+            </div>
+          }
+          <div class="apd__kv-total">
+            <dt>{{ monView ? monView.detailBalanceLabel : 'Refund Availability' }}</dt>
+            <dd>
+              @if (monView) {
+                {{ monView.detailBalanceDisplay }}
+              } @else {
+                Refund eligibility unavailable
+              }
+            </dd>
+          </div>
+        </dl>
+
+        @if (monView) {
+          <p class="apd__sub">{{ monView.eligibilityDisclosure }}</p>
+        }
+
+        <div class="apd__readonly-note" role="note">
+          <app-icon name="shield" size="sm" />
+          <p>
+            Read-only financial inspection (Phase 9.14.1). Refund initiation and settlement resolution remain disabled here. Payment records show the latest available financial information; some payment and refund outcomes may require further verification.
+          </p>
+        </div>
+      </section>
+    }
+
+    <section class="apd__section" aria-label="Operational gateway and event telemetry">
+      <h3 class="apd__section-title">Operational Telemetry</h3>
+      <dl class="apd__kv-list tabular-nums">
+        <div>
+          <dt>Gateway Provider</dt>
+          <dd>{{ current.provider ?? 'SIMULATED_GATEWAY' }}</dd>
+        </div>
+        <div>
+          <dt>Gateway Ref</dt>
+          <dd class="apd__wrap-val">{{ current.gatewayTransactionId ?? 'Not recorded' }}</dd>
+        </div>
+        <div>
+          <dt>Event Dispatch</dt>
+          <dd>{{ current.eventDispatchStatus ?? 'Not recorded' }}</dd>
+        </div>
+      </dl>
+      @if (current.eventError; as evErr) {
+        <p class="apd__plain-err">Event error: {{ evErr }}</p>
+      }
+      @if (current.failureReason; as failReason) {
+        <p class="apd__plain-err">Failure reason: {{ failReason }}</p>
+      }
+      <p class="apd__sub">
+        Simulated payment details only; no card numbers or banking credentials are stored or exposed.
+      </p>
+    </section>
+
+    <section class="apd__section" aria-label="Associated order verification">
+      <div class="apd__section-head">
+        <h3 class="apd__section-title">Associated Order #{{ current.orderId }}</h3>
+        <a
+          [routerLink]="['/admin/orders', current.orderId]"
+          class="apd__order-link"
+        >
+          Open Order
+        </a>
+      </div>
+
+      @if (orderVerification(); as ov) {
+        @if (ov.status === 'loading') {
+          <app-skeleton width="100%" height="52px" />
+        } @else if (ov.order; as ord) {
+          <div class="apd__order-box tabular-nums">
+            <div class="apd__order-row">
+              <strong>{{ ord.orderNumber }}</strong>
+              <span>Order total: {{ ord.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</span>
+            </div>
+            <div class="apd__order-badges">
+              @if (orderLifecycleBadge(); as ob) {
+                <app-badge [variant]="ob.variant">{{ ob.label }}</app-badge>
+              }
+              @if (orderInventoryBadge(); as ib) {
+                <app-badge [variant]="ib.variant">Stock: {{ ib.label }}</app-badge>
+              }
+              @if (ov.linkedOrderPaymentBadge; as lpb) {
+                <app-badge [variant]="lpb.variant">{{ lpb.label }}</app-badge>
+              }
+            </div>
+            <p class="apd__sub">
+              Claim: {{ ord.paymentClaimStatus }} · Reconciliation: {{ ord.reconciliationStatus }}
+            </p>
+          </div>
+        } @else {
+          <div class="apd__order-unavail">
+            <p>{{ ov.message ?? 'Associated order state could not be verified.' }}</p>
+            <app-button
+              variant="outline"
+              size="md"
+              (pressed)="retryOrderVerificationRequested.emit()"
+            >
+              Retry Order Check
+            </app-button>
+          </div>
+        }
+      }
+    </section>
+
+    <section class="apd__section" aria-label="Transaction attempt ledger">
+      <div class="apd__section-head">
+        <h3 class="apd__section-title">Transaction Ledger ({{ current.transactions.length }})</h3>
+        <app-badge [variant]="txVerificationBadge().variant">{{ txVerificationBadge().label }}</app-badge>
+      </div>
+      @if (current.transactions.length === 0) {
+        <p class="apd__sub">No individual gateway transaction attempts recorded for this payment.</p>
+      } @else {
+        <ul class="apd__ledger" role="list">
+          @for (tx of current.transactions; track tx.id) {
+            @let tb = txStatusBadge(tx.status);
+            <li class="apd__ledger-item">
+              <div class="apd__ledger-top">
+                <strong class="tabular-nums">
+                  #{{ tx.attemptNumber }} · {{ tx.transactionType }} · {{ tx.transactionReference }}
+                </strong>
+                <app-badge [variant]="tb.variant">{{ tb.label }}</app-badge>
+              </div>
+              <div class="apd__ledger-meta tabular-nums">
+                <span>
+                  {{ tx.amount | currency: 'USD' : 'symbol' : '1.2-2' }} {{ tx.currency }} · {{ tx.paymentMethod }}
+                  @if (tx.simulated) {
+                    (Sim)
+                  }
+                </span>
+                @if (tx.createdAt; as txDate) {
+                  <span>{{ txDate | date: 'short' }}</span>
+                }
+              </div>
+              @if (tx.gatewayTransactionId; as gtx) {
+                <p class="apd__sub tabular-nums">Gateway ref: {{ gtx }}</p>
+              }
+              @if (tx.failureReason; as txErr) {
+                <p class="apd__plain-err">{{ txErr }}</p>
+              }
+            </li>
+          }
+        </ul>
+      }
+    </section>
+
+    <section class="apd__section" aria-label="Independent refund ledger">
+      <div class="apd__section-head">
+        <h3 class="apd__section-title">Refund Ledger ({{ refunds().length }})</h3>
+        <app-badge [variant]="refundSyncBadge().variant">{{ refundSyncBadge().label }}</app-badge>
+      </div>
+
+      @if (refundBreakdown(); as rb) {
+        @if (
+          rb.isValid &&
+          refundSync()?.status !== 'contradictory' &&
+          refundSync()?.status !== 'unavailable' &&
+          refunds().length > 0 &&
+          rb.completedCents !== null &&
+          rb.pendingCents !== null &&
+          rb.failedCents !== null
+        ) {
+          <dl class="apd__refund-totals tabular-nums">
+            <div>
+              <dt>Completed ({{ rb.completedCount }})</dt>
+              <dd>{{ rb.completedCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+            </div>
+            <div>
+              <dt>Pending ({{ rb.pendingCount }})</dt>
+              <dd>{{ rb.pendingCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+            </div>
+            <div>
+              <dt>Failed ({{ rb.failedCount }})</dt>
+              <dd>{{ rb.failedCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+            </div>
+          </dl>
+        } @else if (refundSync()?.status === 'contradictory' || !rb.isValid) {
+          <p class="apd__plain-err">
+            Refund summary totals withheld because refund records contain contradictions or unverified entries.
+          </p>
+        }
+      }
+
+      @if (refunds().length === 0) {
+        <p class="apd__sub">No refund records on file for this payment.</p>
+      } @else {
+        <ul class="apd__ledger" role="list">
+          @for (rfnd of refunds(); track rfnd.id) {
+            @let rfb = rfndStatusBadge(rfnd.status);
+            <li class="apd__ledger-item">
+              <div class="apd__ledger-top">
+                <strong class="tabular-nums">{{ rfnd.refundReference }}</strong>
+                <app-badge [variant]="rfb.variant">{{ rfb.label }}</app-badge>
+              </div>
+              <div class="apd__ledger-meta tabular-nums">
+                <strong>{{ rfnd.amount | currency: 'USD' : 'symbol' : '1.2-2' }} {{ rfnd.currency }}</strong>
+                @if (rfnd.createdAt; as rDate) {
+                  <span>{{ rDate | date: 'short' }}</span>
+                }
+              </div>
+              <p class="apd__sub">Reason: {{ rfnd.reason }}</p>
+              @if (rfnd.gatewayRefundId; as grId) {
+                <p class="apd__sub tabular-nums">Gateway refund ref: {{ grId }}</p>
+              }
+              @if (rfnd.failureReason; as rErr) {
+                <p class="apd__plain-err">{{ rErr }}</p>
+              }
+            </li>
+          }
+        </ul>
+      }
+    </section>
+  </article>
+} @else {
+  <div class="apd surface-card apd--state" [class.apd--drawer]="insideDrawer()">
+    <app-icon name="credit-card" size="md" />
+    <h3>Select a Payment to Inspect</h3>
+    <p>Choose any payment record from the ledger to verify transactions, refund totals, and associated order state.</p>
+  </div>
+}

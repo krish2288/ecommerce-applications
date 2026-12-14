@@ -5,6 +5,7 @@ import { ApiResponse } from '../../../core/api/api-response.model';
 import { PageResponse } from '../../../core/api/page-response.model';
 import { ApiError } from '../../../core/errors/api-error.model';
 import {
+  isKnownPaymentRecordStatus,
   isSupportedPaymentMethod,
   PaymentDto,
   PaymentLookupOutcome,
@@ -237,6 +238,47 @@ export class PaymentApiService {
     }
     return this.api
       .get<readonly PaymentRefundDto[]>(`/payments/${paymentId}/refunds`)
+      .pipe(map(requireData));
+  }
+
+  /** Global administrator payment collection (`GET /api/payments`, ADMIN role). */
+  getAllPayments(
+    page = 0,
+    size = 20,
+    status?: string | null,
+  ): Observable<PageResponse<PaymentDto>> {
+    const safePage = Number.isSafeInteger(page) && page >= 0 ? page : 0;
+    const safeSize = Number.isSafeInteger(size) && size >= 1 && size <= 100 ? size : 20;
+    const trimmedStatus = typeof status === 'string' ? status.trim().toUpperCase() : '';
+    if (trimmedStatus.length > 0 && !isKnownPaymentRecordStatus(trimmedStatus)) {
+      return throwError(() => new Error('Unsupported payment status filter requested.'));
+    }
+
+    const params: Record<string, string | number> =
+      trimmedStatus.length > 0
+        ? { page: safePage, size: safeSize, status: trimmedStatus }
+        : { page: safePage, size: safeSize };
+
+    return this.api
+      .get<PageResponse<PaymentDto>>('/payments', { params })
+      .pipe(map(requireData));
+  }
+
+  /** Customer-scoped or administrator payment lookup by customer (`GET /api/payments/customer/{customerId}`). */
+  getPaymentsByCustomerId(
+    customerId: number,
+    page = 0,
+    size = 20,
+  ): Observable<PageResponse<PaymentDto>> {
+    if (!Number.isSafeInteger(customerId) || customerId < 1) {
+      return throwError(() => new Error('Invalid customer identifier.'));
+    }
+    const safePage = Number.isSafeInteger(page) && page >= 0 ? page : 0;
+    const safeSize = Number.isSafeInteger(size) && size >= 1 && size <= 100 ? size : 20;
+    return this.api
+      .get<PageResponse<PaymentDto>>(`/payments/customer/${customerId}`, {
+        params: { page: safePage, size: safeSize },
+      })
       .pipe(map(requireData));
   }
 

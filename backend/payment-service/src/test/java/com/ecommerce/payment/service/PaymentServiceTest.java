@@ -620,6 +620,18 @@ class PaymentServiceTest {
         verify(spyGateway, never()).charge(any());
     }
 
+    @Test
+    void getAllPayments_preservesTotalElementsOnOutOfRangeEmptyPage() {
+        org.springframework.data.domain.PageRequest reqPageable = org.springframework.data.domain.PageRequest.of(99, 10);
+        when(paymentRepository.findAllByOrderByCreatedAtDesc(any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(), reqPageable, 11L));
+
+        Page<PaymentDTO> result = paymentService.getAllPayments(99, 10, null);
+        assertThat(result.getContent()).isEmpty();
+        assertThat(result.getTotalElements()).isEqualTo(11L);
+        assertThat(result.getTotalPages()).isEqualTo(2);
+    }
+
     private OrderSummaryResponse eligibleOrder(Long orderId, Long customerId, String finalAmount) {
         OrderSummaryResponse order = new OrderSummaryResponse();
         order.setId(orderId);

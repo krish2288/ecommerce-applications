@@ -1,0 +1,319 @@
+<section class="apay-page" aria-labelledby="apay-heading">
+  <output class="sr-only" aria-live="polite">{{ liveAnnouncement() }}</output>
+
+  <header class="apay-header">
+    <div class="apay-header__titles">
+      <div class="apay-header__heading-row">
+        <h1 id="apay-heading" class="apay-header__title">Payment Management</h1>
+        @if (store.listStatus() === 'loaded') {
+          <app-badge [variant]="hasLookupFilter() ? 'info' : 'neutral'">
+            {{
+              hasLookupFilter()
+                ? store.totalElements() + ' matching'
+                : store.totalElements() + ' total payments'
+            }}
+          </app-badge>
+        }
+      </div>
+      <p class="apay-header__sub text-secondary tabular-nums">
+        @if (store.lastSyncAt(); as syncedAt) {
+          Last verified payment sync: {{ syncedAt | date: 'medium' }}
+          @if (store.isStale()) {
+            · Showing last verified snapshot (refresh failed)
+          }
+        } @else if (store.isLoading()) {
+          Loading payment records…
+        } @else {
+          Read-only financial monitoring, transaction attempt ledgers, and refund verification
+        }
+      </p>
+    </div>
+
+    <div class="apay-header__actions">
+      <app-button
+        variant="outline"
+        size="md"
+        leadingIcon="refresh"
+        [loading]="store.isLoading()"
+        [disabled]="store.isLoading()"
+        (pressed)="onRefresh()"
+      >
+        Refresh Payments
+      </app-button>
+    </div>
+  </header>
+
+  <div class="apay-notice" role="note">
+    <app-icon name="info" size="sm" />
+    <p>
+      Review payment records by status, payment ID, order ID, or customer ID. Payment records show the latest available financial information; some payment and refund outcomes may require further verification. Search by payment reference, payment method filter, and date range is not available here.
+    </p>
+  </div>
+
+  @if (store.isStale()) {
+    <div class="apay-alert apay-alert--warn" role="alert">
+      <app-icon name="alert" size="sm" />
+      <p>
+        <strong>Stale Snapshot Shown:</strong>&nbsp;{{ store.listError() ?? 'Latest payment refresh failed. Rows below reflect the previous verified snapshot.' }}
+      </p>
+    </div>
+  }
+
+  <!-- Payment Record Statistics Strip -->
+  <section class="apay-stats surface-card" aria-label="Payment record statistics">
+    @if (store.statsStatus() === 'loading') {
+      <div class="apay-stats__grid">
+        @for (_ of [1, 2, 3, 4, 5, 6]; track $index) {
+          <div class="apay-stat">
+            <app-skeleton width="76px" height="12px" />
+            <app-skeleton width="44px" height="22px" />
+          </div>
+        }
+      </div>
+    } @else if (store.stats(); as stats) {
+      <div class="apay-stats__head">
+        <span class="apay-stats__title">Authoritative Payment Counts</span>
+        @if (store.statsStatus() === 'stale') {
+          <app-badge variant="warning">Stale stats</app-badge>
+        } @else if (!stats.isBucketTotalConsistent) {
+          <app-badge variant="error">Count mismatch</app-badge>
+        }
+      </div>
+      <dl class="apay-stats__grid tabular-nums">
+        <div class="apay-stat">
+          <dt>Total Records</dt>
+          <dd>{{ stats.totalPayments }}</dd>
+        </div>
+        <div class="apay-stat">
+          <dt>Completed</dt>
+          <dd>{{ stats.successfulPayments }}</dd>
+        </div>
+        <div class="apay-stat">
+          <dt title="Includes INITIATED, PENDING, and PROCESSING records">Pending / Active</dt>
+          <dd>{{ stats.pendingPayments }}</dd>
+        </div>
+        <div class="apay-stat">
+          <dt>Failed</dt>
+          <dd>{{ stats.failedPayments }}</dd>
+        </div>
+        <div class="apay-stat">
+          <dt title="Includes PARTIALLY_REFUNDED and REFUNDED records">Refunded / Partial</dt>
+          <dd>{{ stats.refundedPayments }}</dd>
+        </div>
+        <div class="apay-stat">
+          <dt title="Derived remainder: Total minus Completed, Pending/Active, Failed, and Refunded/Partial buckets (covers UNKNOWN, REFUND_PENDING, and REFUND_FAILED)">
+            Other (Unknown / Refund Ops)
+          </dt>
+          <dd>
+            @if (stats.unbucketedPaymentsCount !== null) {
+              {{ stats.unbucketedPaymentsCount }}
+            } @else {
+              N/A
+            }
+          </dd>
+        </div>
+      </dl>
+      <p class="apay-stats__footnote">
+        Record counts across payment attempts (not USD totals). Omitted statuses (UNKNOWN, REFUND_PENDING, REFUND_FAILED) can be inspected individually via Filter by Status.
+      </p>
+    } @else {
+      <div class="apay-stats__unavailable">
+        <span class="text-secondary">
+          {{ store.statsError() ?? 'Payment statistics are currently unavailable.' }}
+        </span>
+        <app-button variant="outline" size="md" (pressed)="store.refreshStatsOnly()">
+          Retry Stats
+        </app-button>
+      </div>
+    }
+  </section>
+
+  <!-- Lookup, Filter & Pagination Toolbar -->
+  <form
+    class="apay-toolbar surface-card"
+    (submit)="$event.preventDefault(); onApplyLookup()"
+    aria-label="Payment filter and lookup controls"
+  >
+    <div class="apay-toolbar__field">
+      <app-select
+        label="Query Mode"
+        [options]="modeOptions"
+        [value]="draftMode()"
+        (valueChange)="onModeChange($event)"
+      />
+    </div>
+
+    @if (draftMode() === 'status') {
+      <div class="apay-toolbar__field apay-toolbar__field--grow">
+        <app-select
+          label="Payment Status"
+          [options]="statusOptions"
+          [value]="draftStatus()"
+          (valueChange)="onStatusFilterChange($event)"
+        />
+      </div>
+    } @else if (draftMode() !== 'all') {
+      <div class="apay-toolbar__field apay-toolbar__field--grow">
+        <app-input
+          [label]="
+            draftMode() === 'payment-id'
+              ? 'Payment ID'
+              : draftMode() === 'order-id'
+                ? 'Order ID'
+                : 'Customer ID'
+          "
+          [placeholder]="lookupPlaceholder()"
+          [value]="draftQueryText()"
+          [error]="lookupError() ?? ''"
+          (valueChange)="draftQueryText.set($event); lookupError.set(null)"
+        />
+      </div>
+    }
+
+    @if (draftMode() === 'all' || draftMode() === 'status' || draftMode() === 'customer-id') {
+      <div class="apay-toolbar__field apay-toolbar__field--size">
+        <app-select
+          label="Per Page"
+          [options]="pageSizeOptions"
+          [value]="query().size"
+          (valueChange)="onPageSizeChange($event)"
+        />
+      </div>
+    }
+
+    <div class="apay-toolbar__actions">
+      @if (draftMode() !== 'all') {
+        <app-button type="submit" variant="primary" size="md">
+          Apply
+        </app-button>
+      }
+      @if (hasLookupFilter()) {
+        <app-button variant="outline" size="md" (pressed)="onResetLookup()">
+          Reset Filter
+        </app-button>
+      }
+    </div>
+  </form>
+
+  <!-- Main Workspace: Split View on Desktop >= 1180px -->
+  <div class="apay-split" [class.apay-split--desktop]="isDesktopSplit()">
+    <div class="apay-split__main">
+      @if (store.listStatus() === 'loading' && store.payments().length === 0) {
+        <div class="surface-card apay-skel" aria-busy="true">
+          @for (_ of [1, 2, 3, 4]; track $index) {
+            <app-skeleton width="100%" height="58px" />
+          }
+        </div>
+      } @else if (
+        store.listStatus() === 'error' ||
+        store.listStatus() === 'malformed' ||
+        store.listStatus() === 'unauthorized'
+      ) {
+        <app-error-state
+          [title]="
+            store.listStatus() === 'malformed'
+              ? 'Invalid Payment Data'
+              : store.listStatus() === 'unauthorized'
+                ? 'Session Authorization Required'
+                : 'Payments Service Unavailable'
+          "
+          [message]="store.listError() ?? 'Unable to load payment records right now.'"
+          retryLabel="Retry Loading Payments"
+          (retry)="onRefresh()"
+        />
+      } @else if (store.payments().length === 0) {
+        <app-empty-state
+          icon="credit-card"
+          [title]="hasLookupFilter() ? 'No matching payments found' : 'No payments recorded yet'"
+          [description]="
+            hasLookupFilter()
+              ? 'No payment records matched your status or identifier query. Verify the ID or reset the filter.'
+              : 'Simulated customer payment attempts will appear here once created.'
+          "
+        >
+          @if (hasLookupFilter()) {
+            <app-button variant="outline" size="md" (pressed)="onResetLookup()">
+              Show All Payments
+            </app-button>
+          }
+        </app-empty-state>
+      } @else {
+        <app-admin-payment-table
+          [payments]="store.payments()"
+          [selectedPaymentId]="store.selectedPaymentId()"
+          [busy]="store.isLoading()"
+          (inspectRequested)="onInspectPayment($event)"
+        />
+
+        @if (store.totalPages() > 1) {
+          <app-pagination
+            [pageIndex]="store.pageNumber()"
+            [totalPages]="store.totalPages()"
+            [totalElements]="store.totalElements()"
+            [pageSize]="store.pageSize()"
+            ariaLabel="Admin payment pages"
+            (pageChange)="onPageChange($event)"
+          />
+        }
+      }
+    </div>
+
+    @if (isDesktopSplit()) {
+      <aside class="apay-split__detail" aria-label="Payment inspection panel">
+        <app-admin-payment-detail-panel
+          [payment]="store.detailPayment()"
+          [selectedPaymentId]="store.selectedPaymentId()"
+          [detailStatus]="store.detailStatus()"
+          [detailError]="store.detailError()"
+          [statusBadge]="store.detailStatusBadge()"
+          [syncBadge]="store.detailSyncBadge()"
+          [methodLabel]="store.detailMethodLabel()"
+          [monetary]="store.detailMonetary()"
+          [monetarySummary]="store.detailMonetarySummary()"
+          [txVerification]="store.detailTxVerification()"
+          [timestampInfo]="store.detailTimestampInfo()"
+          [refundSync]="store.refundSync()"
+          [refunds]="store.detailRefunds()"
+          [refundBreakdown]="store.detailRefundBreakdown()"
+          [orderVerification]="store.orderVerification()"
+          [attentionItems]="store.detailAttentionItems()"
+          (retryPaymentRequested)="retryDetail($event)"
+          (retryOrderVerificationRequested)="store.retryOrderVerification()"
+        />
+      </aside>
+    }
+  </div>
+
+  <!-- Responsive Inspection Drawer (< 1180px) -->
+  @if (!isDesktopSplit()) {
+    <app-drawer
+      [open]="mobileDrawerOpen()"
+      placement="right"
+      desktopWidth="460px"
+      [title]="drawerTitle()"
+      (closed)="closeMobileDrawer()"
+    >
+      <app-admin-payment-detail-panel
+        [insideDrawer]="true"
+        [payment]="store.detailPayment()"
+        [selectedPaymentId]="store.selectedPaymentId()"
+        [detailStatus]="store.detailStatus()"
+        [detailError]="store.detailError()"
+        [statusBadge]="store.detailStatusBadge()"
+        [syncBadge]="store.detailSyncBadge()"
+        [methodLabel]="store.detailMethodLabel()"
+        [monetary]="store.detailMonetary()"
+        [monetarySummary]="store.detailMonetarySummary()"
+        [txVerification]="store.detailTxVerification()"
+        [timestampInfo]="store.detailTimestampInfo()"
+        [refundSync]="store.refundSync()"
+        [refunds]="store.detailRefunds()"
+        [refundBreakdown]="store.detailRefundBreakdown()"
+        [orderVerification]="store.orderVerification()"
+        [attentionItems]="store.detailAttentionItems()"
+        (retryPaymentRequested)="retryDetail($event)"
+        (retryOrderVerificationRequested)="store.retryOrderVerification()"
+      />
+    </app-drawer>
+  }
+</section>

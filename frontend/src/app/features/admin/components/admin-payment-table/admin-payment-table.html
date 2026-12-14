@@ -1,0 +1,153 @@
+<!-- Desktop semantic table (>= 1180px) -->
+<div
+  class="apt-table-wrap surface-card"
+  tabindex="0"
+  role="region"
+  aria-labelledby="apt-table-caption"
+>
+  <table class="apt-table">
+    <caption id="apt-table-caption" class="sr-only">
+      Customer payment records sorted newest first with order identifiers, monetary amounts, payment status, and dispatch state
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col" class="apt-col-ref">Payment / Method</th>
+        <th scope="col" class="apt-col-amount">Order &amp; Amount</th>
+        <th scope="col" class="apt-col-badge">Status &amp; Event</th>
+        <th scope="col" class="apt-col-action">Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (payment of payments(); track payment.id) {
+        @let sBadge = statusBadge(payment);
+        @let dBadge = syncBadge(payment);
+        @let ts = timestampInfo(payment);
+        @let flag = operationalFlag(payment);
+        @let monView = monetaryView(payment);
+        <tr [class.apt-row--selected]="isSelected(payment.id)">
+          <td>
+            <div class="apt-identity">
+              <strong class="apt-identity__ref tabular-nums">{{ payment.paymentReference }}</strong>
+              <span class="apt-identity__meta tabular-nums">
+                #{{ payment.id }} · {{ methodLabel(payment) }}
+                @if (payment.simulated) {
+                  (Sim)
+                }
+              </span>
+              @if (ts.timestamp; as isoDate) {
+                <span class="apt-identity__date tabular-nums">
+                  {{ ts.label }}: {{ isoDate | date: 'short' }}
+                </span>
+              }
+              @if (flag) {
+                <span class="apt-flag" [class.apt-flag--err]="flag.variant === 'err'" [class.apt-flag--warn]="flag.variant === 'warn'">
+                  {{ flag.text }}
+                </span>
+              }
+            </div>
+          </td>
+          <td class="apt-amount-cell tabular-nums">
+            <strong>{{ payment.amount | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+            <span class="apt-ids__order">Order #{{ payment.orderId }}</span>
+            <span class="apt-ids__cust">Customer #{{ payment.customerId }}</span>
+            <span class="apt-amount__sub">{{ monView.listBalanceLabel }}</span>
+          </td>
+          <td class="apt-badge-cell">
+            <div class="apt-stacked-badges">
+              <app-badge [variant]="sBadge.variant">{{ sBadge.label }}</app-badge>
+              @if (dBadge) {
+                <app-badge [variant]="dBadge.variant">{{ dBadge.label }}</app-badge>
+              }
+            </div>
+          </td>
+          <td class="apt-action-cell">
+            <app-button
+              [variant]="isSelected(payment.id) ? 'primary' : 'outline'"
+              size="md"
+              [disabled]="busy()"
+              [ariaLabel]="'Inspect payment ' + payment.paymentReference"
+              (pressed)="inspectRequested.emit(payment)"
+            >
+              Inspect
+            </app-button>
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</div>
+
+<!-- Responsive cards (< 1180px) -->
+<ul class="apt-cards" role="list" aria-label="Payment records list">
+  @for (payment of payments(); track payment.id) {
+    @let sBadge = statusBadge(payment);
+    @let dBadge = syncBadge(payment);
+    @let ts = timestampInfo(payment);
+    @let flag = operationalFlag(payment);
+    @let monView = monetaryView(payment);
+    <li class="apt-card surface-card" [class.apt-card--selected]="isSelected(payment.id)">
+      <div class="apt-card__head">
+        <div class="apt-identity">
+          <strong class="apt-identity__ref tabular-nums">{{ payment.paymentReference }}</strong>
+          <span class="apt-identity__meta tabular-nums">
+            #{{ payment.id }} · Order #{{ payment.orderId }} · Customer #{{ payment.customerId }}
+          </span>
+        </div>
+        <strong class="apt-card__amount tabular-nums">
+          {{ payment.amount | currency: 'USD' : 'symbol' : '1.2-2' }}
+        </strong>
+      </div>
+
+      @if (flag) {
+        <p class="apt-flag" [class.apt-flag--err]="flag.variant === 'err'" [class.apt-flag--warn]="flag.variant === 'warn'">
+          {{ flag.text }}
+        </p>
+      }
+
+      <div class="apt-card__badges">
+        <div class="apt-card__badge-row">
+          <span class="apt-card__badge-label">Status</span>
+          <app-badge [variant]="sBadge.variant">{{ sBadge.label }}</app-badge>
+        </div>
+        @if (dBadge) {
+          <div class="apt-card__badge-row">
+            <span class="apt-card__badge-label">Event Dispatch</span>
+            <app-badge [variant]="dBadge.variant">{{ dBadge.label }}</app-badge>
+          </div>
+        }
+        <div class="apt-card__badge-row tabular-nums">
+          <span class="apt-card__badge-label">Method</span>
+          <span>
+            {{ methodLabel(payment) }}
+            @if (payment.simulated) {
+              (Sim)
+            }
+          </span>
+        </div>
+        <div class="apt-card__badge-row tabular-nums">
+          <span class="apt-card__badge-label">{{ monView.mobileBalanceLabel }}</span>
+          <span>{{ monView.mobileBalanceValue }}</span>
+        </div>
+      </div>
+
+      <div class="apt-card__foot">
+        <span class="apt-identity__date tabular-nums">
+          @if (ts.timestamp; as isoDate) {
+            {{ ts.label }}: {{ isoDate | date: 'medium' }}
+          } @else {
+            No transaction timestamp
+          }
+        </span>
+        <app-button
+          [variant]="isSelected(payment.id) ? 'primary' : 'outline'"
+          size="md"
+          [disabled]="busy()"
+          [ariaLabel]="'Inspect payment ' + payment.paymentReference"
+          (pressed)="inspectRequested.emit(payment)"
+        >
+          Inspect Payment
+        </app-button>
+      </div>
+    </li>
+  }
+</ul>

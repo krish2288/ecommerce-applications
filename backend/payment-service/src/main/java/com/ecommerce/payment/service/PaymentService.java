@@ -1210,7 +1210,7 @@ public class PaymentService {
 
     private Page<PaymentDTO> mapPagedPaymentsWithBatchDetails(Page<Payment> page) {
         if (page.isEmpty()) {
-            return Page.empty(page.getPageable());
+            return new PageImpl<>(List.of(), page.getPageable(), page.getTotalElements());
         }
         List<Long> paymentIds = page.getContent().stream().map(Payment::getId).toList();
         Map<Long, List<PaymentTransaction>> txMap = transactionRepository.findByPaymentIdInOrderByAttemptNumberAsc(paymentIds)

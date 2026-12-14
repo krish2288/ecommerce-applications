@@ -287,4 +287,40 @@ describe('PaymentApiService', () => {
     ).rejects.toThrow();
     expect(postMock).toHaveBeenCalledTimes(5);
   });
+
+  it('dispatches validated admin payment collection and customer lookup contracts', async () => {
+    const pageData = {
+      content: [makePayment()],
+      number: 0,
+      size: 20,
+      totalElements: 1,
+      totalPages: 1,
+      first: true,
+      last: true,
+      empty: false,
+    };
+    const getMock = vi
+      .fn()
+      .mockReturnValue(of({ success: true, message: 'OK', data: pageData, timestamp: '' }));
+
+    const { service } = setup(getMock);
+
+    await firstValueFrom(service.getAllPayments(0, 20));
+    expect(getMock).toHaveBeenNthCalledWith(1, '/payments', { params: { page: 0, size: 20 } });
+
+    await firstValueFrom(service.getAllPayments(1, 50, 'unknown'));
+    expect(getMock).toHaveBeenNthCalledWith(2, '/payments', {
+      params: { page: 1, size: 50, status: 'UNKNOWN' },
+    });
+
+    await expect(firstValueFrom(service.getAllPayments(0, 20, 'INVALID_STATUS'))).rejects.toThrow();
+
+    await firstValueFrom(service.getPaymentsByCustomerId(10, 0, 20));
+    expect(getMock).toHaveBeenNthCalledWith(3, '/payments/customer/10', {
+      params: { page: 0, size: 20 },
+    });
+
+    await expect(firstValueFrom(service.getPaymentsByCustomerId(0))).rejects.toThrow();
+    expect(getMock).toHaveBeenCalledTimes(3);
+  });
 });

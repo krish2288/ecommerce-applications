@@ -55,7 +55,6 @@ export const ADMIN_NAVIGATION_ITEMS: readonly AdminNavItem[] = [
     route: '/admin/payments',
     icon: 'credit-card',
     section: 'FINANCIAL & DELIVERY',
-    scheduledPhase: '9.14',
   },
   {
     id: 'notifications',

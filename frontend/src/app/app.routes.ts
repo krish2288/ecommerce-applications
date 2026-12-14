@@ -143,18 +143,19 @@ export const routes: Routes = [
       },
       {
         path: 'payments',
-        loadComponent: loadRouteStatus,
-        title: 'Payments — BREVIK Admin',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'FINANCIAL & DELIVERY',
-          title: 'Payments & Refund Operations',
-          description:
-            'Payment settlement inspection, event retries, and idempotent refunds will be activated in Phase 9.14.',
-          scheduledPhase: 'Phase 9.14',
-          primaryActionLabel: 'Return to Operational Overview',
-          primaryActionRoute: '/admin/overview',
-        } satisfies RouteStatusData,
+        loadComponent: () =>
+          import('./features/admin/pages/payments/admin-payments').then(
+            (m) => m.AdminPaymentsPage,
+          ),
+        title: 'Payment Management — BREVIK Admin',
+      },
+      {
+        path: 'payments/:paymentId',
+        loadComponent: () =>
+          import('./features/admin/pages/payments/admin-payments').then(
+            (m) => m.AdminPaymentsPage,
+          ),
+        title: 'Payment Inspection — BREVIK Admin',
       },
       {
         path: 'notifications',

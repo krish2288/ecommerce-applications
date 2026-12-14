@@ -411,6 +411,14 @@ describe('App', () => {
           timestamp: '',
         });
       }
+      if (endpoint === '/payments') {
+        return of({
+          success: true,
+          message: 'OK',
+          data: { content: [], number: 0, size: 20, totalElements: 0, totalPages: 0, first: true, last: true, empty: true },
+          timestamp: '',
+        });
+      }
       if (endpoint === '/notifications/admin') {
         return of({
           success: true,
@@ -458,5 +466,10 @@ describe('App', () => {
     await fixture.whenStable();
     expect(router.url).toBe('/admin/orders');
     expect(compiled.querySelector('app-admin-orders-page')).toBeTruthy();
+
+    await router.navigateByUrl('/admin/payments');
+    await fixture.whenStable();
+    expect(router.url).toBe('/admin/payments');
+    expect(compiled.querySelector('app-admin-payments-page')).toBeTruthy();
   });
 });
