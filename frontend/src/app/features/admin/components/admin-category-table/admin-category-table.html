@@ -1,0 +1,127 @@
+<!-- Desktop table presentation (>= 900px) -->
+<div class="act-table-wrap surface-card">
+  <table class="act-table">
+    <thead>
+      <tr>
+        <th scope="col">Category</th>
+        <th scope="col">Description</th>
+        <th scope="col">Status</th>
+        <th scope="col">Created</th>
+        <th scope="col" class="act-table__actions-col">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (cat of categories(); track cat.id) {
+        <tr>
+          <td>
+            <div class="act-cat">
+              <div class="act-cat__thumb">
+                @if (categoryImage(cat); as imgSrc) {
+                  <img [src]="imgSrc" [alt]="cat.name" loading="lazy" />
+                } @else {
+                  <span class="act-cat__fallback" aria-hidden="true">
+                    <app-icon name="tag" size="sm" />
+                  </span>
+                }
+              </div>
+              <div class="act-cat__meta">
+                <strong class="act-cat__name">{{ cat.name }}</strong>
+                <span class="act-cat__id tabular-nums">ID #{{ cat.id }}</span>
+              </div>
+            </div>
+          </td>
+          <td class="act-desc">
+            {{ cat.description?.trim() || 'No description provided' }}
+          </td>
+          <td>
+            <app-badge [variant]="cat.status === 'ACTIVE' ? 'success' : 'neutral'">
+              {{ cat.status }}
+            </app-badge>
+          </td>
+          <td class="act-date tabular-nums">
+            {{ cat.createdAt ? (cat.createdAt | date: 'mediumDate') : 'Recorded' }}
+          </td>
+          <td class="act-actions">
+            <app-button
+              variant="outline"
+              size="md"
+              leadingIcon="edit"
+              [disabled]="busy()"
+              (pressed)="editRequested.emit(cat)"
+            >
+              Edit
+            </app-button>
+            <app-button
+              variant="danger"
+              size="md"
+              leadingIcon="trash"
+              [disabled]="busy()"
+              (pressed)="deactivateRequested.emit(cat)"
+            >
+              Deactivate
+            </app-button>
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</div>
+
+<!-- Responsive card presentation (< 900px) -->
+<ul class="act-cards" role="list" aria-label="Active categories list">
+  @for (cat of categories(); track cat.id) {
+    <li class="act-card surface-card">
+      <div class="act-card__head">
+        <div class="act-cat">
+          <div class="act-cat__thumb">
+            @if (categoryImage(cat); as imgSrc) {
+              <img [src]="imgSrc" [alt]="cat.name" loading="lazy" />
+            } @else {
+              <span class="act-cat__fallback" aria-hidden="true">
+                <app-icon name="tag" size="sm" />
+              </span>
+            }
+          </div>
+          <div class="act-cat__meta">
+            <strong class="act-cat__name">{{ cat.name }}</strong>
+            <span class="act-cat__id tabular-nums">ID #{{ cat.id }}</span>
+          </div>
+        </div>
+        <app-badge [variant]="cat.status === 'ACTIVE' ? 'success' : 'neutral'">
+          {{ cat.status }}
+        </app-badge>
+      </div>
+
+      <p class="act-card__desc">
+        {{ cat.description?.trim() || 'No description provided' }}
+      </p>
+
+      <div class="act-card__meta tabular-nums">
+        <span>Created {{ cat.createdAt ? (cat.createdAt | date: 'mediumDate') : 'Recorded' }}</span>
+      </div>
+
+      <div class="act-card__actions">
+        <app-button
+          variant="outline"
+          size="md"
+          leadingIcon="edit"
+          [fullWidth]="true"
+          [disabled]="busy()"
+          (pressed)="editRequested.emit(cat)"
+        >
+          Edit Category
+        </app-button>
+        <app-button
+          variant="danger"
+          size="md"
+          leadingIcon="trash"
+          [fullWidth]="true"
+          [disabled]="busy()"
+          (pressed)="deactivateRequested.emit(cat)"
+        >
+          Deactivate
+        </app-button>
+      </div>
+    </li>
+  }
+</ul>

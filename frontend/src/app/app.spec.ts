@@ -439,7 +439,12 @@ describe('App', () => {
     await router.navigateByUrl('/admin/categories');
     await fixture.whenStable();
     expect(router.url).toBe('/admin/categories');
+    expect(compiled.querySelector('app-admin-categories-page')).toBeTruthy();
+
+    await router.navigateByUrl('/admin/inventory');
+    await fixture.whenStable();
+    expect(router.url).toBe('/admin/inventory');
     expect(compiled.querySelector('app-route-status')).toBeTruthy();
-    expect(compiled.textContent).toContain('Phase 9.12.3');
+    expect(compiled.textContent).toContain('Phase 9.13');
   });
 });

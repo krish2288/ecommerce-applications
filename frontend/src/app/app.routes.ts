@@ -111,18 +111,11 @@ export const routes: Routes = [
       },
       {
         path: 'categories',
-        loadComponent: loadRouteStatus,
-        title: 'Categories — BREVIK Admin',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'COMMERCE MANAGEMENT',
-          title: 'Category Administration',
-          description:
-            'Category management with in-use conflict protection will be activated in Phase 9.12.3.',
-          scheduledPhase: 'Phase 9.12.3',
-          primaryActionLabel: 'Return to Operational Overview',
-          primaryActionRoute: '/admin/overview',
-        } satisfies RouteStatusData,
+        loadComponent: () =>
+          import('./features/admin/pages/categories/admin-categories').then(
+            (m) => m.AdminCategoriesPage,
+          ),
+        title: 'Active Categories — BREVIK Admin',
       },
       {
         path: 'inventory',

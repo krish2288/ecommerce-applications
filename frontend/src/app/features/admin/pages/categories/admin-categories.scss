@@ -1,0 +1,59 @@
+.ac-page,
+.ac-header__titles,
+.ac-alert__body,
+.ac-toolbar,
+.ac-skel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.ac-header__titles { gap: var(--sp-1); }
+.ac-page h1, .ac-page p { margin: 0; }
+
+.ac-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.ac-header__heading-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.ac-header__title { font-family: var(--font-display); font-size: clamp(1.25rem, 2vw, 1.5rem); font-weight: var(--fw-semibold); }
+.ac-header__sub { font-size: var(--fs-xs); color: var(--text-secondary); line-height: 1.5; }
+.ac-header__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+.ac-notice, .ac-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.ac-notice { border: 1px solid var(--status-info-border); background: var(--status-info-bg); color: var(--status-info); }
+.ac-alert--warn { border: 1px solid var(--status-warning-border); background: var(--status-warning-bg); color: var(--status-warning); }
+.ac-alert--err { border: 1px solid var(--status-error-border); background: var(--status-error-bg); color: var(--status-error); }
+.ac-alert__body { gap: var(--sp-2); align-items: flex-start; }
+.ac-alert__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+
+.ac-inline-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 var(--sp-3);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  font-weight: var(--fw-semibold);
+  text-decoration: none;
+  color: inherit;
+}
+
+.ac-toolbar { padding: var(--sp-4); gap: var(--sp-3); }
+.ac-search-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2); }
+.ac-search-row__input { flex: 1 1 260px; min-width: 0; }
+.ac-skel { padding: var(--sp-4); gap: var(--sp-3); }

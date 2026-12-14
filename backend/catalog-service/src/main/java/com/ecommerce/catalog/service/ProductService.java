@@ -11,14 +11,20 @@ import com.ecommerce.catalog.repository.CategoryRepository;
 import com.ecommerce.catalog.repository.ProductRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -34,15 +40,25 @@ public class ProductService {
 
     private static final Logger logger = LoggerFactory.getLogger(ProductService.class);
     private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_LOCK_RETRY_ATTEMPTS = 3;
+    private static final int MYSQL_DUPLICATE_KEY_ERROR = 1062;
     private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
             "id", "name", "price", "finalPrice", "rating", "createdAt", "updatedAt");
 
     private final ProductRepository productRepository;
     private final CategoryRepository categoryRepository;
+    private TransactionTemplate updateTransactionTemplate;
 
     public ProductService(ProductRepository productRepository, CategoryRepository categoryRepository) {
         this.productRepository = productRepository;
         this.categoryRepository = categoryRepository;
+    }
+
+    @Autowired(required = false)
+    void setTransactionManager(PlatformTransactionManager transactionManager) {
+        if (transactionManager != null) {
+            this.updateTransactionTemplate = new TransactionTemplate(transactionManager);
+        }
     }
 
     public Page<ProductDTO> getAllProducts(int page, int size, String sortBy, String sortDir) {
@@ -112,7 +128,9 @@ public class ProductService {
             throw new DuplicateResourceException("Product with SKU already exists", "DUPLICATE_SKU");
         }
 
-        Category category = requireActiveCategory(request.getCategoryId());
+        // Lock target category FOR UPDATE before inserting an ACTIVE product so concurrent
+        // category deactivation cannot commit in parallel under MySQL REPEATABLE READ.
+        Category category = requireActiveCategoryForUpdate(request.getCategoryId());
 
         Product product = new Product();
         product.setSku(normalizedSku);
@@ -127,28 +145,95 @@ public class ProductService {
         product.setStatus(Product.ProductStatus.ACTIVE);
         product.calculateFinalPrice();
 
-        product = productRepository.save(product);
+        try {
+            product = productRepository.save(product);
+            productRepository.flush();
+        } catch (DataIntegrityViolationException ex) {
+            if (isDuplicateKeyViolation(ex)) {
+                throw new DuplicateResourceException("Product with SKU already exists", "DUPLICATE_SKU");
+            }
+            throw ex;
+        }
         logger.info("Product created: id={}, sku={}", product.getId(), product.getSku());
         return mapToDTO(product, category.getName());
     }
 
-    @Transactional
+    /**
+     * Updates a product while preserving strict Category -> Product pessimistic lock ordering.
+     * Uses Propagation.SUPPORTS so direct controller callers avoid an extra read-only outer
+     * transaction while participating safely if an active read-write transaction already exists.
+     */
+    @Transactional(propagation = Propagation.SUPPORTS)
     public ProductDTO updateProduct(Long id, ProductDTO.UpdateRequest request) {
-        Product product = productRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + id));
-
-        Category targetCategory = null;
-        if (request.getCategoryId() != null) {
-            targetCategory = requireActiveCategory(request.getCategoryId());
-            product.setCategoryId(targetCategory.getId());
-        }
-
+        Product.ProductStatus requestedStatus = request.getStatus() != null
+                ? parseProductStatus(request.getStatus())
+                : null;
+        String validatedName = null;
         if (request.getName() != null) {
-            String trimmedName = request.getName().trim();
-            if (trimmedName.isEmpty()) {
+            validatedName = request.getName().trim();
+            if (validatedName.isEmpty()) {
                 throw new InvalidRequestException("Product name must not be blank", "INVALID_PRODUCT_NAME");
             }
-            product.setName(trimmedName);
+        }
+
+        for (int attempt = 0; attempt < MAX_LOCK_RETRY_ATTEMPTS; attempt++) {
+            try {
+                final String resolvedName = validatedName;
+                if (updateTransactionTemplate != null) {
+                    return updateTransactionTemplate.execute(
+                            status -> executeUpdateProductAttempt(id, request, requestedStatus, resolvedName));
+                }
+                return executeUpdateProductAttempt(id, request, requestedStatus, resolvedName);
+            } catch (LockOrderRetryException ignored) {
+                logger.debug("Retrying updateProduct due to concurrent category change on product id={}", id);
+            }
+        }
+
+        throw new InvalidRequestException(
+                "Product category changed concurrently during update; please retry",
+                "CONCURRENT_PRODUCT_UPDATE");
+    }
+
+    private ProductDTO executeUpdateProductAttempt(
+            Long id,
+            ProductDTO.UpdateRequest request,
+            Product.ProductStatus requestedStatus,
+            String validatedName) {
+
+        Category lockedCategory = null;
+        if (request.getCategoryId() != null) {
+            lockedCategory = requireActiveCategoryForUpdate(request.getCategoryId());
+        } else if (requestedStatus == null || requestedStatus == Product.ProductStatus.ACTIVE) {
+            // Read scalar category/status without loading Product into L1 cache, then acquire
+            // Category lock before Product lock to preserve the global Category -> Product DAG.
+            ProductRepository.ProductLockState lockState = productRepository.findLockStateById(id)
+                    .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + id));
+            if (requestedStatus == Product.ProductStatus.ACTIVE
+                    || lockState.getStatus() == Product.ProductStatus.ACTIVE) {
+                lockedCategory = categoryRepository.findByIdForUpdate(lockState.getCategoryId())
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Category not found with id: " + lockState.getCategoryId()));
+            }
+        }
+
+        Product product = productRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + id));
+
+        Product.ProductStatus resultingStatus = requestedStatus != null ? requestedStatus : product.getStatus();
+        if (request.getCategoryId() != null) {
+            product.setCategoryId(lockedCategory.getId());
+        } else if (resultingStatus == Product.ProductStatus.ACTIVE) {
+            if (lockedCategory == null || !product.getCategoryId().equals(lockedCategory.getId())) {
+                throw new LockOrderRetryException();
+            }
+            if (lockedCategory.getStatus() != Category.CategoryStatus.ACTIVE) {
+                throw new InvalidRequestException(
+                        "Category is not active: " + lockedCategory.getId(), "INACTIVE_CATEGORY");
+            }
+        }
+
+        if (validatedName != null) {
+            product.setName(validatedName);
         }
         if (request.getDescription() != null) {
             product.setDescription(request.getDescription());
@@ -165,23 +250,23 @@ public class ProductService {
         if (request.getImageUrl() != null) {
             product.setImageUrl(trimToNull(request.getImageUrl()));
         }
-        if (request.getStatus() != null) {
-            product.setStatus(parseProductStatus(request.getStatus()));
+        if (requestedStatus != null) {
+            product.setStatus(requestedStatus);
         }
 
         product.calculateFinalPrice();
         product = productRepository.save(product);
         logger.info("Product updated: id={}", product.getId());
 
-        String categoryName = targetCategory != null
-                ? targetCategory.getName()
+        String categoryName = lockedCategory != null
+                ? lockedCategory.getName()
                 : categoryRepository.findById(product.getCategoryId()).map(Category::getName).orElse(null);
         return mapToDTO(product, categoryName);
     }
 
     @Transactional
     public void deleteProduct(Long id) {
-        Product product = productRepository.findById(id)
+        Product product = productRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + id));
         // Soft-deactivate products so historical order items retain valid catalog references.
         product.setStatus(Product.ProductStatus.INACTIVE);
@@ -207,15 +292,26 @@ public class ProductService {
             throw new DuplicateResourceException("Category with this name already exists", "DUPLICATE_CATEGORY");
         }
         Category category = new Category(normalizedName, trimToNull(request.getDescription()));
-        category = categoryRepository.save(category);
+        try {
+            category = categoryRepository.save(category);
+            categoryRepository.flush();
+        } catch (DataIntegrityViolationException ex) {
+            if (isDuplicateKeyViolation(ex)) {
+                throw new DuplicateResourceException("Category with this name already exists", "DUPLICATE_CATEGORY");
+            }
+            throw ex;
+        }
         logger.info("Category created: id={}", category.getId());
         return mapCategoryToDTO(category);
     }
 
     @Transactional
     public CategoryDTO updateCategory(Long id, CategoryDTO.CreateRequest request) {
-        Category category = categoryRepository.findById(id)
+        Category category = categoryRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Category not found with id: " + id));
+        if (category.getStatus() != Category.CategoryStatus.ACTIVE) {
+            throw new InvalidRequestException("Category is not active: " + id, "INACTIVE_CATEGORY");
+        }
         String normalizedName = request.getName().trim();
         if (categoryRepository.existsByNameIgnoreCaseAndIdNot(normalizedName, id)) {
             throw new DuplicateResourceException("Category with this name already exists", "DUPLICATE_CATEGORY");
@@ -224,30 +320,64 @@ public class ProductService {
         if (request.getDescription() != null) {
             category.setDescription(trimToNull(request.getDescription()));
         }
-        category = categoryRepository.save(category);
+        try {
+            category = categoryRepository.save(category);
+            categoryRepository.flush();
+        } catch (DataIntegrityViolationException ex) {
+            if (isDuplicateKeyViolation(ex)) {
+                throw new DuplicateResourceException("Category with this name already exists", "DUPLICATE_CATEGORY");
+            }
+            throw ex;
+        }
         return mapCategoryToDTO(category);
     }
 
     @Transactional
     public void deleteCategory(Long id) {
-        Category category = categoryRepository.findById(id)
+        // Lock Category row FIRST, then issue an authoritative FOR UPDATE current read on products
+        // so active-product checks never rely on a stale REPEATABLE READ MVCC snapshot.
+        Category category = categoryRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Category not found with id: " + id));
-        if (productRepository.existsByCategoryIdAndStatus(id, Product.ProductStatus.ACTIVE)) {
+        List<Product> activeProducts = productRepository.findByCategoryIdAndStatusForUpdate(
+                id, Product.ProductStatus.ACTIVE, PageRequest.of(0, 1));
+        if (!activeProducts.isEmpty()) {
             throw new InvalidRequestException(
                     "Cannot deactivate category while active products still reference it",
                     "CATEGORY_IN_USE");
         }
-        category.setStatus(Category.CategoryStatus.INACTIVE);
-        categoryRepository.save(category);
+        if (category.getStatus() != Category.CategoryStatus.INACTIVE) {
+            category.setStatus(Category.CategoryStatus.INACTIVE);
+            categoryRepository.save(category);
+        }
     }
 
-    private Category requireActiveCategory(Long categoryId) {
-        Category category = categoryRepository.findById(categoryId)
+    private Category requireActiveCategoryForUpdate(Long categoryId) {
+        Category category = categoryRepository.findByIdForUpdate(categoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("Category not found with id: " + categoryId));
         if (category.getStatus() != Category.CategoryStatus.ACTIVE) {
             throw new InvalidRequestException("Category is not active: " + categoryId, "INACTIVE_CATEGORY");
         }
         return category;
+    }
+
+    private boolean isDuplicateKeyViolation(Throwable ex) {
+        Throwable cursor = ex;
+        while (cursor != null) {
+            if (cursor instanceof SQLException sqlEx) {
+                if ("23000".equals(sqlEx.getSQLState()) && sqlEx.getErrorCode() == MYSQL_DUPLICATE_KEY_ERROR) {
+                    return true;
+                }
+            }
+            String message = cursor.getMessage();
+            if (message != null && message.contains("Duplicate entry")) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
+    }
+
+    private static final class LockOrderRetryException extends RuntimeException {
     }
 
     private Product.ProductStatus parseProductStatus(String status) {

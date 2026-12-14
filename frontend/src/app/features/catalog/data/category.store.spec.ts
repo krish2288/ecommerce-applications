@@ -113,4 +113,35 @@ describe('CategoryStore', () => {
     expect(store.status()).toBe('loaded');
     expect(store.activeCategories().length).toBe(1);
   });
+
+  it('synchronizes authoritative category updates and invalidates cache cleanly', () => {
+    const getSpy = vi.fn().mockReturnValue(
+      of({
+        success: true,
+        message: 'OK',
+        data: sampleCategories,
+        timestamp: '2026-05-01T00:00:00Z',
+      }),
+    );
+    const store = setup(getSpy);
+
+    store.loadCategories();
+    expect(getSpy).toHaveBeenCalledTimes(1);
+
+    const renamed = [
+      { ...sampleCategories[0], name: 'Precision Electronics' },
+      { ...sampleCategories[2] },
+    ];
+    store.syncLoadedCategories(renamed);
+    expect(store.status()).toBe('loaded');
+    expect(store.activeCategories().map((c) => c.name)).toEqual([
+      'Precision Electronics',
+      'Home & Kitchen',
+    ]);
+
+    store.invalidate();
+    expect(store.status()).toBe('idle');
+    store.loadCategories();
+    expect(getSpy).toHaveBeenCalledTimes(2);
+  });
 });

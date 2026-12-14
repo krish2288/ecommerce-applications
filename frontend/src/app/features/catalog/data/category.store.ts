@@ -66,4 +66,23 @@ export class CategoryStore {
       },
     });
   }
+
+  /**
+   * Synchronizes the shared storefront/catalog category cache after an authoritative
+   * admin category mutation without introducing background polling.
+   */
+  syncLoadedCategories(list: readonly CategoryDto[]): void {
+    this.activeRequest?.unsubscribe();
+    this.activeRequest = null;
+    this._categories.set([...list]);
+    this._errorMessage.set(null);
+    this._status.set('loaded');
+  }
+
+  /** Marks cached storefront categories stale so the next navigation reloads fresh data. */
+  invalidate(): void {
+    if (this._status() === 'loaded') {
+      this._status.set('idle');
+    }
+  }
 }

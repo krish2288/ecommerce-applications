@@ -16,11 +16,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -153,7 +155,7 @@ class ProductServiceTest {
         request.setDiscountPercentage(new BigDecimal("20.00"));
 
         when(productRepository.existsBySku("NEW-001")).thenReturn(false);
-        when(categoryRepository.findById(1L)).thenReturn(Optional.of(testCategory));
+        when(categoryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(testCategory));
         when(productRepository.save(any(Product.class))).thenAnswer(invocation -> {
             Product p = invocation.getArgument(0);
             p.setId(2L);
@@ -202,18 +204,22 @@ class ProductServiceTest {
         request.setPrice(BigDecimal.valueOf(50));
 
         when(productRepository.existsBySku("NEW-002")).thenReturn(false);
-        when(categoryRepository.findById(999L)).thenReturn(Optional.empty());
+        when(categoryRepository.findByIdForUpdate(999L)).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () -> productService.createProduct(request));
         verify(productRepository, never()).save(any());
     }
 
     @Test
-    @DisplayName("Update Product - Success")
+    @DisplayName("Update Product - Success with Category -> Product lock order")
     void updateProduct_Success() {
-        when(productRepository.findById(1L)).thenReturn(Optional.of(testProduct));
+        ProductRepository.ProductLockState lockState = mock(ProductRepository.ProductLockState.class);
+        when(lockState.getCategoryId()).thenReturn(1L);
+        when(lockState.getStatus()).thenReturn(Product.ProductStatus.ACTIVE);
+        when(productRepository.findLockStateById(1L)).thenReturn(Optional.of(lockState));
+        when(categoryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(testCategory));
+        when(productRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(testProduct));
         when(productRepository.save(any(Product.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        when(categoryRepository.findById(1L)).thenReturn(Optional.of(testCategory));
 
         ProductDTO.UpdateRequest request = new ProductDTO.UpdateRequest();
         request.setName("Updated Product");
@@ -225,12 +231,52 @@ class ProductServiceTest {
         assertEquals("Updated Product", result.getName());
         assertEquals(new BigDecimal("150.00"), result.getPrice());
         assertEquals(new BigDecimal("135.00"), result.getFinalPrice());
+        verify(categoryRepository).findByIdForUpdate(1L);
+        verify(productRepository).findByIdForUpdate(1L);
+    }
+
+    @Test
+    @DisplayName("Update Product - Rejects activating an INACTIVE product whose category is INACTIVE")
+    void updateProduct_ReactivateInInactiveCategory_ThrowsException() {
+        testCategory.setStatus(Category.CategoryStatus.INACTIVE);
+        testProduct.setStatus(Product.ProductStatus.INACTIVE);
+
+        ProductRepository.ProductLockState lockState = mock(ProductRepository.ProductLockState.class);
+        when(lockState.getCategoryId()).thenReturn(1L);
+        when(productRepository.findLockStateById(1L)).thenReturn(Optional.of(lockState));
+        when(categoryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(testCategory));
+        when(productRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(testProduct));
+
+        ProductDTO.UpdateRequest request = new ProductDTO.UpdateRequest();
+        request.setStatus("ACTIVE");
+
+        InvalidRequestException ex = assertThrows(
+                InvalidRequestException.class,
+                () -> productService.updateProduct(1L, request));
+        assertEquals("INACTIVE_CATEGORY", ex.getErrorCode());
+        verify(productRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Update Product - Metadata edit on INACTIVE product or explicit deactivation skips category lock")
+    void updateProduct_DeactivateOrEditInactive_SkipsCategoryLock() {
+        when(productRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(testProduct));
+        when(productRepository.save(any(Product.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        testCategory.setStatus(Category.CategoryStatus.INACTIVE);
+        when(categoryRepository.findById(1L)).thenReturn(Optional.of(testCategory));
+
+        ProductDTO.UpdateRequest deactivateReq = new ProductDTO.UpdateRequest();
+        deactivateReq.setStatus("INACTIVE");
+        ProductDTO result = productService.updateProduct(1L, deactivateReq);
+
+        assertEquals("INACTIVE", result.getStatus());
+        verify(categoryRepository, never()).findByIdForUpdate(any());
     }
 
     @Test
     @DisplayName("Update Product - Not Found Throws Exception")
     void updateProduct_NotFound_ThrowsException() {
-        when(productRepository.findById(99L)).thenReturn(Optional.empty());
+        when(productRepository.findLockStateById(99L)).thenReturn(Optional.empty());
 
         ProductDTO.UpdateRequest request = new ProductDTO.UpdateRequest();
         request.setName("Updated");
@@ -242,7 +288,7 @@ class ProductServiceTest {
     @Test
     @DisplayName("Delete Product - Soft Delete Sets Status INACTIVE")
     void deleteProduct_Success() {
-        when(productRepository.findById(1L)).thenReturn(Optional.of(testProduct));
+        when(productRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(testProduct));
         when(productRepository.save(any(Product.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         productService.deleteProduct(1L);
@@ -254,7 +300,7 @@ class ProductServiceTest {
     @Test
     @DisplayName("Delete Product - Not Found Throws Exception")
     void deleteProduct_NotFound_ThrowsException() {
-        when(productRepository.findById(99L)).thenReturn(Optional.empty());
+        when(productRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class,
                 () -> productService.deleteProduct(99L));
@@ -296,17 +342,55 @@ class ProductServiceTest {
     }
 
     @Test
+    @DisplayName("Create Category - Concurrent Duplicate Key Translates to DUPLICATE_CATEGORY")
+    void createCategory_ConcurrentDuplicateKey_TranslatesToDuplicateCategory() {
+        CategoryDTO.CreateRequest request = new CategoryDTO.CreateRequest();
+        request.setName("Clothing");
+
+        when(categoryRepository.existsByNameIgnoreCase("Clothing")).thenReturn(false);
+        when(categoryRepository.save(any(Category.class)))
+                .thenThrow(new DataIntegrityViolationException(
+                        "Duplicate entry",
+                        new SQLException("Duplicate entry 'Clothing' for key 'categories.name'", "23000", 1062)));
+
+        DuplicateResourceException ex = assertThrows(
+                DuplicateResourceException.class,
+                () -> productService.createCategory(request));
+        assertEquals("DUPLICATE_CATEGORY", ex.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("Update Category - Rejects Ordinary Update on INACTIVE Category")
+    void updateCategory_InactiveCategory_RejectsWithInactiveCategory() {
+        testCategory.setStatus(Category.CategoryStatus.INACTIVE);
+        when(categoryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(testCategory));
+
+        CategoryDTO.CreateRequest request = new CategoryDTO.CreateRequest();
+        request.setName("Updated Name");
+
+        InvalidRequestException ex = assertThrows(
+                InvalidRequestException.class,
+                () -> productService.updateCategory(1L, request));
+        assertEquals("INACTIVE_CATEGORY", ex.getErrorCode());
+        verify(categoryRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("Delete Category - Soft Delete When Unused and Rejection When Active Products Exist")
     void deleteCategory_SuccessAndInUseRejection() {
-        when(categoryRepository.findById(1L)).thenReturn(Optional.of(testCategory));
-        when(productRepository.existsByCategoryIdAndStatus(1L, Product.ProductStatus.ACTIVE)).thenReturn(true);
+        when(categoryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(testCategory));
+        when(productRepository.findByCategoryIdAndStatusForUpdate(
+                eq(1L), eq(Product.ProductStatus.ACTIVE), any(Pageable.class)))
+                .thenReturn(List.of(testProduct));
 
         InvalidRequestException inUseEx = assertThrows(
                 InvalidRequestException.class,
                 () -> productService.deleteCategory(1L));
         assertEquals("CATEGORY_IN_USE", inUseEx.getErrorCode());
 
-        when(productRepository.existsByCategoryIdAndStatus(1L, Product.ProductStatus.ACTIVE)).thenReturn(false);
+        when(productRepository.findByCategoryIdAndStatusForUpdate(
+                eq(1L), eq(Product.ProductStatus.ACTIVE), any(Pageable.class)))
+                .thenReturn(List.of());
         when(categoryRepository.save(any(Category.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         productService.deleteCategory(1L);
@@ -316,7 +400,7 @@ class ProductServiceTest {
     @Test
     @DisplayName("Delete Category - Not Found Throws Exception")
     void deleteCategory_NotFound_ThrowsException() {
-        when(categoryRepository.findById(99L)).thenReturn(Optional.empty());
+        when(categoryRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class,
                 () -> productService.deleteCategory(99L));

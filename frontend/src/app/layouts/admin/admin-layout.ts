@@ -34,7 +34,6 @@ export const ADMIN_NAVIGATION_ITEMS: readonly AdminNavItem[] = [
     route: '/admin/categories',
     icon: 'tag',
     section: 'COMMERCE MANAGEMENT',
-    scheduledPhase: '9.12.3',
   },
   {
     id: 'inventory',

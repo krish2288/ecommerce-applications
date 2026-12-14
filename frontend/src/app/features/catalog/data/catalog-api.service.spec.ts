@@ -213,4 +213,46 @@ describe('CatalogApiService & product media resolution', () => {
     expect(invalidErr).toContain('Invalid product identifier');
     expect(putSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('dispatches category get-by-id, create, update, and deactivate contracts while blocking invalid IDs', () => {
+    const sampleCategory = {
+      id: 4,
+      name: 'Books',
+      description: 'Architecture and design books',
+      status: 'ACTIVE',
+      createdAt: '2026-01-10T00:00:00Z',
+    };
+    const getSpy = vi.fn().mockReturnValue(of({ success: true, message: 'OK', data: sampleCategory, timestamp: '' }));
+    const postSpy = vi.fn().mockReturnValue(of({ success: true, message: 'OK', data: sampleCategory, timestamp: '' }));
+    const putSpy = vi.fn().mockReturnValue(of({ success: true, message: 'OK', data: sampleCategory, timestamp: '' }));
+    const deleteSpy = vi.fn().mockReturnValue(of({ success: true, message: 'OK', data: null, timestamp: '' }));
+
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: ApiClient, useValue: { get: getSpy, post: postSpy, put: putSpy, delete: deleteSpy } },
+      ],
+    });
+
+    const service = TestBed.inject(CatalogApiService);
+    service.getCategoryById(4).subscribe();
+    expect(getSpy).toHaveBeenCalledWith('/categories/4');
+
+    service.createCategory({ name: 'Lighting', description: 'Desk lighting' }).subscribe();
+    expect(postSpy).toHaveBeenCalledWith('/categories', {
+      name: 'Lighting',
+      description: 'Desk lighting',
+    });
+
+    service.updateCategory(4, { name: 'Studio Books' }).subscribe();
+    expect(putSpy).toHaveBeenCalledWith('/categories/4', { name: 'Studio Books' });
+
+    service.deactivateCategory(4).subscribe();
+    expect(deleteSpy).toHaveBeenCalledWith('/categories/4');
+
+    let invalidErr = '';
+    service.deactivateCategory(0).subscribe({ error: (e) => (invalidErr = e.message) });
+    expect(invalidErr).toContain('Invalid category identifier');
+    expect(deleteSpy).toHaveBeenCalledTimes(1);
+  });
 });

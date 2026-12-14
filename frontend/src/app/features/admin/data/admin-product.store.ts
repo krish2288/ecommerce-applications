@@ -276,6 +276,7 @@ export class AdminProductStore {
   }
 
   refreshCurrentList(): void {
+    this.loadCategories(true);
     this.loadProducts(this._query());
   }
 
@@ -289,9 +290,7 @@ export class AdminProductStore {
     this._editingProduct.set(null);
     this._loadingEditTarget.set(false);
     this._drawerMode.set('create');
-    if (!this._categoriesLoaded()) {
-      this.loadCategories(true);
-    }
+    this.loadCategories(true);
   }
 
   openEditDrawer(productId: number): void {

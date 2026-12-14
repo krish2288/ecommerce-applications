@@ -1,0 +1,201 @@
+<section class="ac-page" aria-labelledby="ac-heading">
+  <header class="ac-header">
+    <div class="ac-header__titles">
+      <div class="ac-header__heading-row">
+        <h1 id="ac-heading" class="ac-header__title">Active Categories</h1>
+        @if (store.listStatus() === 'loaded') {
+          <app-badge [variant]="hasLocalSearch() ? 'info' : 'neutral'">
+            {{
+              hasLocalSearch()
+                ? filteredCategories().length + ' matching (of ' + store.categories().length + ' active)'
+                : store.categories().length + ' total active'
+            }}
+          </app-badge>
+        }
+      </div>
+      <p class="ac-header__sub text-secondary">
+        @if (store.lastListSyncAt(); as syncedAt) {
+          Last verified catalog sync: {{ syncedAt | date: 'medium' }}
+        } @else if (store.isLoading()) {
+          Querying live Catalog Service…
+        } @else {
+          Gateway-verified ACTIVE category collection
+        }
+      </p>
+    </div>
+
+    <div class="ac-header__actions">
+      <app-button
+        variant="outline"
+        size="md"
+        leadingIcon="refresh"
+        [loading]="store.isLoading()"
+        [disabled]="store.isLoading() || store.isMutating()"
+        (pressed)="store.loadCategories(true)"
+      >
+        Refresh
+      </app-button>
+      <app-button
+        variant="primary"
+        size="md"
+        leadingIcon="plus"
+        [disabled]="store.isMutating()"
+        (pressed)="onOpenCreate()"
+      >
+        Add Category
+      </app-button>
+    </div>
+  </header>
+
+  <div class="ac-notice" role="note">
+    <app-icon name="info" size="sm" />
+    <p>
+      <strong>Active Categories Scope:</strong>&nbsp;<code>GET /api/categories</code> returns the
+      complete ACTIVE collection in backend order (no pagination, nested subcategories, or
+      per-category product count endpoint). Soft deactivation sets status to INACTIVE and is blocked
+      by the backend (<code>400 CATEGORY_IN_USE</code>) while any ACTIVE products remain assigned;
+      category reactivation is unsupported.
+    </p>
+  </div>
+
+  @if (store.inUseError(); as inUseMsg) {
+    <div class="ac-alert ac-alert--warn" role="alert">
+      <app-icon name="alert" size="sm" />
+      <div class="ac-alert__body">
+        <strong>Category Still In Use by Active Products</strong>
+        <p>{{ inUseMsg }}</p>
+        <div class="ac-alert__actions">
+          <a routerLink="/admin/products" class="ac-inline-link">Open Active Products</a>
+          <app-button variant="ghost" size="sm" (pressed)="store.dismissInUseError()">
+            Dismiss
+          </app-button>
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (pageAmbiguousOutcome(); as ambiguous) {
+    <div class="ac-alert ac-alert--warn" role="alert">
+      <app-icon name="alert" size="sm" />
+      <div class="ac-alert__body">
+        <strong>Unconfirmed Category Operation</strong>
+        <p>{{ ambiguous.message }}</p>
+        @if (ambiguous.resolutionNote) {
+          <p>{{ ambiguous.resolutionNote }}</p>
+        }
+        <div class="ac-alert__actions">
+          @if (!ambiguous.reconciled) {
+            <app-button
+              variant="outline"
+              size="sm"
+              [loading]="store.reconciling()"
+              [disabled]="store.reconciling()"
+              (pressed)="store.reconcileAmbiguousOutcome()"
+            >
+              Verify Status in Catalog
+            </app-button>
+          }
+          <app-button variant="ghost" size="sm" (pressed)="store.dismissAmbiguousOutcome()">
+            Dismiss
+          </app-button>
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (
+    store.mutationError() &&
+    store.drawerMode() === 'closed' &&
+    !pageAmbiguousOutcome() &&
+    !store.inUseError()
+  ) {
+    <div class="ac-alert ac-alert--err" role="alert">
+      <app-icon name="alert" size="sm" />
+      <p>{{ store.mutationError() }}</p>
+    </div>
+  }
+
+  <div class="ac-toolbar surface-card">
+    <div class="ac-search-row">
+      <div class="ac-search-row__input">
+        <app-input
+          label="Filter Active Categories"
+          type="search"
+          name="categorySearch"
+          leadingIcon="search"
+          placeholder="Filter active category names or descriptions…"
+          hint="Filters loaded active categories locally while preserving backend ordering."
+          [value]="searchKeyword()"
+          (valueChange)="searchKeyword.set($event)"
+        />
+      </div>
+      @if (hasLocalSearch()) {
+        <app-button variant="outline" size="md" type="button" (pressed)="onClearSearch()">
+          Clear Filter
+        </app-button>
+      }
+    </div>
+  </div>
+
+  @if (store.listStatus() === 'loading' || store.listStatus() === 'idle') {
+    <div class="ac-skel surface-card" aria-live="polite" aria-label="Loading active categories">
+      <app-skeleton width="100%" height="44px" />
+      <app-skeleton width="100%" height="56px" />
+      <app-skeleton width="100%" height="56px" />
+    </div>
+  } @else if (
+    store.listStatus() === 'error' ||
+    store.listStatus() === 'malformed' ||
+    store.listStatus() === 'unauthorized'
+  ) {
+    <app-error-state
+      [title]="
+        store.listStatus() === 'unauthorized'
+          ? 'Administrator Authorization Required'
+          : 'Unable to Load Categories'
+      "
+      [message]="store.listError() ?? 'Catalog Service did not return valid category data.'"
+      [retryLabel]="store.listStatus() === 'unauthorized' ? null : 'Retry'"
+      (retry)="store.loadCategories(true)"
+    />
+  } @else if (isEmptyResults()) {
+    <div class="surface-card">
+      <app-empty-state
+        icon="tag"
+        [title]="hasLocalSearch() ? 'No active categories match your filter' : 'No active categories found'"
+        [description]="
+          hasLocalSearch()
+            ? 'Clear or adjust the category filter keyword.'
+            : 'Create your first ACTIVE catalog department using Add Category.'
+        "
+        [actionLabel]="hasLocalSearch() ? 'Clear Filter' : 'Add Category'"
+        (actionClick)="hasLocalSearch() ? onClearSearch() : onOpenCreate()"
+      />
+    </div>
+  } @else {
+    <app-admin-category-table
+      [categories]="filteredCategories()"
+      [busy]="store.isMutating()"
+      (editRequested)="onEditRequested($event)"
+      (deactivateRequested)="onDeactivateRequested($event)"
+    />
+  }
+
+  <app-admin-category-form-drawer
+    [mode]="store.drawerMode()"
+    [loadingTarget]="store.loadingEditTarget()"
+    [category]="store.editingCategory()"
+    [mutating]="store.isMutating()"
+    [reconciling]="store.reconciling()"
+    [serverError]="store.mutationError()"
+    [fieldErrors]="store.fieldErrors()"
+    [conflictState]="store.conflictState()"
+    [ambiguousState]="store.ambiguousOutcome()"
+    (createSubmitted)="onCreateSubmitted($event)"
+    (updateSubmitted)="onUpdateSubmitted($event)"
+    (reconcileRequested)="store.reconcileAmbiguousOutcome()"
+    (ambiguousDismissRequested)="store.dismissAmbiguousOutcome()"
+    (conflictReloadRequested)="store.adoptConflictLatestCategory($event)"
+    (closeRequested)="store.closeDrawer()"
+  />
+</section>

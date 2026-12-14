@@ -1,0 +1,67 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.act-table-wrap { display: none; overflow-x: auto; }
+.act-cards { display: flex; flex-direction: column; gap: var(--sp-3); margin: 0; padding: 0; list-style: none; }
+
+@include mx.respond-above('admin-drawer') {
+  .act-table-wrap { display: block; }
+  .act-cards { display: none; }
+}
+
+.act-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-body-sm);
+
+  th, td {
+    padding: var(--sp-3) var(--sp-4);
+    text-align: left;
+    border-bottom: 1px solid var(--border-default);
+    vertical-align: middle;
+  }
+
+  th {
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-semibold);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+    background: var(--bg-canvas);
+  }
+
+  tbody tr:last-child td { border-bottom: 0; }
+}
+
+.act-table__actions-col { text-align: right; }
+
+.act-cat { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.act-cat__thumb {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-stone);
+  border: 1px solid var(--border-default);
+
+  img { width: 100%; height: 100%; object-fit: cover; display: block; }
+}
+.act-cat__fallback {
+  width: 100%;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+
+.act-cat__meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.act-cat__name { font-weight: var(--fw-semibold); color: var(--text-primary); word-break: break-word; }
+.act-cat__id, .act-date, .act-card__meta { font-size: var(--fs-xs); color: var(--text-secondary); white-space: nowrap; }
+.act-desc { max-width: 420px; color: var(--text-secondary); line-height: 1.45; overflow-wrap: anywhere; }
+.act-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); white-space: nowrap; }
+
+.act-card { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); min-width: 0; }
+.act-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
+.act-card__desc { margin: 0; font-size: var(--fs-body-sm); color: var(--text-secondary); line-height: 1.5; overflow-wrap: anywhere; }
+.act-card__actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }

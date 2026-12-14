@@ -1,9 +1,11 @@
 package com.ecommerce.catalog.repository;
 
 import com.ecommerce.catalog.entity.Product;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -14,6 +16,36 @@ import java.util.Optional;
 
 @Repository
 public interface ProductRepository extends JpaRepository<Product, Long> {
+
+    interface ProductLockState {
+        Long getCategoryId();
+        Product.ProductStatus getStatus();
+    }
+
+    /**
+     * Acquires a pessimistic write lock on the product row before state or category changes.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Product p WHERE p.id = :id")
+    Optional<Product> findByIdForUpdate(@Param("id") Long id);
+
+    /**
+     * Reads scalar category/status fields without caching the Product entity in L1 context
+     * so category lock acquisition always precedes product row locking cleanly.
+     */
+    @Query("SELECT p.categoryId AS categoryId, p.status AS status FROM Product p WHERE p.id = :id")
+    Optional<ProductLockState> findLockStateById(@Param("id") Long id);
+
+    /**
+     * Performs an authoritative locking read for active products referencing a category under
+     * MySQL REPEATABLE READ so concurrent inserts/reactivations cannot hide in an old snapshot.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Product p WHERE p.categoryId = :categoryId AND p.status = :status")
+    List<Product> findByCategoryIdAndStatusForUpdate(
+            @Param("categoryId") Long categoryId,
+            @Param("status") Product.ProductStatus status,
+            Pageable pageable);
 
     Optional<Product> findBySku(String sku);
 

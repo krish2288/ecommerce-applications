@@ -46,6 +46,15 @@ export interface UpdateProductRequest {
   readonly status?: string;
 }
 
+/**
+ * Mirrors backend `CategoryDTO.CreateRequest` (the same DTO is used for POST and PUT).
+ * Supports `name` and `description` only; categories expose no persisted `imageUrl` or `status` input.
+ */
+export interface CategoryMutationRequest {
+  readonly name: string;
+  readonly description?: string | null;
+}
+
 const EMPTY_PAGE: PageResponse<ProductDto> = {
   content: [],
   totalElements: 0,
@@ -169,6 +178,56 @@ export class CatalogApiService {
   /** Raw uncoerced category list (`GET /api/categories`). */
   getCategories(): Observable<readonly CategoryDto[] | null> {
     return this.api.get<readonly CategoryDto[]>('/categories').pipe(map((res) => res.data ?? null));
+  }
+
+  /** Fetches a single category by positive safe-integer ID (`GET /api/categories/{id}`). */
+  getCategoryById(id: number): Observable<CategoryDto> {
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return throwError(() => new Error('Invalid category identifier.'));
+    }
+    return this.api.get<CategoryDto>(`/categories/${id}`).pipe(
+      map((res) => {
+        if (!res.data || typeof res.data.id !== 'number') {
+          throw new Error('Catalog response did not contain category data.');
+        }
+        return res.data;
+      }),
+    );
+  }
+
+  /** Creates an ACTIVE catalog category (`POST /api/categories`, `ROLE_ADMIN` only, zero auto-retry). */
+  createCategory(request: CategoryMutationRequest): Observable<CategoryDto> {
+    return this.api.post<CategoryDto>('/categories', request).pipe(
+      map((res) => {
+        if (!res.data || typeof res.data.id !== 'number') {
+          throw new Error('Catalog response did not contain created category data.');
+        }
+        return res.data;
+      }),
+    );
+  }
+
+  /** Updates an existing catalog category (`PUT /api/categories/{id}`, `ROLE_ADMIN` only, zero auto-retry). */
+  updateCategory(id: number, request: CategoryMutationRequest): Observable<CategoryDto> {
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return throwError(() => new Error('Invalid category identifier.'));
+    }
+    return this.api.put<CategoryDto>(`/categories/${id}`, request).pipe(
+      map((res) => {
+        if (!res.data || typeof res.data.id !== 'number') {
+          throw new Error('Catalog response did not contain updated category data.');
+        }
+        return res.data;
+      }),
+    );
+  }
+
+  /** Soft-deactivates a catalog category when no ACTIVE products reference it (`DELETE /api/categories/{id}`). */
+  deactivateCategory(id: number): Observable<void> {
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return throwError(() => new Error('Invalid category identifier.'));
+    }
+    return this.api.delete<void>(`/categories/${id}`).pipe(map(() => undefined));
   }
 
   /** Creates a new catalog product (`POST /api/products`, `ROLE_ADMIN` only, zero auto-retry). */

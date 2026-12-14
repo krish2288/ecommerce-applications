@@ -1,0 +1,163 @@
+<app-drawer
+  [open]="mode() !== 'closed'"
+  placement="right"
+  desktopWidth="500px"
+  [title]="drawerTitle()"
+  [description]="drawerDescription()"
+  [showCloseButton]="!isDirty() && !mutating()"
+  [closeOnBackdrop]="!isDirty() && !mutating()"
+  [closeOnEscape]="!isDirty() && !mutating()"
+  closeLabel="Close category form"
+  (closed)="onDrawerClosed($event)"
+>
+  <div class="acf-body" (keydown.escape)="onEscapePressed($event)">
+    @if (loadingTarget()) {
+      <div class="acf-skel" aria-live="polite" aria-label="Loading authoritative category details">
+        <app-skeleton width="55%" height="20px" />
+        <app-skeleton width="100%" height="44px" />
+        <app-skeleton width="100%" height="96px" />
+      </div>
+    } @else {
+      @if (conflictState(); as conflict) {
+        <div class="acf-alert acf-alert--warn" role="alert">
+          <app-icon name="alert" size="sm" />
+          <div class="acf-alert__content">
+            <strong>Conflicting Server Update Detected</strong>
+            <p>{{ conflict.message }}</p>
+            <p class="acf-alert__meta">
+              Server record: {{ conflict.latestCategory.name }} ({{ conflict.latestCategory.status }})
+            </p>
+            @if (conflict.latestCategory.status === 'ACTIVE') {
+              <app-button
+                variant="outline"
+                size="sm"
+                type="button"
+                (pressed)="conflictReloadRequested.emit(conflict.latestCategory)"
+              >
+                Load Latest Server Values
+              </app-button>
+            }
+          </div>
+        </div>
+      }
+
+      @if (ambiguousState(); as ambiguous) {
+        <div class="acf-alert acf-alert--warn" role="alert">
+          <app-icon name="alert" size="sm" />
+          <div class="acf-alert__content">
+            <strong>Uncertain Mutation Outcome</strong>
+            <p>{{ ambiguous.message }}</p>
+            @if (ambiguous.resolutionNote) {
+              <p class="acf-alert__meta">{{ ambiguous.resolutionNote }}</p>
+            }
+            <div class="acf-alert__actions">
+              @if (!ambiguous.reconciled) {
+                <app-button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  [loading]="reconciling()"
+                  [disabled]="reconciling()"
+                  (pressed)="reconcileRequested.emit()"
+                >
+                  Verify Status in Catalog
+                </app-button>
+              }
+              @if (ambiguous.resolutionNote || ambiguous.resolutionStatus === 'unresolved') {
+                <app-button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  [disabled]="reconciling() || mutating()"
+                  (pressed)="ambiguousDismissRequested.emit()"
+                >
+                  Dismiss Warning
+                </app-button>
+              }
+            </div>
+          </div>
+        </div>
+      }
+
+      @if (serverError(); as errMsg) {
+        <div class="acf-alert acf-alert--err" role="alert">
+          <app-icon name="alert" size="sm" />
+          <p>{{ errMsg }}</p>
+        </div>
+      }
+
+      <form id="acf-category-form" class="acf-form" [formGroup]="form" (ngSubmit)="onSubmit()" novalidate>
+        @if (mode() === 'edit' && category(); as target) {
+          <div class="acf-meta-card">
+            <span class="acf-meta-card__id tabular-nums">Category ID #{{ target.id }}</span>
+            <app-badge [variant]="target.status === 'ACTIVE' ? 'success' : 'neutral'">
+              {{ target.status }}
+            </app-badge>
+          </div>
+        }
+
+        <app-input
+          label="Category Name"
+          name="name"
+          placeholder="e.g. Studio Lighting"
+          [hint]="'Required, unique (case-insensitive), max ' + nameLimit + ' characters.'"
+          [required]="true"
+          [error]="fieldError('name')"
+          formControlName="name"
+        />
+
+        <app-textarea
+          label="Description"
+          name="description"
+          placeholder="Optional department description for shoppers and editors"
+          [hint]="'Optional, max ' + descriptionLimit + ' characters.'"
+          [rows]="4"
+          [error]="fieldError('description')"
+          formControlName="description"
+        />
+
+        <div class="acf-media-preview">
+          <div class="acf-media-preview__thumb">
+            @if (mediaPreviewState().src; as imgSrc) {
+              <img [src]="imgSrc" alt="Department preview" />
+            } @else {
+              <span class="acf-media-preview__fallback" aria-hidden="true">
+                <app-icon name="tag" size="md" />
+              </span>
+            }
+          </div>
+          <div class="acf-media-preview__meta">
+            <strong>{{ mediaPreviewState().label }}</strong>
+            <span>{{ mediaPreviewState().note }}</span>
+          </div>
+        </div>
+      </form>
+    }
+  </div>
+
+  @if (!loadingTarget()) {
+    <div drawer-footer class="acf-actions">
+      <app-button
+        variant="outline"
+        size="md"
+        type="button"
+        [disabled]="mutating()"
+        (pressed)="onCancelRequested()"
+      >
+        Cancel
+      </app-button>
+
+      <app-button
+        variant="primary"
+        size="md"
+        type="button"
+        [loading]="mutating()"
+        [disabled]="mutating()"
+        loadingLabel="Saving category"
+        (pressed)="onSubmit()"
+      >
+        {{ mode() === 'edit' ? 'Save Category Changes' : 'Create Category' }}
+      </app-button>
+    </div>
+  }
+</app-drawer>
