@@ -425,5 +425,20 @@ describe('order-confirmation.utils', () => {
       10,
     );
     expect(zeroRefundOnRefundedStatus.printPermitted).toBe(false);
+
+    const overPrecisionRefundBalance = evaluateOrderConfirmation(
+      makeOrder({ paymentStatus: 'REFUNDED' }),
+      {
+        kind: 'found',
+        payment: makePayment({
+          status: 'PARTIALLY_REFUNDED',
+          refundedAmount: 20.004,
+          refundableBalance: 97.996,
+          refunds: [{ ...validCompletedRefund, amount: 20.004 }],
+        }),
+      },
+      10,
+    );
+    expect(overPrecisionRefundBalance.printPermitted).toBe(false);
   });
 });

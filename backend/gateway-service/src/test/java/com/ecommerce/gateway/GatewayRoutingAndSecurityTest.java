@@ -228,6 +228,21 @@ class GatewayRoutingAndSecurityTest {
         webTestClient.post().uri("/api/notifications/1/retry")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + customerToken)
                 .exchange().expectStatus().isForbidden();
+        webTestClient.get().uri("/api/payments/1/refunds/lookup?idempotencyKey=refund-key-1")
+                .exchange().expectStatus().isUnauthorized()
+                .expectBody().jsonPath("$.errorCode").isEqualTo("UNAUTHORIZED");
+        webTestClient.get().uri("/api/payments/1/refunds/lookup?idempotencyKey=refund-key-1")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + customerToken)
+                .header("X-User-Role", "ADMIN")
+                .exchange().expectStatus().isForbidden()
+                .expectBody().jsonPath("$.errorCode").isEqualTo("FORBIDDEN");
+        assertThat(hitCounts.getOrDefault("/api/payments/1/refunds/lookup", new AtomicInteger()).get()).isZero();
+        webTestClient.get().uri("/api/payments/1/refunds")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + customerToken)
+                .exchange().expectStatus().isOk();
+        webTestClient.get().uri("/api/payments/my")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + customerToken)
+                .exchange().expectStatus().isOk();
 
         // Admin JWT allowed on admin endpoints
         String adminToken = createToken(1L, "admin@example.com", "ADMIN", 300_000L);
@@ -242,6 +257,10 @@ class GatewayRoutingAndSecurityTest {
         webTestClient.post().uri("/api/payments/1/refund")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
                 .exchange().expectStatus().isOk();
+        webTestClient.get().uri("/api/payments/1/refunds/lookup?idempotencyKey=refund-key-1")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                .exchange().expectStatus().isOk();
+        assertThat(lastCapturedPathAndQuery.get()).isEqualTo("/api/payments/1/refunds/lookup?idempotencyKey=refund-key-1");
 
         // Gateway blocks all /api/internal/** calls even for ADMIN callers or forged internal headers
         webTestClient.post().uri("/api/internal/orders/1/payment-claim")

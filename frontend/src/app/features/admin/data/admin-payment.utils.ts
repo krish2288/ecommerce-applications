@@ -1,6 +1,11 @@
 import { Params } from '@angular/router';
 import { PageResponse } from '../../../core/api/page-response.model';
 import {
+  MAX_SAFE_WHOLE_DOLLARS,
+  parseDecimal2ToCents,
+  parseExactBackendCents,
+} from '../../../core/utils/monetary.utils';
+import {
   isKnownOrderInventoryStatus,
   isKnownOrderPaymentClaimStatus,
   isKnownOrderPaymentStatus,
@@ -54,7 +59,6 @@ const SUPPORTED_TX_TYPES: ReadonlySet<string> = new Set(SUPPORTED_TRANSACTION_TY
 const SUPPORTED_TX_STATUSES: ReadonlySet<string> = new Set(SUPPORTED_TRANSACTION_STATUSES);
 const SUPPORTED_REFUND_STATUSES_SET: ReadonlySet<string> = new Set(SUPPORTED_REFUND_STATUSES);
 const STRICT_DECIMAL_2_PATTERN = /^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/;
-const MAX_SAFE_WHOLE_DOLLARS = 90_071_992_547_409;
 const UNSETTLED_PAYMENT_STATUSES = new Set<string>([
   'INITIATED',
   'PENDING',
@@ -203,46 +207,7 @@ export function serializeAdminPaymentQueryParams(query: AdminPaymentQuery): Para
   return result;
 }
 
-function parseDecimal2ToCents(
-  repr: string,
-  allowZero: boolean,
-  maxWholeDollars = MAX_SAFE_WHOLE_DOLLARS,
-): number | null {
-  if (!STRICT_DECIMAL_2_PATTERN.test(repr)) {
-    return null;
-  }
-  const [wholePart, fracPart = ''] = repr.split('.');
-  const whole = Number(wholePart);
-  if (!Number.isSafeInteger(whole) || whole > maxWholeDollars) {
-    return null;
-  }
-  const cents = whole * 100 + Number(`${fracPart}00`.slice(0, 2));
-  if (!Number.isSafeInteger(cents)) {
-    return null;
-  }
-  if (!allowZero && cents <= 0) {
-    return null;
-  }
-  return cents;
-}
-
-/**
- * Parses a backend financial number into exact integer USD cents without silent rounding.
- * Rejects non-finite values, negatives, strings, scientific notation, >2 decimals, and overflow.
- */
-export function parseExactBackendCents(
-  raw: unknown,
-  options: { readonly allowZero?: boolean } = {},
-): number | null {
-  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
-    return null;
-  }
-  const allowZero = options.allowZero ?? false;
-  if (raw === 0) {
-    return allowZero ? 0 : null;
-  }
-  return parseDecimal2ToCents(raw.toString().trim(), allowZero);
-}
+export { parseExactBackendCents };
 
 /**
  * Parses administrator-entered refund amount strings into exact USD cents without float rounding.

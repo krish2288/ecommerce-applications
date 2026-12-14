@@ -139,7 +139,7 @@ public class SecurityConfig {
                     // Administrative order, payment, and notification endpoints.
                     exchanges.pathMatchers(HttpMethod.GET, "/api/orders", "/api/orders/stats").hasRole("ADMIN");
                     exchanges.pathMatchers(HttpMethod.PUT, "/api/orders/*/status").hasRole("ADMIN");
-                    exchanges.pathMatchers(HttpMethod.GET, "/api/payments", "/api/payments/stats").hasRole("ADMIN");
+                    exchanges.pathMatchers(HttpMethod.GET, "/api/payments", "/api/payments/stats", "/api/payments/*/refunds/lookup").hasRole("ADMIN");
                     exchanges.pathMatchers(HttpMethod.POST, "/api/payments/*/refund").hasRole("ADMIN");
                     exchanges.pathMatchers(HttpMethod.GET, "/api/notifications/admin").hasRole("ADMIN");
                     exchanges.pathMatchers(HttpMethod.POST, "/api/notifications/*/retry").hasRole("ADMIN");

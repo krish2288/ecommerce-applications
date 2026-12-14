@@ -401,4 +401,60 @@ describe('payment-ledger.utils', () => {
     const card = mapPaymentToHistoryCard(makePayment({ transactionDate: null }), 10);
     expect(card.transactionTimestampLabel).toBe('Record created');
   });
+
+  it('rejects over-precision (>2 decimal) backend payment and refund ledger values without silent rounding', () => {
+    expect(isValidCustomerPaymentRecord(makePayment({ amount: 118.005 }), 10)).toBe(false);
+    expect(
+      isValidCustomerPaymentRecord(
+        makePayment({ refundedAmount: 10.129, refundableBalance: 107.871 }),
+        10,
+      ),
+    ).toBe(false);
+    expect(
+      isValidCustomerPaymentRecord(
+        makePayment({
+          transactions: [
+            {
+              id: 1,
+              transactionReference: 'TXN-OVERPREC',
+              gatewayTransactionId: null,
+              transactionType: 'CHARGE',
+              attemptNumber: 1,
+              amount: 118.005,
+              currency: 'USD',
+              paymentMethod: 'CARD',
+              status: 'SUCCEEDED',
+              simulated: true,
+              failureReason: null,
+              createdAt: '2026-12-13T12:05:00Z',
+            },
+          ],
+        }),
+        10,
+      ),
+    ).toBe(false);
+    const overPrecisionRefund = {
+      id: 9,
+      refundReference: 'RFND-OVERPREC',
+      paymentId: 50,
+      orderId: 91,
+      gatewayRefundId: null,
+      amount: 10.999,
+      currency: 'USD',
+      status: 'COMPLETED',
+      reason: 'Customer request',
+      simulated: true,
+      failureReason: null,
+      createdAt: '2026-12-14T10:00:00Z',
+    } satisfies PaymentRefundDto;
+    const summary = buildPaymentMonetarySummary(makePayment({ amount: 10.999 }));
+    expect(summary.isMonetaryConsistent).toBe(false);
+    expect(
+      reconcilePaymentRefunds(
+        makePayment({ status: 'PARTIALLY_REFUNDED', refundedAmount: 11, refundableBalance: 107 }),
+        [overPrecisionRefund],
+        false,
+      ).refundAmountsVerified,
+    ).toBe(false);
+  });
 });

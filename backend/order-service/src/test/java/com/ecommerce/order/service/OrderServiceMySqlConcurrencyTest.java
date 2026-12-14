@@ -3,14 +3,18 @@ package com.ecommerce.order.service;
 import com.ecommerce.order.client.CatalogClient;
 import com.ecommerce.order.client.InventoryClient;
 import com.ecommerce.order.client.PaymentClient;
+import com.ecommerce.order.dto.CartDTO;
+import com.ecommerce.order.dto.CatalogProductResponse;
 import com.ecommerce.order.dto.InternalPaymentSummaryResponse;
 import com.ecommerce.order.dto.OrderDTO;
+import com.ecommerce.order.entity.Cart;
 import com.ecommerce.order.entity.Order;
 import com.ecommerce.order.entity.OrderItem;
 import com.ecommerce.order.entity.OrderOutboxEvent;
 import com.ecommerce.order.event.InventoryEventConsumer;
 import com.ecommerce.order.exception.OrderStateException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ecommerce.order.repository.CartRepository;
 import com.ecommerce.order.repository.OrderOutboxEventRepository;
 import com.ecommerce.order.repository.OrderRepository;
 import com.ecommerce.order.security.AuthenticatedUser;
@@ -72,6 +76,8 @@ class OrderServiceMySqlConcurrencyTest {
     private OrderService orderService;
     @Autowired
     private OrderRepository orderRepository;
+    @Autowired
+    private CartRepository cartRepository;
     @Autowired
     private OrderOutboxEventRepository outboxRepository;
     @Autowired
@@ -862,5 +868,84 @@ class OrderServiceMySqlConcurrencyTest {
                 .isEqualTo(Order.OrderStatus.PROCESSING);
         org.mockito.Mockito.verify(paymentClient).releaseFulfillmentSafely(orderId, originalTokenRef.get(), true);
         assertThat(orderRepository.findById(orderId).orElseThrow().getFulfillmentFenceToken()).isNull();
+    }
+
+    @Test
+    void f02_concurrentFirstCartCreationAndAdditions_preserveSingleCartAndExactQuantities() throws Exception {
+        stubCatalogAndStock(1L, "Studio Headphones", "ELEC-001", new BigDecimal("50.00"));
+        stubCatalogAndStock(2L, "Desk Lamp", "HK-001", new BigDecimal("35.00"));
+
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        try {
+            // 1. Concurrent first-cart creation across fresh customers MUST converge to 1 cart and preserve all items.
+            for (int trial = 0; trial < 5; trial++) {
+                long freshCustomerId = 7000L + trial;
+                cartRepository.findByCustomerId(freshCustomerId).ifPresent(cartRepository::delete);
+
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                CompletableFuture<CartDTO> c1 = CompletableFuture.supplyAsync(() -> {
+                    awaitBarrier(barrier);
+                    return orderService.addToCart(freshCustomerId, addItemReq(1L, 2));
+                }, pool);
+                CompletableFuture<CartDTO> c2 = CompletableFuture.supplyAsync(() -> {
+                    awaitBarrier(barrier);
+                    return orderService.addToCart(freshCustomerId, addItemReq(2L, 3));
+                }, pool);
+
+                CompletableFuture.allOf(c1, c2).join();
+                Cart persisted = cartRepository.findByCustomerId(freshCustomerId).orElseThrow();
+                assertThat(persisted.getTotalItems()).isEqualTo(5);
+                assertThat(persisted.getItems()).hasSize(2);
+            }
+
+            // 2. Concurrent increments on existing cart MUST NOT drop quantities under REPEATABLE READ.
+            long existingCustomerId = 7999L;
+            cartRepository.findByCustomerId(existingCustomerId).ifPresent(cartRepository::delete);
+            orderService.addToCart(existingCustomerId, addItemReq(1L, 1));
+
+            CyclicBarrier qtyBarrier = new CyclicBarrier(4);
+            List<CompletableFuture<CartDTO>> futures = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                futures.add(CompletableFuture.supplyAsync(() -> {
+                    awaitBarrier(qtyBarrier);
+                    return orderService.addToCart(existingCustomerId, addItemReq(1L, 1));
+                }, pool));
+            }
+            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+
+            Cart finalCart = cartRepository.findByCustomerId(existingCustomerId).orElseThrow();
+            assertThat(finalCart.getTotalItems()).isEqualTo(5);
+            assertThat(finalCart.getItems()).hasSize(1);
+            assertThat(finalCart.getItems().get(0).getQuantity()).isEqualTo(5);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private void stubCatalogAndStock(Long productId, String name, String sku, BigDecimal price) {
+        CatalogProductResponse p = new CatalogProductResponse();
+        p.setId(productId);
+        p.setName(name);
+        p.setSku(sku);
+        p.setPrice(price);
+        p.setFinalPrice(price);
+        p.setStatus("ACTIVE");
+        when(catalogClient.getProductById(productId)).thenReturn(p);
+        when(inventoryClient.checkAvailability(eq(productId), org.mockito.ArgumentMatchers.anyInt())).thenReturn(true);
+    }
+
+    private CartDTO.AddItemRequest addItemReq(Long productId, int qty) {
+        CartDTO.AddItemRequest req = new CartDTO.AddItemRequest();
+        req.setProductId(productId);
+        req.setQuantity(qty);
+        return req;
+    }
+
+    private void awaitBarrier(CyclicBarrier barrier) {
+        try {
+            barrier.await();
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
+        }
     }
 }

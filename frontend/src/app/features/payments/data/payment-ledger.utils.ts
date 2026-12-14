@@ -1,5 +1,6 @@
 import { catchError, map, Observable, of } from 'rxjs';
 import { ApiError } from '../../../core/errors/api-error.model';
+import { parseExactBackendCents } from '../../../core/utils/monetary.utils';
 import { toCentsHalfUp } from '../../checkout/data/checkout-pricing.utils';
 import { OrderDto } from '../../orders/data/order.model';
 import { PaymentApiService } from './payment-api.service';
@@ -96,7 +97,7 @@ export function isValidTransactionRecord(
     return false;
   }
   const candidate = tx as Partial<PaymentTransactionDto>;
-  const amountCents = toCentsHalfUp(candidate.amount as number);
+  const amountCents = parseExactBackendCents(candidate.amount, { allowZero: false });
   return (
     typeof candidate.id === 'number' &&
     Number.isSafeInteger(candidate.id) &&
@@ -133,7 +134,7 @@ export function isValidRefundRecord(
     return false;
   }
   const candidate = refund as Partial<PaymentRefundDto>;
-  const amountCents = toCentsHalfUp(candidate.amount as number);
+  const amountCents = parseExactBackendCents(candidate.amount, { allowZero: false });
 
   return (
     typeof candidate.id === 'number' &&
@@ -188,7 +189,7 @@ export function sumCompletedRefundCents(refunds: readonly PaymentRefundDto[]): n
   let totalCents = 0;
   for (const rfnd of refunds) {
     if (rfnd.status === 'COMPLETED') {
-      const c = toCentsHalfUp(rfnd.amount);
+      const c = parseExactBackendCents(rfnd.amount, { allowZero: false });
       if (c === null) {
         return null;
       }
@@ -202,7 +203,7 @@ export function areRefundRecordsConsistentWithPayment(
   payment: PaymentDto,
   refunds: readonly PaymentRefundDto[],
 ): boolean {
-  const refundedCents = toNonNegativeCentsHalfUp(payment.refundedAmount ?? 0);
+  const refundedCents = parseExactBackendCents(payment.refundedAmount ?? 0, { allowZero: true });
   if (refundedCents === null) {
     return false;
   }
@@ -226,7 +227,7 @@ export function reconcilePaymentRefunds(
   fetchFailed = false,
 ): PaymentDetailRefundSyncState {
   const embedded = Array.isArray(payment.refunds) ? payment.refunds : [];
-  const refundedCents = toNonNegativeCentsHalfUp(payment.refundedAmount ?? 0) ?? 0;
+  const refundedCents = parseExactBackendCents(payment.refundedAmount ?? 0, { allowZero: true }) ?? 0;
 
   const embeddedHasValidShapes =
     hasUniqueRefunds(embedded) &&
@@ -287,11 +288,11 @@ export function reconcilePaymentRefunds(
 
   if (embedded.length > 0) {
     const embeddedSig = embedded
-      .map((r) => `${r.id}:${r.refundReference}:${r.status}:${toCentsHalfUp(r.amount)}`)
+      .map((r) => `${r.id}:${r.refundReference}:${r.status}:${parseExactBackendCents(r.amount, { allowZero: false })}`)
       .sort()
       .join('|');
     const fetchedSig = fetchedRefunds
-      .map((r) => `${r.id}:${r.refundReference}:${r.status}:${toCentsHalfUp(r.amount)}`)
+      .map((r) => `${r.id}:${r.refundReference}:${r.status}:${parseExactBackendCents(r.amount, { allowZero: false })}`)
       .sort()
       .join('|');
     if (embeddedSig !== fetchedSig) {
@@ -305,7 +306,7 @@ export function reconcilePaymentRefunds(
     }
   }
 
-  const amountCents = toCentsHalfUp(payment.amount) ?? 0;
+  const amountCents = parseExactBackendCents(payment.amount, { allowZero: false }) ?? 0;
   if (
     (payment.status === 'PARTIALLY_REFUNDED' &&
       (refundedCents <= 0 || refundedCents >= amountCents)) ||
@@ -453,14 +454,14 @@ export function isValidCustomerPaymentRecord(
     return false;
   }
 
-  const amountCents = toCentsHalfUp(p.amount as number);
-  const refundedCents = toNonNegativeCentsHalfUp(p.refundedAmount ?? 0);
+  const amountCents = parseExactBackendCents(p.amount, { allowZero: false });
+  const refundedCents = parseExactBackendCents(p.refundedAmount ?? 0, { allowZero: true });
   const balanceCents =
     p.refundableBalance === undefined || p.refundableBalance === null
       ? amountCents !== null && refundedCents !== null
         ? amountCents - refundedCents
         : null
-      : toNonNegativeCentsHalfUp(p.refundableBalance);
+      : parseExactBackendCents(p.refundableBalance, { allowZero: true });
 
   if (
     amountCents === null ||
@@ -643,14 +644,14 @@ export function describeLinkedOrderPayment(
  */
 export function buildPaymentMonetarySummary(payment: PaymentDto): PaymentMonetarySummary {
   const currency = payment.currency?.trim().toUpperCase() || 'USD';
-  const amountCents = toCentsHalfUp(payment.amount);
-  const refundedCents = toNonNegativeCentsHalfUp(payment.refundedAmount ?? 0);
+  const amountCents = parseExactBackendCents(payment.amount, { allowZero: false });
+  const refundedCents = parseExactBackendCents(payment.refundedAmount ?? 0, { allowZero: true });
   const balanceCents =
     payment.refundableBalance === undefined || payment.refundableBalance === null
       ? amountCents !== null && refundedCents !== null
         ? amountCents - refundedCents
         : null
-      : toNonNegativeCentsHalfUp(payment.refundableBalance);
+      : parseExactBackendCents(payment.refundableBalance, { allowZero: true });
 
   const isMonetaryConsistent =
     currency === 'USD' &&

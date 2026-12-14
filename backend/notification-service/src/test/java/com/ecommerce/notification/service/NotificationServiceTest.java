@@ -31,6 +31,10 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -287,5 +291,75 @@ class NotificationServiceTest {
         assertThat(adminPage.getContent()).isEmpty();
         assertThat(adminPage.getTotalElements()).isEqualTo(25);
         assertThat(adminPage.getTotalPages()).isEqualTo(2);
+    }
+
+    @Test
+    void concurrentRetry_atomicProcessingClaimRejectsSecondAttemptAndPreservesReadStatus() throws Exception {
+        Notification failed = new Notification();
+        failed.setId(500L);
+        failed.setCustomerId(10L);
+        failed.setType(Notification.NotificationType.PAYMENT_FAILED);
+        failed.setChannel(Notification.NotificationChannel.EMAIL);
+        failed.setTitle("Payment Failed");
+        failed.setMessage("Declined.");
+        failed.setDeliveryStatus(Notification.DeliveryStatus.FAILED);
+        failed.setAttemptCount(1);
+        failed.setReadStatus(false);
+        storedNotification = failed;
+
+        CountDownLatch enteredDelivery = new CountDownLatch(1);
+        CountDownLatch allowDeliveryFinish = new CountDownLatch(1);
+        AtomicInteger deliveriesExecuted = new AtomicInteger(0);
+
+        NotificationDelivery blockingProvider = new NotificationDelivery() {
+            @Override
+            public boolean supports(Notification.NotificationChannel channel) {
+                return channel == Notification.NotificationChannel.EMAIL;
+            }
+
+            @Override
+            public boolean isSimulated() {
+                return true;
+            }
+
+            @Override
+            public DeliveryResult deliver(Notification notification, String requestedOutcome) {
+                deliveriesExecuted.incrementAndGet();
+                enteredDelivery.countDown();
+                try {
+                    allowDeliveryFinish.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                return new DeliveryResult(true, "SIMULATED_EMAIL", true, null);
+            }
+        };
+
+        NotificationService concurrentService = new NotificationService(
+                notificationRepository,
+                processedEventRepository,
+                attemptRepository,
+                List.of(blockingProvider),
+                transactionManager,
+                "EMAIL",
+                3);
+
+        CompletableFuture<NotificationDTO> firstCall = CompletableFuture.supplyAsync(
+                () -> concurrentService.retryFailedNotification(500L, "SENT"));
+
+        assertThat(enteredDelivery.await(5, TimeUnit.SECONDS)).isTrue();
+
+        // While thread 1 holds claimed PROCESSING state, a simultaneous retry MUST fail with DELIVERY_IN_PROGRESS
+        assertThatThrownBy(() -> concurrentService.retryFailedNotification(500L, "SENT"))
+                .isInstanceOf(NotificationStateException.class)
+                .satisfies(ex -> assertThat(((NotificationStateException) ex).getErrorCode())
+                        .isEqualTo("DELIVERY_IN_PROGRESS"));
+
+        allowDeliveryFinish.countDown();
+        NotificationDTO winner = firstCall.get(5, TimeUnit.SECONDS);
+        assertThat(deliveriesExecuted.get()).isEqualTo(1);
+        assertThat(winner.getDeliveryStatus()).isEqualTo("SENT");
+        assertThat(winner.getAttemptCount()).isEqualTo(2);
+        assertThat(winner.isReadStatus()).isFalse();
     }
 }

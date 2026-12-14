@@ -29,9 +29,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
+
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -98,6 +101,9 @@ class OrderServiceTest {
             return o;
         });
         lenient().when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(cartRepository.saveAndFlush(any(Cart.class))).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(cartRepository.findByCustomerIdForUpdate(anyLong()))
+                .thenAnswer(inv -> cartRepository.findByCustomerId(inv.getArgument(0)));
     }
 
     @Test
@@ -106,7 +112,7 @@ class OrderServiceTest {
         when(cartRepository.findByCustomerId(10L)).thenReturn(Optional.empty());
         when(catalogClient.getProductById(1L)).thenReturn(product);
         when(inventoryClient.checkAvailability(1L, 2)).thenReturn(true);
-        when(cartRepository.save(any(Cart.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(cartRepository.saveAndFlush(any(Cart.class))).thenAnswer(inv -> inv.getArgument(0));
 
         CartDTO.AddItemRequest req = new CartDTO.AddItemRequest();
         req.setProductId(1L);
@@ -570,6 +576,73 @@ class OrderServiceTest {
         Page<OrderDTO> page = orderService.getCustomerOrders(10L, 0, 10, customerUser);
         assertThat(page.getTotalElements()).isEqualTo(1);
         assertThat(page.getContent().get(0).getItems()).hasSize(1);
+
+        // F-03: out-of-range empty page preserves totalElements and totalPages; genuine empty reports 0.
+        PageRequest outOfRangeReq = PageRequest.of(4, 10);
+        when(orderRepository.findAllByOrderByCreatedAtDesc(any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(), outOfRangeReq, 25));
+        Page<OrderDTO> outOfRangeAdmin = orderService.getAllOrders(4, 10);
+        assertThat(outOfRangeAdmin.getContent()).isEmpty();
+        assertThat(outOfRangeAdmin.getTotalElements()).isEqualTo(25);
+        assertThat(outOfRangeAdmin.getTotalPages()).isEqualTo(3);
+
+        when(orderRepository.findByCustomerIdOrderByCreatedAtDesc(eq(10L), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(), outOfRangeReq, 12));
+        Page<OrderDTO> outOfRangeCust = orderService.getCustomerOrders(10L, 4, 10, customerUser);
+        assertThat(outOfRangeCust.getContent()).isEmpty();
+        assertThat(outOfRangeCust.getTotalElements()).isEqualTo(12);
+        assertThat(outOfRangeCust.getTotalPages()).isEqualTo(2);
+
+        when(orderRepository.findAllByOrderByCreatedAtDesc(any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10), 0));
+        Page<OrderDTO> trueEmpty = orderService.getAllOrders(0, 10);
+        assertThat(trueEmpty.getContent()).isEmpty();
+        assertThat(trueEmpty.getTotalElements()).isZero();
+    }
+
+    @Test
+    void addToCart_retriesBoundedDuplicateFirstCartInsertAndRejectsPersistentConflict() {
+        CatalogProductResponse product = activeProduct(1L, "SKU-1", "Wireless Headphones", "149.99");
+
+        when(cartRepository.findByCustomerId(10L)).thenReturn(Optional.empty());
+        when(catalogClient.getProductById(1L)).thenReturn(product);
+        when(inventoryClient.checkAvailability(1L, 1)).thenReturn(true);
+        AtomicLong findAttempts = new AtomicLong();
+        when(cartRepository.findByCustomerIdForUpdate(10L)).thenAnswer(inv -> {
+            if (findAttempts.incrementAndGet() == 1) {
+                return Optional.empty();
+            }
+            Cart retryCart = new Cart();
+            retryCart.setId(77L);
+            retryCart.setCustomerId(10L);
+            return Optional.of(retryCart);
+        });
+        AtomicLong saveAttempts = new AtomicLong();
+        org.mockito.Mockito.doAnswer(inv -> {
+            if (saveAttempts.incrementAndGet() == 1) {
+                throw new DataIntegrityViolationException("Duplicate entry '10' for key 'carts.customer_id'");
+            }
+            return inv.getArgument(0);
+        }).when(cartRepository).saveAndFlush(any(Cart.class));
+
+        CartDTO.AddItemRequest req = new CartDTO.AddItemRequest();
+        req.setProductId(1L);
+        req.setQuantity(1);
+
+        CartDTO saved = orderService.addToCart(10L, req);
+        assertThat(saved.getTotalItems()).isEqualTo(1);
+        verify(cartRepository, times(2)).saveAndFlush(any(Cart.class));
+        // HTTP checks stay outside DB lock/retry loop
+        verify(catalogClient, times(1)).getProductById(1L);
+        verify(inventoryClient, times(1)).checkAvailability(1L, 1);
+
+        when(cartRepository.findByCustomerIdForUpdate(10L)).thenReturn(Optional.empty());
+        when(cartRepository.saveAndFlush(any(Cart.class)))
+                .thenThrow(new DataIntegrityViolationException("Persistent conflict"));
+
+        assertThatThrownBy(() -> orderService.addToCart(10L, req))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessageContaining("concurrent updates");
     }
 
     @Test

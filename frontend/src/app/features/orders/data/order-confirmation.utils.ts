@@ -1,4 +1,4 @@
-import { toCentsHalfUp } from '../../checkout/data/checkout-pricing.utils';
+import { parseExactBackendCents } from '../../../core/utils/monetary.utils';
 import {
   isAbandonedPreClaimPayment,
   isKnownPaymentRecordStatus,
@@ -11,7 +11,6 @@ import {
   hasUniqueRefunds,
   isValidRefundRecord,
   sumCompletedRefundCents,
-  toNonNegativeCentsHalfUp,
 } from '../../payments/data/payment-ledger.utils';
 import {
   isPaymentAndOrderFullySynchronized,
@@ -268,18 +267,14 @@ export function evaluateOrderConfirmation(
       (p.refunds?.length ?? 0) > 0
     ) {
       const currency = (p.currency ?? '').trim().toUpperCase();
-      const amountCents = toCentsHalfUp(p.amount);
-      const refundedAmt =
-        typeof p.refundedAmount === 'number' && Number.isFinite(p.refundedAmount)
-          ? p.refundedAmount
-          : Number.NaN;
-      const refundedCents = toNonNegativeCentsHalfUp(refundedAmt);
+      const amountCents = parseExactBackendCents(p.amount, { allowZero: false });
+      const refundedCents = parseExactBackendCents(p.refundedAmount ?? 0, { allowZero: true });
       const balanceCents =
         p.refundableBalance === undefined || p.refundableBalance === null
           ? amountCents !== null && refundedCents !== null
             ? amountCents - refundedCents
             : null
-          : toNonNegativeCentsHalfUp(p.refundableBalance);
+          : parseExactBackendCents(p.refundableBalance, { allowZero: true });
       const balanceInvalid =
         amountCents === null ||
         refundedCents === null ||
@@ -668,6 +663,6 @@ export function evaluateOrderConfirmation(
 }
 
 export function formatMonetaryEqualsZero(value: number): boolean {
-  const cents = toCentsHalfUp(value);
+  const cents = parseExactBackendCents(value, { allowZero: true });
   return cents !== null && cents === 0;
 }

@@ -27,6 +27,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -71,6 +72,7 @@ public class OrderService {
     private static final BigDecimal STANDARD_SHIPPING = new BigDecimal("9.99");
     private static final BigDecimal FREE_SHIPPING_THRESHOLD = new BigDecimal("100.00");
     private static final int MAX_ITEM_QUANTITY = 1000;
+    private static final int MAX_CART_LOCK_RETRIES = 4;
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_REASON_LENGTH = 500;
 
@@ -221,45 +223,72 @@ public class OrderService {
         verifyStockAvailable(productId, projectedQty, product.getName());
         BigDecimal unitPrice = resolveAuthoritativePrice(product);
 
-        return transactionTemplate.execute(status -> {
-            Cart cart = cartRepository.findByCustomerId(customerId)
-                    .orElseGet(() -> {
-                        Cart newCart = new Cart();
-                        newCart.setCustomerId(customerId);
-                        return newCart;
-                    });
+        return persistCartAdditionWithRetry(customerId, product, unitPrice, request.getQuantity());
+    }
 
-            Optional<CartItem> existingItem = cart.getItems().stream()
-                    .filter(item -> item.getProductId().equals(productId))
-                    .findFirst();
+    private CartDTO persistCartAdditionWithRetry(
+            Long customerId,
+            CatalogProductResponse product,
+            BigDecimal unitPrice,
+            int addedQuantity) {
+        Long productId = product.getId();
+        for (int attempt = 1; attempt <= MAX_CART_LOCK_RETRIES; attempt++) {
+            try {
+                return requiresNewTransactionTemplate.execute(status -> {
+                    Cart cart = cartRepository.findByCustomerIdForUpdate(customerId)
+                            .orElseGet(() -> {
+                                Cart newCart = new Cart();
+                                newCart.setCustomerId(customerId);
+                                return newCart;
+                            });
 
-            if (existingItem.isPresent()) {
-                CartItem item = existingItem.get();
-                int updatedQty = item.getQuantity() + request.getQuantity();
-                if (updatedQty > MAX_ITEM_QUANTITY) {
-                    throw new InvalidRequestException(
-                            "Total cart quantity for a single product cannot exceed " + MAX_ITEM_QUANTITY,
-                            "QUANTITY_LIMIT_EXCEEDED");
+                    Optional<CartItem> existingItem = cart.getItems().stream()
+                            .filter(item -> item.getProductId().equals(productId))
+                            .findFirst();
+
+                    if (existingItem.isPresent()) {
+                        CartItem item = existingItem.get();
+                        int updatedQty = item.getQuantity() + addedQuantity;
+                        if (updatedQty > MAX_ITEM_QUANTITY) {
+                            throw new InvalidRequestException(
+                                    "Total cart quantity for a single product cannot exceed " + MAX_ITEM_QUANTITY,
+                                    "QUANTITY_LIMIT_EXCEEDED");
+                        }
+                        populateCartItem(item, product, unitPrice, updatedQty);
+                    } else {
+                        CartItem newItem = new CartItem();
+                        newItem.setProductId(productId);
+                        populateCartItem(newItem, product, unitPrice, addedQuantity);
+                        cart.addItem(newItem);
+                    }
+
+                    Cart saved = cartRepository.saveAndFlush(cart);
+                    return mapCartToDTO(saved);
+                });
+            } catch (DataIntegrityViolationException | PessimisticLockingFailureException ex) {
+                if (attempt == MAX_CART_LOCK_RETRIES) {
+                    throw new ServiceUnavailableException(
+                            "Unable to update shopping cart due to concurrent updates; please try again",
+                            "CART_CONCURRENCY_CONFLICT",
+                            ex);
                 }
-                item.setQuantity(updatedQty);
-                item.setUnitPrice(unitPrice);
-                item.setProductName(product.getName());
-                item.setProductSku(product.getSku());
-                item.setImageUrl(product.getImageUrl());
-            } else {
-                CartItem newItem = new CartItem();
-                newItem.setProductId(product.getId());
-                newItem.setProductName(product.getName());
-                newItem.setProductSku(product.getSku());
-                newItem.setUnitPrice(unitPrice);
-                newItem.setQuantity(request.getQuantity());
-                newItem.setImageUrl(product.getImageUrl());
-                cart.addItem(newItem);
+                logger.debug("Retrying cart addition after concurrent cart lock/insert collision (customerId={}, attempt={})",
+                        customerId, attempt);
             }
+        }
+        throw new IllegalStateException("Unreachable cart retry termination");
+    }
 
-            Cart saved = cartRepository.save(cart);
-            return mapCartToDTO(saved);
-        });
+    private void populateCartItem(
+            CartItem item,
+            CatalogProductResponse product,
+            BigDecimal unitPrice,
+            int quantity) {
+        item.setQuantity(quantity);
+        item.setUnitPrice(unitPrice);
+        item.setProductName(product.getName());
+        item.setProductSku(product.getSku());
+        item.setImageUrl(product.getImageUrl());
     }
 
     public CartDTO updateCartItem(Long customerId, Long productId, Integer quantity) {
@@ -275,7 +304,7 @@ public class OrderService {
         BigDecimal unitPrice = resolveAuthoritativePrice(product);
 
         return transactionTemplate.execute(status -> {
-            Cart cart = cartRepository.findByCustomerId(customerId)
+            Cart cart = cartRepository.findByCustomerIdForUpdate(customerId)
                     .orElseThrow(() -> new ResourceNotFoundException("Cart not found for customer: " + customerId, "CART_NOT_FOUND"));
 
             CartItem item = cart.getItems().stream()
@@ -283,11 +312,7 @@ public class OrderService {
                     .findFirst()
                     .orElseThrow(() -> new ResourceNotFoundException("Product not found in cart: " + productId, "CART_ITEM_NOT_FOUND"));
 
-            item.setQuantity(quantity);
-            item.setUnitPrice(unitPrice);
-            item.setProductName(product.getName());
-            item.setProductSku(product.getSku());
-            item.setImageUrl(product.getImageUrl());
+            populateCartItem(item, product, unitPrice, quantity);
 
             Cart saved = cartRepository.save(cart);
             return mapCartToDTO(saved);
@@ -296,7 +321,7 @@ public class OrderService {
 
     @Transactional
     public CartDTO removeFromCart(Long customerId, Long productId) {
-        Cart cart = cartRepository.findByCustomerId(customerId)
+        Cart cart = cartRepository.findByCustomerIdForUpdate(customerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Cart not found for customer: " + customerId, "CART_NOT_FOUND"));
 
         cart.getItems().removeIf(item -> item.getProductId().equals(productId));
@@ -306,7 +331,7 @@ public class OrderService {
 
     @Transactional
     public void clearCart(Long customerId) {
-        cartRepository.findByCustomerId(customerId).ifPresent(cart -> {
+        cartRepository.findByCustomerIdForUpdate(customerId).ifPresent(cart -> {
             cart.getItems().clear();
             cartRepository.save(cart);
         });
@@ -455,7 +480,7 @@ public class OrderService {
 
                 Order persisted = orderRepository.saveAndFlush(order);
                 if (fromCart) {
-                    cartRepository.findByCustomerId(customerId).ifPresent(cart -> {
+                    cartRepository.findByCustomerIdForUpdate(customerId).ifPresent(cart -> {
                         cart.getItems().clear();
                         cartRepository.save(cart);
                     });
@@ -1550,7 +1575,7 @@ public class OrderService {
 
     private Page<OrderDTO> mapPagedOrdersWithBatchItems(Page<Order> orderPage) {
         if (orderPage.isEmpty()) {
-            return Page.empty(orderPage.getPageable());
+            return new PageImpl<>(List.of(), orderPage.getPageable(), orderPage.getTotalElements());
         }
         List<Long> orderIds = orderPage.getContent().stream().map(Order::getId).toList();
         Map<Long, List<OrderItem>> itemsByOrderId = orderItemRepository.findByOrderIdIn(orderIds).stream()
