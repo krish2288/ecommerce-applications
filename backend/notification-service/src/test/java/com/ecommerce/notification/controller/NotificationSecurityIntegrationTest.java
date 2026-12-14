@@ -62,6 +62,12 @@ class NotificationSecurityIntegrationTest {
                         .header("X-User-Role", "ADMIN"))
                 .andExpect(status().isUnauthorized());
 
+        mockMvc.perform(get("/api/notifications/admin")
+                        .header("X-User-Id", "1")
+                        .header("X-User-Role", "ADMIN"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+
         String expired = createToken(10L, "cust@example.com", "CUSTOMER", -60_000L);
         mockMvc.perform(get("/api/notifications")
                         .header("Authorization", "Bearer " + expired))
@@ -150,6 +156,17 @@ class NotificationSecurityIntegrationTest {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.deliveryStatus").value("SENT"));
+
+        NotificationDTO detail = new NotificationDTO();
+        detail.setId(50L);
+        detail.setCustomerId(10L);
+        detail.setDeliveryStatus("SENT");
+        when(notificationService.getNotificationById(eq(50L), any(AuthenticatedUser.class))).thenReturn(detail);
+
+        mockMvc.perform(get("/api/notifications/50")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(50));
     }
 
     private String createToken(Long userId, String email, String role, long ttlMillis) {

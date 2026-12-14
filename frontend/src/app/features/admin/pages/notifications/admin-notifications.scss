@@ -1,0 +1,172 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.anotif-page,
+.anotif-header__titles,
+.anotif-split__main,
+.anotif-skel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.anotif-header__titles {
+  gap: var(--sp-1);
+}
+
+.anotif-page h1,
+.anotif-page p {
+  margin: 0;
+}
+
+.anotif-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.anotif-header__heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.anotif-header__title {
+  font-family: var(--font-display);
+  font-size: clamp(1.25rem, 2vw, 1.5rem);
+  font-weight: var(--fw-semibold);
+}
+
+.anotif-header__sub {
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.anotif-header__actions ::ng-deep .ui-btn--md {
+  min-height: 44px;
+}
+
+.anotif-notice,
+.anotif-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.anotif-notice {
+  border: 1px solid var(--status-info-border);
+  background: var(--status-info-bg);
+  color: var(--status-info);
+}
+
+.anotif-alert--warn {
+  border: 1px solid var(--status-warning-border);
+  background: var(--status-warning-bg);
+  color: var(--status-warning);
+}
+
+.anotif-stats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+}
+
+.anotif-stats__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.anotif-stats__title {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.anotif-stats__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-3);
+  margin: 0;
+
+  @media (max-width: 639px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.anotif-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  dt {
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+  }
+
+  dd {
+    margin: 0;
+    font-size: var(--fs-h4);
+    font-weight: var(--fw-semibold);
+    color: var(--text-primary);
+  }
+}
+
+.anotif-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+}
+
+.anotif-toolbar__field {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.anotif-toolbar__field--size {
+  flex: 0 1 150px;
+}
+
+.anotif-toolbar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+
+  ::ng-deep .ui-btn--md {
+    min-height: 44px;
+  }
+}
+
+.anotif-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+  align-items: start;
+}
+
+.anotif-split--desktop {
+  grid-template-columns: minmax(0, 1.3fr) minmax(320px, 0.9fr);
+}
+
+.anotif-split__detail {
+  position: sticky;
+  top: calc(var(--header-height, 64px) + var(--sp-3));
+  min-width: 0;
+}
+
+.anotif-skel {
+  padding: var(--sp-4);
+}

@@ -159,18 +159,19 @@ export const routes: Routes = [
       },
       {
         path: 'notifications',
-        loadComponent: loadRouteStatus,
-        title: 'Notifications — BREVIK Admin',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'FINANCIAL & DELIVERY',
-          title: 'Notification Delivery Operations',
-          description:
-            'Delivery failure inspection and bounded simulation retries will be activated in Phase 9.14.',
-          scheduledPhase: 'Phase 9.14',
-          primaryActionLabel: 'Return to Operational Overview',
-          primaryActionRoute: '/admin/overview',
-        } satisfies RouteStatusData,
+        loadComponent: () =>
+          import('./features/admin/pages/notifications/admin-notifications').then(
+            (m) => m.AdminNotificationsPage,
+          ),
+        title: 'Notification Operations — BREVIK Admin',
+      },
+      {
+        path: 'notifications/:notificationId',
+        loadComponent: () =>
+          import('./features/admin/pages/notifications/admin-notifications').then(
+            (m) => m.AdminNotificationsPage,
+          ),
+        title: 'Notification Inspection — BREVIK Admin',
       },
     ],
   },

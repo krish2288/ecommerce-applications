@@ -62,7 +62,6 @@ export const ADMIN_NAVIGATION_ITEMS: readonly AdminNavItem[] = [
     route: '/admin/notifications',
     icon: 'bell',
     section: 'FINANCIAL & DELIVERY',
-    scheduledPhase: '9.14',
   },
 ];
 

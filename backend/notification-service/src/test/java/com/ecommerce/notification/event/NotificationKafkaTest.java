@@ -113,6 +113,25 @@ class NotificationKafkaTest {
     }
 
     @Test
+    void inventoryFailedEvent_createsInventoryUnavailableNotificationOncePerOrder() {
+        consumer.handleEvent(
+                "{\"eventId\":\"inv-fail-1\",\"eventType\":\"INVENTORY_FAILED\",\"orderId\":205,\"productId\":1,\"quantity\":3,\"customerId\":10,\"reason\":\"Insufficient available stock for ELEC-001\"}",
+                "inventory-events",
+                acknowledgment);
+
+        verify(notificationService).recordAndDeliverEvent(
+                eq("inv-fail-1"),
+                eq("inventory-events"),
+                eq("INVENTORY_FAILED"),
+                eq(10L),
+                eq(205L),
+                eq("INVENTORY_UNAVAILABLE:order:205"),
+                eq(Notification.NotificationType.INVENTORY_UNAVAILABLE),
+                any());
+        verify(acknowledgment, times(1)).acknowledge();
+    }
+
+    @Test
     void malformedMissingCustomerAndDbErrors_followManualAckPolicy() {
         consumer.handleEvent("not-valid-json", "order-events", acknowledgment);
         consumer.handleEvent("{\"eventType\":\"PAYMENT_COMPLETED\",\"orderId\":100}", "payment-events", acknowledgment);

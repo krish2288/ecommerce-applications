@@ -164,10 +164,11 @@ public class NotificationService {
     }
 
     /**
-     * Retries delivery on the original notification record without creating duplicate inbox entries.
+     * Retries delivery on an eligible failed notification without creating duplicate inbox entries.
      */
     public NotificationDTO retryFailedNotification(Long notificationId, String simulatedOutcome) {
-        transactionTemplate.executeWithoutResult(status -> {
+        validateOptionalSimulatedOutcome(simulatedOutcome);
+        Notification claimedSnapshot = transactionTemplate.execute(status -> {
             Notification notification = notificationRepository.findByIdForUpdate(notificationId)
                     .orElseThrow(() -> new ResourceNotFoundException(
                             "Notification not found with id: " + notificationId, "NOTIFICATION_NOT_FOUND"));
@@ -180,14 +181,20 @@ public class NotificationService {
                 throw new NotificationStateException(
                         "Notification delivery is currently in progress", "DELIVERY_IN_PROGRESS");
             }
+            if (notification.getDeliveryStatus() != Notification.DeliveryStatus.FAILED) {
+                throw new NotificationStateException(
+                        "Only failed notifications can be manually retried", "NOTIFICATION_NOT_FAILED");
+            }
             if (notification.getAttemptCount() >= maxRetryAttempts) {
                 throw new NotificationStateException(
                         "Maximum delivery retry attempts (" + maxRetryAttempts + ") exceeded",
                         "RETRY_LIMIT_EXCEEDED");
             }
+            notification.setDeliveryStatus(Notification.DeliveryStatus.PROCESSING);
+            return notificationRepository.saveAndFlush(notification);
         });
 
-        return executeAndPersistDelivery(notificationId, simulatedOutcome);
+        return executeClaimedDelivery(claimedSnapshot, simulatedOutcome);
     }
 
     @Transactional(readOnly = true)
@@ -297,6 +304,11 @@ public class NotificationService {
             locked.setDeliveryStatus(Notification.DeliveryStatus.PROCESSING);
             return notificationRepository.save(locked);
         });
+        return executeClaimedDelivery(snapshot, requestedOutcome);
+    }
+
+    private NotificationDTO executeClaimedDelivery(Notification snapshot, String requestedOutcome) {
+        Long notificationId = snapshot.getId();
 
         NotificationDelivery delivery = resolveDelivery(snapshot.getChannel());
         NotificationDelivery.DeliveryResult result;
@@ -415,9 +427,22 @@ public class NotificationService {
         return mapToDTO(notification, attempts);
     }
 
+    private void validateOptionalSimulatedOutcome(String rawOutcome) {
+        if (rawOutcome == null || rawOutcome.isBlank()) {
+            return;
+        }
+        String normalized = rawOutcome.trim().toUpperCase(Locale.ROOT);
+        switch (normalized) {
+            case "SENT", "SUCCEED", "SUCCEEDED", "SUCCESS", "FAILED", "FAIL", "FAILURE" -> {}
+            default -> throw new InvalidRequestException(
+                    "Unsupported simulated delivery outcome: " + rawOutcome,
+                    "INVALID_DELIVERY_OUTCOME");
+        }
+    }
+
     private Page<NotificationDTO> mapPagedWithBatchAttempts(Page<Notification> page) {
         if (page.isEmpty()) {
-            return Page.empty(page.getPageable());
+            return new PageImpl<>(List.of(), page.getPageable(), page.getTotalElements());
         }
         List<Long> ids = page.getContent().stream().map(Notification::getId).toList();
         Map<Long, List<NotificationDeliveryAttempt>> attemptsByNotification =

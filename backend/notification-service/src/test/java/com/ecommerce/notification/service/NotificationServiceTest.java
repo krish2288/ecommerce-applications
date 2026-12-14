@@ -22,6 +22,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -240,5 +241,51 @@ class NotificationServiceTest {
         assertThatThrownBy(() -> notificationService.getNotificationById(999L, customerUser))
                 .isInstanceOf(ResourceNotFoundException.class);
         verify(attemptRepository, never()).findByNotificationIdOrderByAttemptNumberAsc(any());
+    }
+
+    @Test
+    void adminQueriesAndRetrySafety_enforcePendingRejectionInvalidOutcomeAndOutOfRangeTotals() {
+        Notification pending = new Notification();
+        pending.setId(500L);
+        pending.setCustomerId(10L);
+        pending.setType(Notification.NotificationType.ORDER_CREATED);
+        pending.setChannel(Notification.NotificationChannel.EMAIL);
+        pending.setTitle("Order Placed");
+        pending.setMessage("Placed.");
+        pending.setDeliveryStatus(Notification.DeliveryStatus.PENDING);
+        pending.setAttemptCount(0);
+        storedNotification = pending;
+
+        // PENDING records are not manually retryable
+        assertThatThrownBy(() -> notificationService.retryFailedNotification(500L, "SENT"))
+                .isInstanceOf(NotificationStateException.class)
+                .satisfies(ex -> assertThat(((NotificationStateException) ex).getErrorCode())
+                        .isEqualTo("NOTIFICATION_NOT_FAILED"));
+
+        // PROCESSING records reject concurrent retry cleanly
+        pending.setDeliveryStatus(Notification.DeliveryStatus.PROCESSING);
+        assertThatThrownBy(() -> notificationService.retryFailedNotification(500L, "SENT"))
+                .isInstanceOf(NotificationStateException.class)
+                .satisfies(ex -> assertThat(((NotificationStateException) ex).getErrorCode())
+                        .isEqualTo("DELIVERY_IN_PROGRESS"));
+
+        // Invalid simulated outcome fails before locking or mutating status
+        assertThatThrownBy(() -> notificationService.retryFailedNotification(500L, "INVALID_VAL"))
+                .isInstanceOf(InvalidRequestException.class)
+                .satisfies(ex -> assertThat(((InvalidRequestException) ex).getErrorCode())
+                        .isEqualTo("INVALID_DELIVERY_OUTCOME"));
+        verify(notificationRepository, times(2)).findByIdForUpdate(500L);
+
+        // Out-of-range empty page preserves authoritative totalElements
+        Pageable pageRequest = PageRequest.of(4, 20);
+        Page<Notification> emptyOutOfRange = new PageImpl<>(List.of(), pageRequest, 25);
+        when(notificationRepository.findByDeliveryStatusOrderByCreatedAtDesc(
+                eq(Notification.DeliveryStatus.FAILED), any(Pageable.class)))
+                .thenReturn(emptyOutOfRange);
+
+        Page<NotificationDTO> adminPage = notificationService.getAdminNotifications(4, 20, null, "FAILED");
+        assertThat(adminPage.getContent()).isEmpty();
+        assertThat(adminPage.getTotalElements()).isEqualTo(25);
+        assertThat(adminPage.getTotalPages()).isEqualTo(2);
     }
 }

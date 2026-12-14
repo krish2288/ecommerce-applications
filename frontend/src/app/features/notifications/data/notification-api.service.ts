@@ -92,4 +92,19 @@ export class NotificationApiService {
       .get<PageResponse<NotificationDto>>('/notifications/admin', { params })
       .pipe(map((res) => res.data ?? null));
   }
+
+  /** Triggers a bounded admin retry for a failed notification (`POST /api/notifications/{id}/retry`, zero auto-retry). */
+  retryAdminNotification(
+    id: number,
+    simulatedOutcome?: 'SENT' | 'FAILED' | null,
+  ): Observable<NotificationDto | null> {
+    const safeId = parseStrictPositiveNotificationId(id);
+    if (safeId === null) {
+      throw new Error('Notification identifier must be a positive safe integer.');
+    }
+    const body = simulatedOutcome ? { simulatedOutcome } : {};
+    return this.api
+      .post<NotificationDto>(`/notifications/${safeId}/retry`, body)
+      .pipe(map((res) => res.data ?? null));
+  }
 }

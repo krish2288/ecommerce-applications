@@ -168,27 +168,14 @@ function isValidDeliveryAttempt(raw: unknown): raw is NotificationDeliveryAttemp
   );
 }
 
-/**
- * Enforces notification ownership (`customerId === expectedCustomerId`), supported enums,
- * valid positive IDs, plain-text string fields, and optional delivery-attempt integrity.
- */
-export function isValidCustomerNotification(
-  raw: unknown,
-  expectedCustomerId: number,
-): raw is NotificationDto {
+export function isValidNotificationShape(raw: unknown): raw is NotificationDto {
   if (!raw || typeof raw !== 'object') {
     return false;
   }
   const n = raw as Partial<NotificationDto>;
   if (
-    !Number.isSafeInteger(expectedCustomerId) ||
-    expectedCustomerId < 1 ||
-    typeof n.id !== 'number' ||
-    !Number.isSafeInteger(n.id) ||
-    n.id < 1 ||
-    typeof n.customerId !== 'number' ||
-    !Number.isSafeInteger(n.customerId) ||
-    n.customerId !== expectedCustomerId ||
+    parseStrictPositiveNotificationId(n.id) === null ||
+    parseStrictPositiveNotificationId(n.customerId) === null ||
     !isKnownNotificationType(n.type) ||
     !isKnownNotificationChannel(n.channel) ||
     !isKnownNotificationDeliveryStatus(n.deliveryStatus) ||
@@ -208,7 +195,7 @@ export function isValidCustomerNotification(
   }
 
   if (n.orderId !== null && n.orderId !== undefined) {
-    if (typeof n.orderId !== 'number' || !Number.isSafeInteger(n.orderId) || n.orderId < 1) {
+    if (parseStrictPositiveNotificationId(n.orderId) === null) {
       return false;
     }
   }
@@ -227,6 +214,22 @@ export function isValidCustomerNotification(
   }
 
   return true;
+}
+
+/**
+ * Enforces notification ownership (`customerId === expectedCustomerId`), supported enums,
+ * valid positive IDs, plain-text string fields, and optional delivery-attempt integrity.
+ */
+export function isValidCustomerNotification(
+  raw: unknown,
+  expectedCustomerId: number,
+): raw is NotificationDto {
+  return (
+    Number.isSafeInteger(expectedCustomerId) &&
+    expectedCustomerId >= 1 &&
+    isValidNotificationShape(raw) &&
+    raw.customerId === expectedCustomerId
+  );
 }
 
 export function hasUniqueNotifications(items: readonly NotificationDto[]): boolean {

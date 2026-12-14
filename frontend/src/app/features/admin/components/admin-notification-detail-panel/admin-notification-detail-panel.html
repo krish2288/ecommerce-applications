@@ -1,0 +1,249 @@
+@if (detailStatus() === 'loading') {
+  <div class="and surface-card" [class.and--drawer]="insideDrawer()" aria-busy="true">
+    <app-skeleton width="54%" height="22px" />
+    <app-skeleton width="76%" height="14px" />
+    <app-skeleton width="100%" height="96px" />
+    <app-skeleton width="100%" height="120px" />
+  </div>
+} @else if (
+  detailStatus() === 'invalid-id' ||
+  detailStatus() === 'not-found' ||
+  detailStatus() === 'forbidden' ||
+  detailStatus() === 'malformed' ||
+  detailStatus() === 'error'
+) {
+  <div class="and surface-card and--state" [class.and--drawer]="insideDrawer()" role="alert">
+    <app-icon name="alert" size="md" />
+    <h3>
+      @if (detailStatus() === 'invalid-id') {
+        Invalid Notification Identifier
+      } @else if (detailStatus() === 'not-found') {
+        Notification Not Found
+      } @else if (detailStatus() === 'forbidden') {
+        Authorization Required
+      } @else {
+        Unable to Load Notification
+      }
+    </h3>
+    <p>{{ detailError() ?? 'Notification details could not be loaded.' }}</p>
+    @if (selectedNotificationId(); as retryId) {
+      <app-button variant="outline" size="md" (pressed)="retryLoadRequested.emit(retryId)">
+        Retry Inspection
+      </app-button>
+    }
+  </div>
+} @else if (notification(); as current) {
+  <article
+    class="and surface-card"
+    [class.and--drawer]="insideDrawer()"
+    [attr.aria-label]="'Inspection for notification #' + current.id"
+  >
+    <header class="and__head">
+      <div class="and__title-row">
+        <h2 class="and__ref tabular-nums">
+          {{ categoryMeta()?.typeLabel ?? current.type }} #{{ current.id }}
+        </h2>
+        <a
+          [routerLink]="['/admin/notifications', current.id]"
+          class="and__permalink"
+          aria-label="Open direct link to this notification"
+        >
+          Direct link
+        </a>
+      </div>
+      <p class="and__sub tabular-nums">
+        Customer #{{ current.customerId }}
+        @if (current.orderId; as oid) {
+          ·
+          <a [routerLink]="['/admin/orders', oid]" class="and__order-link">
+            Order #{{ oid }}
+          </a>
+        }
+      </p>
+      <p class="and__sub">{{ channelMeta()?.channelLabel ?? current.channel }}</p>
+    </header>
+
+    <dl class="and__status-grid">
+      <div class="and__status-item">
+        <dt>Delivery Status</dt>
+        <dd>
+          @if (deliveryBadge(); as db) {
+            <app-badge [variant]="db.variant">{{ db.label }}</app-badge>
+          }
+        </dd>
+      </div>
+      <div class="and__status-item">
+        <dt>Customer Inbox Status</dt>
+        <dd>
+          <app-badge [variant]="current.readStatus ? 'neutral' : 'info'">
+            {{ current.readStatus ? 'Read by Customer' : 'Unread by Customer' }}
+          </app-badge>
+        </dd>
+      </div>
+    </dl>
+
+    @if (detailError(); as staleErr) {
+      <div class="and__alert and__alert--warn" role="status">
+        <app-icon name="info" size="sm" />
+        <p>{{ staleErr }}</p>
+      </div>
+    }
+
+    @if (matchingFeedback(); as fb) {
+      <div
+        class="and__alert"
+        [class.and__alert--ok]="fb.kind === 'success'"
+        [class.and__alert--err]="fb.kind === 'error'"
+        [class.and__alert--warn]="fb.kind === 'ambiguous'"
+        role="alert"
+      >
+        <app-icon [name]="fb.kind === 'success' ? 'check-circle' : 'alert'" size="sm" />
+        <div class="and__alert-body">
+          <p>{{ fb.message }}</p>
+          @if (fb.errorCode) {
+            <span class="and__code">Code: {{ fb.errorCode }}</span>
+          }
+          <div class="and__alert-actions">
+            @if (fb.kind === 'ambiguous') {
+              <app-button
+                variant="outline"
+                size="sm"
+                (pressed)="retryLoadRequested.emit(current.id)"
+              >
+                Reconcile Authoritative Status
+              </app-button>
+            }
+            <app-button variant="ghost" size="sm" (pressed)="dismissFeedbackRequested.emit()">
+              Dismiss
+            </app-button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- Plain-Text Content -->
+    <section class="and__section" aria-label="Notification message">
+      <h3 class="and__section-title">Message Content (Plain Text)</h3>
+      <div class="and__message-box">
+        <strong class="and__message-title">{{ current.title }}</strong>
+        <p class="and__message-body">{{ current.message }}</p>
+      </div>
+    </section>
+
+    @if (current.failureReason) {
+      <div class="and__alert and__alert--err" role="note">
+        <app-icon name="alert" size="sm" />
+        <div class="and__alert-body">
+          <strong>Failure Reason</strong>
+          <p>{{ current.failureReason }}</p>
+        </div>
+      </div>
+    }
+
+    <!-- Delivery & Read Timestamps -->
+    <section class="and__section" aria-label="Lifecycle timestamps">
+      <h3 class="and__section-title">Lifecycle &amp; Channel Metadata</h3>
+      <dl class="and__kv tabular-nums">
+        <div>
+          <dt>Created At</dt>
+          <dd>{{ current.createdAt | date: 'medium' }}</dd>
+        </div>
+        <div>
+          <dt>Last Attempt</dt>
+          <dd>{{ current.lastAttemptAt ? (current.lastAttemptAt | date: 'medium') : 'Not recorded' }}</dd>
+        </div>
+        <div>
+          <dt>Delivered At</dt>
+          <dd>{{ current.deliveredAt ? (current.deliveredAt | date: 'medium') : 'Not delivered' }}</dd>
+        </div>
+        <div>
+          <dt>Customer Read At</dt>
+          <dd>{{ current.readAt ? (current.readAt | date: 'medium') : 'Unread' }}</dd>
+        </div>
+        <div>
+          <dt>Attempts Recorded</dt>
+          <dd>{{ current.attemptCount }} / {{ maxRetryAttempts }}</dd>
+        </div>
+      </dl>
+
+      <div class="and__note" role="note">
+        <app-icon name="shield" size="sm" />
+        <p>
+          @if (current.simulated || current.channel === 'EMAIL' || current.channel === 'SMS') {
+            External {{ current.channel }} dispatch is simulated locally — no real emails or SMS messages are transmitted. Customer inbox read state remains independent of delivery status.
+          } @else {
+            In-app notification stored directly in the customer inbox.
+          }
+        </p>
+      </div>
+    </section>
+
+    <!-- Retry Operations -->
+    <section class="and__section" aria-label="Delivery retry controls">
+      <h3 class="and__section-title">Delivery Retry</h3>
+      @if (retryEligibility(); as elig) {
+        <p class="and__sub">{{ elig.reason }}</p>
+        @if (elig.eligible) {
+          <div class="and__retry-box">
+            <app-select
+              label="Simulated Outcome"
+              [options]="outcomeOptions"
+              [value]="selectedOutcome()"
+              [disabled]="retrying()"
+              (valueChange)="onOutcomeChange($event)"
+            />
+            <app-button
+              variant="primary"
+              size="md"
+              [loading]="retrying()"
+              [disabled]="retrying()"
+              [fullWidth]="true"
+              (pressed)="onTriggerRetry(current.id)"
+            >
+              Retry Failed Delivery
+            </app-button>
+          </div>
+        }
+      }
+    </section>
+
+    <!-- Delivery Attempts Ledger -->
+    <section class="and__section" aria-label="Delivery attempt history">
+      <h3 class="and__section-title">
+        Delivery Attempts ({{ current.attempts?.length ?? 0 }})
+      </h3>
+      @if (current.attempts && current.attempts.length > 0) {
+        <ul class="and__attempts">
+          @for (attempt of current.attempts; track attempt.id) {
+            <li class="and__attempt tabular-nums">
+              <div class="and__attempt-head">
+                <strong>Attempt #{{ attempt.attemptNumber }} · {{ attempt.channel }}</strong>
+                <app-badge [variant]="attempt.status === 'SENT' ? 'success' : 'error'">
+                  {{ attempt.status }}
+                </app-badge>
+              </div>
+              <span class="and__sub">
+                {{ attempt.provider ?? 'Provider recorded' }}
+                @if (attempt.simulated) {
+                  (Simulated)
+                }
+                · {{ attempt.attemptedAt | date: 'short' }}
+              </span>
+              @if (attempt.failureReason) {
+                <span class="and__attempt-err">{{ attempt.failureReason }}</span>
+              }
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="and__sub">No external delivery attempts recorded.</p>
+      }
+    </section>
+  </article>
+} @else {
+  <div class="and surface-card and--state" [class.and--drawer]="insideDrawer()">
+    <app-icon name="bell" size="md" />
+    <h3>Select a Notification</h3>
+    <p>Choose a notification from the table to inspect full plain-text content, delivery attempts, and retry eligibility.</p>
+  </div>
+}

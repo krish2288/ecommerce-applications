@@ -1,0 +1,251 @@
+<section class="anotif-page" aria-labelledby="anotif-heading">
+  <output class="sr-only" aria-live="polite">{{ liveAnnouncement() }}</output>
+
+  <header class="anotif-header">
+    <div class="anotif-header__titles">
+      <div class="anotif-header__heading-row">
+        <h1 id="anotif-heading" class="anotif-header__title">Notification Operations</h1>
+        @if (store.listStatus() === 'loaded') {
+          <app-badge [variant]="hasActiveFilter() ? 'info' : 'neutral'">
+            {{
+              hasActiveFilter()
+                ? store.totalElements() + ' matching'
+                : store.totalElements() + ' total'
+            }}
+          </app-badge>
+        }
+      </div>
+      <p class="anotif-header__sub text-secondary tabular-nums">
+        @if (store.lastSyncAt(); as syncedAt) {
+          Last verified sync: {{ syncedAt | date: 'medium' }}
+          @if (store.isStale()) {
+            · Showing previous snapshot (refresh failed)
+          }
+        } @else if (store.isLoading()) {
+          Loading notification delivery logs…
+        } @else {
+          Monitor customer notification delivery status, inspect plain-text payloads, and retry eligible failed dispatches.
+        }
+      </p>
+    </div>
+
+    <div class="anotif-header__actions">
+      <app-button
+        variant="outline"
+        size="md"
+        leadingIcon="refresh"
+        [loading]="store.isLoading()"
+        [disabled]="store.isLoading()"
+        (pressed)="onRefresh()"
+      >
+        Refresh Logs
+      </app-button>
+    </div>
+  </header>
+
+  <div class="anotif-notice" role="note">
+    <app-icon name="info" size="sm" />
+    <p>
+      External EMAIL and SMS channels run in deterministic local simulation. Customer read state stays independent of delivery retries, and free-text search or customer ID filtering is not supported by the backend endpoint.
+    </p>
+  </div>
+
+  @if (store.isStale()) {
+    <div class="anotif-alert anotif-alert--warn" role="alert">
+      <app-icon name="alert" size="sm" />
+      <p>
+        <strong>Stale Snapshot Shown:</strong>&nbsp;{{ store.listError() ?? 'Latest refresh failed.' }}
+      </p>
+    </div>
+  }
+
+  <!-- Authoritative Summary Counts -->
+  <section class="anotif-stats surface-card" aria-label="Notification delivery summary">
+    @let summary = store.summaryCounts();
+    @if (summary.status === 'loading') {
+      <div class="anotif-stats__grid">
+        <div class="anotif-stat">
+          <app-skeleton width="90px" height="12px" />
+          <app-skeleton width="48px" height="22px" />
+        </div>
+        <div class="anotif-stat">
+          <app-skeleton width="90px" height="12px" />
+          <app-skeleton width="48px" height="22px" />
+        </div>
+        <div class="anotif-stat">
+          <app-skeleton width="90px" height="12px" />
+          <app-skeleton width="48px" height="22px" />
+        </div>
+      </div>
+    } @else {
+      <div class="anotif-stats__head">
+        <span class="anotif-stats__title">Authoritative Queue Counts</span>
+        @if (summary.status === 'stale') {
+          <app-badge variant="warning">Stale summary</app-badge>
+        } @else if (summary.status === 'unavailable') {
+          <app-badge variant="error">Summary unavailable</app-badge>
+        }
+      </div>
+      <dl class="anotif-stats__grid tabular-nums">
+        <div class="anotif-stat">
+          <dt>Total Notifications</dt>
+          <dd>{{ summary.totalNotifications !== null ? summary.totalNotifications : 'Unavailable' }}</dd>
+        </div>
+        <div class="anotif-stat">
+          <dt>Failed Deliveries</dt>
+          <dd>{{ summary.failedDeliveries !== null ? summary.failedDeliveries : 'Unavailable' }}</dd>
+        </div>
+        <div class="anotif-stat">
+          <dt>Current Query Matches</dt>
+          <dd>{{ store.listStatus() === 'loaded' ? store.totalElements() : '—' }}</dd>
+        </div>
+      </dl>
+    }
+  </section>
+
+  <!-- Filter & Pagination Toolbar -->
+  <form
+    class="anotif-toolbar surface-card"
+    (submit)="$event.preventDefault(); onApplyFilters()"
+    aria-label="Notification filters"
+  >
+    <div class="anotif-toolbar__field">
+      <app-select
+        label="Notification Type"
+        [options]="typeOptions"
+        [value]="draftType()"
+        (valueChange)="draftType.set($any($event))"
+      />
+    </div>
+    <div class="anotif-toolbar__field">
+      <app-select
+        label="Delivery Status"
+        [options]="statusOptions"
+        [value]="draftDeliveryStatus()"
+        (valueChange)="draftDeliveryStatus.set($any($event))"
+      />
+    </div>
+    <div class="anotif-toolbar__field anotif-toolbar__field--size">
+      <app-select
+        label="Per Page"
+        [options]="pageSizeOptions"
+        [value]="query().size"
+        (valueChange)="onPageSizeChange($event)"
+      />
+    </div>
+    <div class="anotif-toolbar__actions">
+      <app-button type="submit" variant="primary" size="md">Apply</app-button>
+      @if (hasActiveFilter()) {
+        <app-button variant="outline" size="md" (pressed)="onResetFilters()">
+          Reset Filter
+        </app-button>
+      }
+    </div>
+  </form>
+
+  <!-- Main Workspace -->
+  <div class="anotif-split" [class.anotif-split--desktop]="isDesktopSplit()">
+    <div class="anotif-split__main">
+      @if (store.listStatus() === 'loading' && store.notifications().length === 0) {
+        <div class="surface-card anotif-skel" aria-busy="true">
+          @for (_ of [1, 2, 3, 4]; track $index) {
+            <app-skeleton width="100%" height="58px" />
+          }
+        </div>
+      } @else if (
+        store.listStatus() === 'error' ||
+        store.listStatus() === 'malformed' ||
+        store.listStatus() === 'unauthorized'
+      ) {
+        <app-error-state
+          [title]="
+            store.listStatus() === 'malformed'
+              ? 'Invalid Notification Data'
+              : store.listStatus() === 'unauthorized'
+                ? 'Administrator Authorization Required'
+                : 'Notification Service Unavailable'
+          "
+          [message]="store.listError() ?? 'Unable to load notification logs right now.'"
+          retryLabel="Retry Loading Notifications"
+          (retry)="onRefresh()"
+        />
+      } @else if (store.notifications().length === 0) {
+        <app-empty-state
+          icon="bell"
+          [title]="hasActiveFilter() ? 'No matching notifications' : 'No notifications recorded yet'"
+          [description]="
+            hasActiveFilter()
+              ? 'No notification records match the selected event type or delivery status.'
+              : 'Customer notifications generated from order, payment, and inventory events will appear here.'
+          "
+        >
+          @if (hasActiveFilter()) {
+            <app-button variant="outline" size="md" (pressed)="onResetFilters()">
+              Show All Notifications
+            </app-button>
+          }
+        </app-empty-state>
+      } @else {
+        <app-admin-notification-table
+          [notifications]="store.notifications()"
+          [selectedNotificationId]="store.selectedNotificationId()"
+          [busy]="store.isLoading() || store.isMutating()"
+          (inspectRequested)="onInspectNotification($event)"
+        />
+
+        @if (store.totalPages() > 1) {
+          <app-pagination
+            [pageIndex]="store.pageNumber()"
+            [totalPages]="store.totalPages()"
+            [totalElements]="store.totalElements()"
+            [pageSize]="store.pageSize()"
+            ariaLabel="Admin notification pages"
+            (pageChange)="onPageChange($event)"
+          />
+        }
+      }
+    </div>
+
+    @if (isDesktopSplit()) {
+      <aside class="anotif-split__detail" aria-label="Notification inspection panel">
+        <app-admin-notification-detail-panel
+          [notification]="store.detailNotification()"
+          [selectedNotificationId]="store.selectedNotificationId()"
+          [detailStatus]="store.detailStatus()"
+          [detailError]="store.detailError()"
+          [retryEligibility]="store.detailRetryEligibility()"
+          [retrying]="isDetailRetrying()"
+          [retryFeedback]="store.retryFeedback()"
+          (retryLoadRequested)="store.inspectNotification($event)"
+          (retryDeliveryRequested)="onRetryDeliveryRequested($event)"
+          (dismissFeedbackRequested)="store.dismissRetryFeedback()"
+        />
+      </aside>
+    }
+  </div>
+
+  <!-- Mobile / Tablet Detail Drawer (< 1180px) -->
+  @if (!isDesktopSplit()) {
+    <app-drawer
+      [open]="mobileDrawerOpen()"
+      placement="right"
+      desktopWidth="460px"
+      [title]="drawerTitle()"
+      (closed)="onCloseMobileDrawer()"
+    >
+      <app-admin-notification-detail-panel
+        [insideDrawer]="true"
+        [notification]="store.detailNotification()"
+        [selectedNotificationId]="store.selectedNotificationId()"
+        [detailStatus]="store.detailStatus()"
+        [detailError]="store.detailError()"
+        [retryEligibility]="store.detailRetryEligibility()"
+        [retrying]="isDetailRetrying()"
+        [retryFeedback]="store.retryFeedback()"
+        (retryLoadRequested)="store.inspectNotification($event)"
+        (retryDeliveryRequested)="onRetryDeliveryRequested($event)"
+        (dismissFeedbackRequested)="store.dismissRetryFeedback()"
+      />
+    </app-drawer>
+  }
+</section>

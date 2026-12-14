@@ -1,0 +1,140 @@
+<!-- Desktop semantic table (>= 1180px) -->
+<div
+  class="ant-table-wrap surface-card"
+  tabindex="0"
+  role="region"
+  aria-labelledby="ant-table-caption"
+>
+  <table class="ant-table">
+    <caption id="ant-table-caption" class="sr-only">
+      Notification delivery logs ordered newest first with type, recipient, delivery status, attempt count, and customer read state
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col" class="ant-col-event">Notification &amp; Channel</th>
+        <th scope="col" class="ant-col-context">Customer &amp; Order</th>
+        <th scope="col" class="ant-col-status">Delivery &amp; Read State</th>
+        <th scope="col" class="ant-col-action">Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (item of notifications(); track item.id) {
+        @let cat = categoryMeta(item);
+        @let ch = channelMeta(item);
+        @let deliv = deliveryBadge(item);
+        @let retry = retryInfo(item);
+        <tr [class.ant-row--selected]="isSelected(item.id)">
+          <td>
+            <div class="ant-event">
+              <div class="ant-event__title-row">
+                <app-icon [name]="cat.icon" size="sm" />
+                <strong class="ant-event__title">{{ cat.typeLabel }}</strong>
+                <span class="ant-event__id tabular-nums">#{{ item.id }}</span>
+              </div>
+              <p class="ant-event__headline">{{ item.title }}</p>
+              <span class="ant-event__meta tabular-nums">
+                {{ ch.channelLabel }} · Created {{ item.createdAt | date: 'short' }}
+              </span>
+              @if (item.deliveryStatus === 'FAILED') {
+                <span class="ant-flag ant-flag--err">
+                  {{ retry.eligible ? 'Failed — retry available' : retry.reason }}
+                </span>
+              }
+            </div>
+          </td>
+          <td class="ant-context tabular-nums">
+            <span class="ant-context__customer">Customer #{{ item.customerId }}</span>
+            @if (item.orderId; as oid) {
+              <a
+                [routerLink]="['/admin/orders', oid]"
+                class="ant-context__order"
+              >
+                Order #{{ oid }}
+              </a>
+            } @else {
+              <span class="ant-context__muted">No linked order</span>
+            }
+            <span class="ant-context__attempts">
+              Attempts: {{ item.attemptCount }} / 3
+            </span>
+          </td>
+          <td class="ant-status-cell">
+            <div class="ant-badges">
+              <app-badge [variant]="deliv.variant">{{ deliv.label }}</app-badge>
+              <app-badge [variant]="item.readStatus ? 'neutral' : 'info'">
+                {{ item.readStatus ? 'Customer Read' : 'Customer Unread' }}
+              </app-badge>
+            </div>
+          </td>
+          <td class="ant-action-cell">
+            <app-button
+              [variant]="isSelected(item.id) ? 'primary' : 'outline'"
+              size="md"
+              [disabled]="busy()"
+              (pressed)="inspectRequested.emit(item)"
+            >
+              {{ isSelected(item.id) ? 'Inspecting' : 'Inspect' }}
+            </app-button>
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</div>
+
+<!-- Responsive cards (< 1180px) -->
+<ul class="ant-cards" aria-label="Notification delivery cards">
+  @for (item of notifications(); track item.id) {
+    @let cat = categoryMeta(item);
+    @let ch = channelMeta(item);
+    @let deliv = deliveryBadge(item);
+    @let retry = retryInfo(item);
+    <li class="ant-card surface-card" [class.ant-card--selected]="isSelected(item.id)">
+      <div class="ant-card__head">
+        <div>
+          <strong class="ant-event__title">{{ cat.typeLabel }}</strong>
+          <span class="ant-event__id tabular-nums">#{{ item.id }}</span>
+          <p class="ant-event__headline">{{ item.title }}</p>
+        </div>
+        <app-badge [variant]="deliv.variant">{{ deliv.label }}</app-badge>
+      </div>
+
+      <dl class="ant-card__meta tabular-nums">
+        <div>
+          <dt>Recipient</dt>
+          <dd>Customer #{{ item.customerId }}</dd>
+        </div>
+        <div>
+          <dt>Channel</dt>
+          <dd>{{ ch.channelLabel }}</dd>
+        </div>
+        <div>
+          <dt>Read State</dt>
+          <dd>{{ item.readStatus ? 'Customer Read' : 'Customer Unread' }}</dd>
+        </div>
+        <div>
+          <dt>Attempts</dt>
+          <dd>{{ item.attemptCount }} / 3</dd>
+        </div>
+      </dl>
+
+      @if (item.deliveryStatus === 'FAILED') {
+        <p class="ant-flag ant-flag--err">
+          {{ item.failureReason ?? retry.reason }}
+        </p>
+      }
+
+      <div class="ant-card__actions">
+        <app-button
+          [variant]="isSelected(item.id) ? 'primary' : 'outline'"
+          size="md"
+          [fullWidth]="true"
+          [disabled]="busy()"
+          (pressed)="inspectRequested.emit(item)"
+        >
+          {{ isSelected(item.id) ? 'Inspecting' : 'Inspect Notification' }}
+        </app-button>
+      </div>
+    </li>
+  }
+</ul>
