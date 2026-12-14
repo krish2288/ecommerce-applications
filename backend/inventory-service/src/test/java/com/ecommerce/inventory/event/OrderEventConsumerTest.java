@@ -1,7 +1,9 @@
 package com.ecommerce.inventory.event;
 
 import com.ecommerce.inventory.dto.InventoryDTO;
+import com.ecommerce.inventory.entity.InventoryReservation;
 import com.ecommerce.inventory.exception.InsufficientInventoryException;
+import com.ecommerce.inventory.exception.InvalidReservationStateException;
 import com.ecommerce.inventory.exception.ResourceNotFoundException;
 import com.ecommerce.inventory.service.InventoryService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,6 +14,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.kafka.support.Acknowledgment;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
@@ -83,21 +87,63 @@ class OrderEventConsumerTest {
     }
 
     @Test
-    @DisplayName("ORDER_CANCELLED releases stock once and handles missing reservations safely")
-    void handleOrderCancelled_ReleaseAndMissingReservation() {
+    @DisplayName("ORDER_CANCELLED distinguishes released stock, pre-reservation tombstone, duplicates, and unresolved errors")
+    void handleOrderCancelled_DistinguishesAllResolutionsSafely() {
         String payload = """
                 {"eventType":"ORDER_CANCELLED","orderId":103,"productId":1,"quantity":2}
                 """;
-        when(inventoryService.releaseInventory(1L, 2, 103L, null)).thenReturn(true);
+        when(inventoryService.cancelOrReleaseOrderReservation(1L, 2, 103L, null))
+                .thenReturn(new InventoryService.CancellationOutcome(
+                        InventoryService.CancellationOutcome.Resolution.RELEASED_RESERVED_STOCK, 2));
 
         consumer.handleOrderEvent(payload, acknowledgment);
-
         verify(eventProducer).publishInventoryReleasedEvent(103L, 1L, 2);
         verify(acknowledgment).acknowledge();
 
+        // Pre-reservation tombstone publishes zero-quantity INVENTORY_RELEASED confirmation
         reset(eventProducer, acknowledgment);
-        when(inventoryService.releaseInventory(1L, 2, 103L, null))
-                .thenThrow(new ResourceNotFoundException("Not found"));
+        when(inventoryService.cancelOrReleaseOrderReservation(1L, 2, 103L, null))
+                .thenReturn(new InventoryService.CancellationOutcome(
+                        InventoryService.CancellationOutcome.Resolution.CANCELLED_BEFORE_RESERVATION, 0));
+        consumer.handleOrderEvent(payload, acknowledgment);
+        verify(eventProducer).publishInventoryReleasedEvent(103L, 1L, 0);
+        verify(acknowledgment).acknowledge();
+
+        // Duplicate replays publish no duplicate event
+        reset(eventProducer, acknowledgment);
+        when(inventoryService.cancelOrReleaseOrderReservation(1L, 2, 103L, null))
+                .thenReturn(new InventoryService.CancellationOutcome(
+                        InventoryService.CancellationOutcome.Resolution.ALREADY_RELEASED, 0));
+        consumer.handleOrderEvent(payload, acknowledgment);
+        verifyNoInteractions(eventProducer);
+        verify(acknowledgment).acknowledge();
+
+        // Duplicate ALREADY_CANCELLED replay publishes no duplicate event
+        reset(eventProducer, acknowledgment);
+        when(inventoryService.cancelOrReleaseOrderReservation(1L, 2, 103L, null))
+                .thenReturn(new InventoryService.CancellationOutcome(
+                        InventoryService.CancellationOutcome.Resolution.ALREADY_CANCELLED, 0));
+        consumer.handleOrderEvent(payload, acknowledgment);
+        verifyNoInteractions(eventProducer);
+        verify(acknowledgment).acknowledge();
+
+        // Unresolved exception (e.g., already CONFIRMED or unexpected missing error) must NOT be suppressed or acknowledged
+        reset(eventProducer, acknowledgment);
+        when(inventoryService.cancelOrReleaseOrderReservation(1L, 2, 103L, null))
+                .thenThrow(new ResourceNotFoundException("Unresolved reservation contradiction", "RESERVATION_NOT_FOUND"));
+        assertThrows(ResourceNotFoundException.class, () -> consumer.handleOrderEvent(payload, acknowledgment));
+        verifyNoInteractions(eventProducer);
+        verify(acknowledgment, never()).acknowledge();
+    }
+
+    @Test
+    @DisplayName("Late ORDER_CREATED against already cancelled/terminated reservation is skipped without false failure event")
+    void handleOrderCreated_AlreadyTerminated_SkipsWithoutFalseFailure() {
+        String payload = """
+                {"eventType":"ORDER_CREATED","orderId":109,"productId":1,"quantity":2,"customerId":55}
+                """;
+        when(inventoryService.reserveInventory(1L, 2, 109L, null))
+                .thenThrow(new InvalidReservationStateException("Already cancelled", "RESERVATION_ALREADY_TERMINATED"));
 
         consumer.handleOrderEvent(payload, acknowledgment);
 

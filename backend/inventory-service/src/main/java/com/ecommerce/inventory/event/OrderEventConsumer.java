@@ -14,6 +14,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
@@ -82,6 +84,8 @@ public class OrderEventConsumer {
         acknowledgment.acknowledge();
     }
 
+    private static final String RESERVATION_ALREADY_TERMINATED = "RESERVATION_ALREADY_TERMINATED";
+
     private void handleOrderCreated(JsonNode event) {
         Long orderId = longOrNull(event, "orderId");
         Long productId = longOrNull(event, "productId");
@@ -101,16 +105,24 @@ public class OrderEventConsumer {
                 if (outcome.newlyReserved()) {
                     eventProducer.publishInventoryReservedEvent(orderId, productId, quantity, customerId);
                 }
-            } catch (InsufficientInventoryException | ResourceNotFoundException | InvalidRequestException
-                     | InvalidReservationStateException ex) {
+            } catch (InvalidReservationStateException ex) {
+                if (RESERVATION_ALREADY_TERMINATED.equals(ex.getErrorCode())) {
+                    logger.info("Ignoring late ORDER_CREATED for already cancelled/terminated orderId={}, productId={}",
+                            orderId, productId);
+                    return;
+                }
+                logger.warn("Stock reservation failed for orderId={}: {}", orderId, ex.getMessage());
+                eventProducer.publishInventoryFailedEvent(orderId, productId, quantity, customerId, ex.getMessage());
+            } catch (InsufficientInventoryException | ResourceNotFoundException | InvalidRequestException ex) {
                 logger.warn("Stock reservation failed for orderId={}: {}", orderId, ex.getMessage());
                 eventProducer.publishInventoryFailedEvent(orderId, productId, quantity, customerId, ex.getMessage());
             }
             return;
         }
 
-        InventoryOutboxEvent outbox = outboxService.executeInTransaction(status -> {
-            try {
+        InventoryOutboxEvent outbox = null;
+        try {
+            outbox = outboxService.executeInTransaction(status -> {
                 InventoryService.ReservationOutcome outcome =
                         inventoryService.reserveInventory(productId, quantity, orderId, null);
                 if (outcome.newlyReserved()) {
@@ -118,13 +130,21 @@ public class OrderEventConsumer {
                             "INVENTORY_RESERVED", orderId, productId, quantity, customerId, null);
                 }
                 return null;
-            } catch (InsufficientInventoryException | ResourceNotFoundException | InvalidRequestException
-                     | InvalidReservationStateException ex) {
-                logger.warn("Stock reservation failed for orderId={}: {}", orderId, ex.getMessage());
-                return outboxService.enqueueInCurrentTx(
-                        "INVENTORY_FAILED", orderId, productId, quantity, customerId, ex.getMessage());
+            });
+        } catch (InvalidReservationStateException ex) {
+            if (RESERVATION_ALREADY_TERMINATED.equals(ex.getErrorCode())) {
+                logger.info("Ignoring late ORDER_CREATED for already cancelled/terminated orderId={}, productId={}",
+                        orderId, productId);
+                return;
             }
-        });
+            logger.warn("Stock reservation failed for orderId={}: {}", orderId, ex.getMessage());
+            outbox = outboxService.executeInTransaction(status -> outboxService.enqueueInCurrentTx(
+                    "INVENTORY_FAILED", orderId, productId, quantity, customerId, ex.getMessage()));
+        } catch (InsufficientInventoryException | ResourceNotFoundException | InvalidRequestException ex) {
+            logger.warn("Stock reservation failed for orderId={}: {}", orderId, ex.getMessage());
+            outbox = outboxService.executeInTransaction(status -> outboxService.enqueueInCurrentTx(
+                    "INVENTORY_FAILED", orderId, productId, quantity, customerId, ex.getMessage()));
+        }
         if (outbox != null) {
             outboxService.dispatchSingleById(outbox.getId());
         }
@@ -142,32 +162,57 @@ public class OrderEventConsumer {
         }
 
         if (outboxService == null) {
-            try {
-                boolean newlyReleased = inventoryService.releaseInventory(productId, quantity, orderId, null);
-                if (newlyReleased) {
-                    eventProducer.publishInventoryReleasedEvent(orderId, productId, quantity);
-                }
-            } catch (ResourceNotFoundException | InvalidReservationStateException | InvalidRequestException ex) {
-                logger.warn("Skipping stock release for orderId={}: {}", orderId, ex.getMessage());
-            }
+            InventoryService.CancellationOutcome outcome =
+                    inventoryService.cancelOrReleaseOrderReservation(productId, quantity, orderId, null);
+            dispatchCancellationOutcomeDirect(orderId, productId, quantity, outcome);
             return;
         }
 
-        InventoryOutboxEvent outbox = outboxService.executeInTransaction(status -> {
-            try {
-                boolean newlyReleased = inventoryService.releaseInventory(productId, quantity, orderId, null);
-                if (newlyReleased) {
-                    return outboxService.enqueueInCurrentTx(
-                            "INVENTORY_RELEASED", orderId, productId, quantity, null, null);
-                }
-                return null;
-            } catch (ResourceNotFoundException | InvalidReservationStateException | InvalidRequestException ex) {
-                logger.warn("Skipping stock release for orderId={}: {}", orderId, ex.getMessage());
-                return null;
-            }
-        });
+        // Bounded retry on transient InnoDB gap-insert deadlock / unique key race when concurrent
+        // ORDER_CANCELLED deliveries create the first CANCELLED tombstone for an unprovisioned product.
+        InventoryOutboxEvent outbox = executeCancellationWithBoundedRetry(orderId, productId, quantity);
         if (outbox != null) {
             outboxService.dispatchSingleById(outbox.getId());
+        }
+    }
+
+    private InventoryOutboxEvent executeCancellationWithBoundedRetry(Long orderId, Long productId, Integer quantity) {
+        final int maxAttempts = 3;
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return outboxService.executeInTransaction(status -> {
+                    InventoryService.CancellationOutcome outcome =
+                            inventoryService.cancelOrReleaseOrderReservation(productId, quantity, orderId, null);
+                    return switch (outcome.resolution()) {
+                        case RELEASED_RESERVED_STOCK, CANCELLED_BEFORE_RESERVATION -> outboxService.enqueueInCurrentTx(
+                                "INVENTORY_RELEASED", orderId, productId, outcome.releasedQuantity(), null, null);
+                        case ALREADY_RELEASED, ALREADY_CANCELLED -> null;
+                    };
+                });
+            } catch (CannotAcquireLockException | DataIntegrityViolationException ex) {
+                if (attempt >= maxAttempts) {
+                    throw ex;
+                }
+                logger.debug("Retrying concurrent cancellation transaction for orderId={}, productId={} (attempt {}): {}",
+                        orderId, productId, attempt, ex.getMessage());
+                try {
+                    Thread.sleep(15L * attempt);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw ex;
+                }
+            }
+        }
+    }
+
+    private void dispatchCancellationOutcomeDirect(
+            Long orderId, Long productId, Integer quantity, InventoryService.CancellationOutcome outcome) {
+        switch (outcome.resolution()) {
+            case RELEASED_RESERVED_STOCK, CANCELLED_BEFORE_RESERVATION ->
+                    eventProducer.publishInventoryReleasedEvent(orderId, productId, outcome.releasedQuantity());
+            case ALREADY_RELEASED, ALREADY_CANCELLED -> {
+                // Idempotent replay: no duplicate event needed.
+            }
         }
     }
 
@@ -206,11 +251,13 @@ public class OrderEventConsumer {
             return lines;
         }
 
-        // Backward-compatible fallback: resolve persisted reservation lines by orderId.
+        // Backward-compatible fallback: resolve persisted active/confirmed reservation lines by orderId.
         List<InventoryReservation> reservations = inventoryService.getReservationsForOrder(orderId);
         if (reservations != null) {
             for (InventoryReservation r : reservations) {
-                if (r.getProductId() != null && r.getQuantity() != null && r.getQuantity() > 0) {
+                if ((r.getStatus() == InventoryReservation.ReservationStatus.RESERVED
+                        || r.getStatus() == InventoryReservation.ReservationStatus.CONFIRMED)
+                        && r.getProductId() != null && r.getQuantity() != null && r.getQuantity() > 0) {
                     lines.add(new LineItem(r.getProductId(), r.getQuantity()));
                 }
             }
@@ -234,22 +281,23 @@ public class OrderEventConsumer {
             return;
         }
 
-        InventoryOutboxEvent outbox = outboxService.executeInTransaction(status -> {
-            try {
+        InventoryOutboxEvent outbox;
+        try {
+            outbox = outboxService.executeInTransaction(status -> {
                 boolean newlyDeducted = inventoryService.deductInventory(productId, quantity, orderId, null);
                 if (newlyDeducted) {
                     return outboxService.enqueueInCurrentTx(
                             "INVENTORY_DEDUCTED", orderId, productId, quantity, null, null);
                 }
                 return null;
-            } catch (ResourceNotFoundException | InvalidReservationStateException
-                     | InvalidRequestException | InsufficientInventoryException ex) {
-                logger.error("Stock deduction failed for confirmed orderId={}, productId={}: {}",
-                        orderId, productId, ex.getMessage());
-                return outboxService.enqueueInCurrentTx(
-                        "INVENTORY_DEDUCTION_FAILED", orderId, productId, quantity, null, ex.getMessage());
-            }
-        });
+            });
+        } catch (ResourceNotFoundException | InvalidReservationStateException
+                 | InvalidRequestException | InsufficientInventoryException ex) {
+            logger.error("Stock deduction failed for confirmed orderId={}, productId={}: {}",
+                    orderId, productId, ex.getMessage());
+            outbox = outboxService.executeInTransaction(status -> outboxService.enqueueInCurrentTx(
+                    "INVENTORY_DEDUCTION_FAILED", orderId, productId, quantity, null, ex.getMessage()));
+        }
         if (outbox != null) {
             outboxService.dispatchSingleById(outbox.getId());
         }

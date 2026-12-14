@@ -6,7 +6,9 @@ import com.ecommerce.order.dto.OrderDTO;
 import com.ecommerce.order.entity.Order;
 import com.ecommerce.order.entity.OrderItem;
 import com.ecommerce.order.entity.OrderOutboxEvent;
+import com.ecommerce.order.event.InventoryEventConsumer;
 import com.ecommerce.order.exception.OrderStateException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ecommerce.order.repository.OrderOutboxEventRepository;
 import com.ecommerce.order.repository.OrderRepository;
 import com.ecommerce.order.security.AuthenticatedUser;
@@ -33,6 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
@@ -68,6 +71,8 @@ class OrderServiceMySqlConcurrencyTest {
     private OrderOutboxEventRepository outboxRepository;
     @Autowired
     private OrderOutboxService outboxService;
+    @Autowired
+    private ObjectMapper objectMapper;
 
     @MockBean
     private KafkaTemplate<String, String> kafkaTemplate;
@@ -339,6 +344,214 @@ class OrderServiceMySqlConcurrencyTest {
         final long paidId = historicalPaid.getId();
         assertThatThrownBy(() -> orderService.acquirePaymentClaim(paidId, 10L, "TXN-HIST", new BigDecimal("118.00")))
                 .isInstanceOf(OrderStateException.class);
+    }
+
+    @Test
+    void waveB1_pendingPartiallyReservedAndMixedCancellationSafety() {
+        // 1. Cancelled PENDING order MUST NOT be marked RELEASED before confirmation, MUST enqueue ORDER_CANCELLED,
+        //    and MUST settle cleanly once INVENTORY_RELEASED confirms.
+        Order pendingOrder = persistMultiItemOrder(10L, Order.InventoryStatus.PENDING,
+                OrderItem.ReservationStatus.PENDING, OrderItem.ReservationStatus.PENDING);
+
+        OrderDTO cancelledPending = orderService.cancelOrder(pendingOrder.getId(), customerUser);
+        assertThat(cancelledPending.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
+        assertThat(cancelledPending.getInventoryStatus()).isEqualTo(Order.InventoryStatus.PENDING);
+        assertThat(outboxRepository.findByAggregateIdAndEventType(pendingOrder.getId(), "ORDER_CANCELLED")).hasSize(2);
+
+        // Duplicate cancellation must be idempotent and enqueue ZERO additional ORDER_CANCELLED events.
+        orderService.cancelOrder(pendingOrder.getId(), customerUser);
+        assertThat(outboxRepository.findByAggregateIdAndEventType(pendingOrder.getId(), "ORDER_CANCELLED")).hasSize(2);
+
+        // Delayed PAYMENT_FAILED on an already CANCELLED order must NOT re-emit duplicate ORDER_CANCELLED events.
+        orderService.handlePaymentFailed(pendingOrder.getId(), "PAY-LATE", "Timeout");
+        assertThat(outboxRepository.findByAggregateIdAndEventType(pendingOrder.getId(), "ORDER_CANCELLED")).hasSize(2);
+
+        // Contradictory release payload (e.g., negative, mismatched positive, or zero against RESERVED)
+        // must NOT transition partialOrder or already settled orders; valid zero-qty release settles PENDING.
+        Order zeroPendingOrder = persistMultiItemOrder(10L, Order.InventoryStatus.PENDING,
+                OrderItem.ReservationStatus.PENDING, OrderItem.ReservationStatus.PENDING);
+        orderService.cancelOrder(zeroPendingOrder.getId(), customerUser);
+
+        InventoryEventConsumer consumer = new InventoryEventConsumer(orderService, objectMapper);
+        consumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":" + zeroPendingOrder.getId() + ",\"productId\":1,\"quantity\":-2}",
+                mock(org.springframework.kafka.support.Acknowledgment.class));
+        consumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":" + zeroPendingOrder.getId() + ",\"productId\":1,\"quantity\":99}",
+                mock(org.springframework.kafka.support.Acknowledgment.class));
+        Order unchangedAfterBad = orderRepository.findWithItemsById(zeroPendingOrder.getId()).orElseThrow();
+        assertThat(unchangedAfterBad.getInventoryStatus()).isEqualTo(Order.InventoryStatus.PENDING);
+        assertThat(unchangedAfterBad.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.PENDING);
+
+        consumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":" + zeroPendingOrder.getId() + ",\"productId\":1,\"quantity\":0}",
+                mock(org.springframework.kafka.support.Acknowledgment.class));
+        consumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":" + zeroPendingOrder.getId() + ",\"productId\":1,\"quantity\":0}",
+                mock(org.springframework.kafka.support.Acknowledgment.class));
+        consumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":" + zeroPendingOrder.getId() + ",\"productId\":2,\"quantity\":0}",
+                mock(org.springframework.kafka.support.Acknowledgment.class));
+        Order settledZero = orderRepository.findWithItemsById(zeroPendingOrder.getId()).orElseThrow();
+        assertThat(settledZero.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
+        assertThat(settledZero.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RELEASED);
+        assertThat(settledZero.getItems())
+                .extracting(OrderItem::getReservationStatus)
+                .containsOnly(OrderItem.ReservationStatus.RELEASED);
+
+        // 2. Cancelled PARTIALLY_RESERVED order (item1=RESERVED, item2=PENDING) MUST NOT claim RELEASED until BOTH confirm.
+        Order partialOrder = persistMultiItemOrder(10L, Order.InventoryStatus.PARTIALLY_RESERVED,
+                OrderItem.ReservationStatus.RESERVED, OrderItem.ReservationStatus.PENDING);
+        OrderDTO cancelledPartial = orderService.cancelOrder(partialOrder.getId(), customerUser);
+        assertThat(cancelledPartial.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
+        assertThat(cancelledPartial.getInventoryStatus())
+                .as("PARTIALLY_RESERVED order must NOT mark RELEASED synchronously before inventory confirmation")
+                .isEqualTo(Order.InventoryStatus.PARTIALLY_RESERVED);
+        assertThat(cancelledPartial.getItems())
+                .extracting(OrderDTO.OrderItemDTO::getReservationStatus)
+                .containsExactly(OrderItem.ReservationStatus.RESERVED, OrderItem.ReservationStatus.PENDING);
+
+        // First item release confirms -> order remains PARTIALLY_RESERVED while item2 is still PENDING
+        orderService.handleInventoryReleased(partialOrder.getId(), 1L);
+        Order afterItem1Release = orderRepository.findWithItemsById(partialOrder.getId()).orElseThrow();
+        assertThat(afterItem1Release.getInventoryStatus()).isEqualTo(Order.InventoryStatus.PARTIALLY_RESERVED);
+
+        // Second item release (from durable CANCELLED tombstone confirmation) arrives -> order completes RELEASED!
+        orderService.handleInventoryReleased(partialOrder.getId(), 2L);
+        Order afterBothReleased = orderRepository.findWithItemsById(partialOrder.getId()).orElseThrow();
+        assertThat(afterBothReleased.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
+        assertThat(afterBothReleased.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RELEASED);
+        assertThat(afterBothReleased.getItems())
+                .extracting(OrderItem::getReservationStatus)
+                .containsOnly(OrderItem.ReservationStatus.RELEASED);
+
+        // Late stale INVENTORY_RESERVED after RELEASED must NEVER flip back to RESERVED or allow payment
+        orderService.handleInventoryReserved(partialOrder.getId(), 1L, 1);
+        Order afterLateReserve = orderRepository.findWithItemsById(partialOrder.getId()).orElseThrow();
+        assertThat(afterLateReserve.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
+        assertThat(afterLateReserve.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RELEASED);
+        assertThat(afterLateReserve.getItems())
+                .extracting(OrderItem::getReservationStatus)
+                .containsOnly(OrderItem.ReservationStatus.RELEASED);
+        assertThatThrownBy(() -> orderService.acquirePaymentClaim(
+                partialOrder.getId(), 10L, "TXN-LATE-PAY", new BigDecimal("118.00")))
+                .isInstanceOf(OrderStateException.class);
+    }
+
+    @Test
+    void waveB1_mixedReservedFailedItemsAndLatePayment_preserveConsistency() {
+        Order mixedOrder = persistMultiItemOrder(10L, Order.InventoryStatus.PARTIALLY_RESERVED,
+                OrderItem.ReservationStatus.RESERVED, OrderItem.ReservationStatus.FAILED);
+        OrderDTO cancelled = orderService.cancelOrder(mixedOrder.getId(), customerUser);
+
+        // Must enqueue release ONLY for RESERVED/PENDING items, NOT for already FAILED item2
+        assertThat(outboxRepository.findByAggregateIdAndEventType(mixedOrder.getId(), "ORDER_CANCELLED")).hasSize(1);
+        assertThat(cancelled.getInventoryStatus()).isEqualTo(Order.InventoryStatus.PARTIALLY_RESERVED);
+
+        // Inventory confirms release for item1 -> mixed (RELEASED + FAILED) settles to RELEASED without getting stuck
+        orderService.handleInventoryReleased(mixedOrder.getId(), 1L);
+        Order settled = orderRepository.findWithItemsById(mixedOrder.getId()).orElseThrow();
+        assertThat(settled.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
+        assertThat(settled.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RELEASED);
+        assertThat(settled.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.RELEASED);
+        assertThat(settled.getItems().get(1).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.FAILED);
+
+        // Subsequent INVENTORY_FAILED on another item of a RELEASED cancelled order must NOT overwrite RELEASED -> FAILED
+        Order twoItemCancelled = persistMultiItemOrder(10L, Order.InventoryStatus.PARTIALLY_RESERVED,
+                OrderItem.ReservationStatus.RESERVED, OrderItem.ReservationStatus.PENDING);
+        orderService.cancelOrder(twoItemCancelled.getId(), customerUser);
+        orderService.handleInventoryReleased(twoItemCancelled.getId(), 1L);
+        orderService.handleInventoryFailed(twoItemCancelled.getId(), 2L, "Absent stock");
+        Order mixedSettled = orderRepository.findWithItemsById(twoItemCancelled.getId()).orElseThrow();
+        assertThat(mixedSettled.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
+        assertThat(mixedSettled.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RELEASED);
+    }
+
+    @Test
+    void waveB1_concurrentCancelVsLateInventoryReserved_bothOrdersStayNonPayableAndReleaseCleanly() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int trial = 0; trial < 8; trial++) {
+                Order order = persistMultiItemOrder(10L, Order.InventoryStatus.PENDING,
+                        OrderItem.ReservationStatus.PENDING, OrderItem.ReservationStatus.PENDING);
+
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                var cancelF = pool.submit(() -> {
+                    barrier.await();
+                    orderService.cancelOrder(order.getId(), customerUser);
+                    return true;
+                });
+                var reservedF = pool.submit(() -> {
+                    barrier.await();
+                    orderService.handleInventoryReserved(order.getId(), 1L, 1);
+                    return true;
+                });
+
+                cancelF.get();
+                reservedF.get();
+
+                Order afterRace = orderRepository.findWithItemsById(order.getId()).orElseThrow();
+                assertThat(afterRace.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
+                assertThat(afterRace.getInventoryStatus()).isNotEqualTo(Order.InventoryStatus.RESERVED);
+                assertThat(outboxRepository.findByAggregateIdAndEventType(order.getId(), "ORDER_CANCELLED"))
+                        .hasSizeGreaterThanOrEqualTo(2);
+
+                orderService.handleInventoryReleased(order.getId(), 1L);
+                orderService.handleInventoryReleased(order.getId(), 2L);
+
+                Order settled = orderRepository.findWithItemsById(order.getId()).orElseThrow();
+                assertThat(settled.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
+                assertThat(settled.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RELEASED);
+                assertThat(settled.getItems())
+                        .extracting(OrderItem::getReservationStatus)
+                        .containsOnly(OrderItem.ReservationStatus.RELEASED);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private Order persistMultiItemOrder(
+            Long customerId,
+            Order.InventoryStatus inventoryStatus,
+            OrderItem.ReservationStatus item1Status,
+            OrderItem.ReservationStatus item2Status) {
+        Order order = new Order();
+        order.setOrderNumber("ORD-WB1-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
+        order.setCustomerId(customerId);
+        order.setTotalAmount(new BigDecimal("100.00"));
+        order.setTaxAmount(new BigDecimal("18.00"));
+        order.setShippingAmount(BigDecimal.ZERO.setScale(2));
+        order.setFinalAmount(new BigDecimal("118.00"));
+        order.setOrderStatus(Order.OrderStatus.PENDING);
+        order.setPaymentStatus(Order.PaymentStatus.PENDING);
+        order.setPaymentClaimStatus(Order.PaymentClaimStatus.NONE);
+        order.setInventoryStatus(inventoryStatus);
+        order.setReconciliationStatus(Order.ReconciliationStatus.NONE);
+        order.setShippingAddress("420 Mercer Street, New York, NY 10013");
+        order.setItems(new ArrayList<>());
+
+        OrderItem i1 = new OrderItem();
+        i1.setProductId(1L);
+        i1.setProductName("Studio Headphones");
+        i1.setProductSku("ELEC-001");
+        i1.setQuantity(1);
+        i1.setUnitPrice(new BigDecimal("50.00"));
+        i1.setSubtotal(new BigDecimal("50.00"));
+        i1.setReservationStatus(item1Status);
+        order.addItem(i1);
+
+        OrderItem i2 = new OrderItem();
+        i2.setProductId(2L);
+        i2.setProductName("Desk Lamp");
+        i2.setProductSku("HK-001");
+        i2.setQuantity(1);
+        i2.setUnitPrice(new BigDecimal("50.00"));
+        i2.setSubtotal(new BigDecimal("50.00"));
+        i2.setReservationStatus(item2Status);
+        order.addItem(i2);
+
+        return orderRepository.saveAndFlush(order);
     }
 
     private boolean outcomeSucceeded(java.util.concurrent.Future<String> future) {

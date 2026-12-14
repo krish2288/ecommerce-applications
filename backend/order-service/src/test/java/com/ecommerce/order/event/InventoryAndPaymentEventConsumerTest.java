@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -111,13 +112,20 @@ class InventoryAndPaymentEventConsumerTest {
                 acknowledgment);
 
         assertThat(order.getOrderStatus()).isEqualTo(Order.OrderStatus.FAILED);
-        assertThat(order.getInventoryStatus()).isEqualTo(Order.InventoryStatus.FAILED);
         assertThat(order.getFailureReason()).contains("Insufficient available stock");
-        assertThat(order.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.RELEASED);
+        assertThat(order.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.RESERVED);
         assertThat(order.getItems().get(1).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.FAILED);
+        assertThat(order.getInventoryStatus()).isEqualTo(Order.InventoryStatus.PARTIALLY_RESERVED);
 
         verify(orderEventProducer).publishOrderCancelled(201L, "ORD-201", 10L, 1L, 2);
-        verify(acknowledgment).acknowledge();
+
+        // Once sibling release confirms, mixed RELEASED + FAILED settles cleanly to RELEASED
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":201,\"productId\":1,\"quantity\":2}",
+                acknowledgment);
+        assertThat(order.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.RELEASED);
+        assertThat(order.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RELEASED);
+        verify(acknowledgment, times(2)).acknowledge();
     }
 
     @Test
@@ -131,9 +139,22 @@ class InventoryAndPaymentEventConsumerTest {
                 acknowledgment);
 
         assertThat(order.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
-        assertThat(order.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.RELEASED);
+        assertThat(order.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.RESERVED);
+        assertThat(order.getInventoryStatus()).isEqualTo(Order.InventoryStatus.PENDING);
         verify(orderEventProducer).publishOrderCancelled(202L, "ORD-202", 10L, 1L, 2);
-        verify(acknowledgment).acknowledge();
+
+        // Release confirmation transitions to RELEASED; late stale INVENTORY_RESERVED afterward is ignored
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":202,\"productId\":1,\"quantity\":2}",
+                acknowledgment);
+        assertThat(order.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.RELEASED);
+
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RESERVED\",\"orderId\":202,\"productId\":1,\"quantity\":2}",
+                acknowledgment);
+        assertThat(order.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.RELEASED);
+        verify(orderEventProducer, times(1)).publishOrderCancelled(202L, "ORD-202", 10L, 1L, 2);
+        verify(acknowledgment, times(3)).acknowledge();
     }
 
     @Test
@@ -183,11 +204,21 @@ class InventoryAndPaymentEventConsumerTest {
 
         assertThat(order.getOrderStatus()).isEqualTo(Order.OrderStatus.FAILED);
         assertThat(order.getPaymentStatus()).isEqualTo(Order.PaymentStatus.FAILED);
-        assertThat(order.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RELEASED);
+        assertThat(order.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RESERVED);
         assertThat(order.getFailureReason()).isEqualTo("Card declined");
 
         verify(orderEventProducer).publishOrderCancelled(204L, "ORD-204", 10L, 1L, 2);
         verify(orderEventProducer).publishOrderCancelled(204L, "ORD-204", 10L, 2L, 1);
+
+        // Once both items confirm release, inventoryStatus reaches RELEASED
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":204,\"productId\":1,\"quantity\":2}",
+                acknowledgment);
+        assertThat(order.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RESERVED);
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":204,\"productId\":2,\"quantity\":1}",
+                acknowledgment);
+        assertThat(order.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RELEASED);
     }
 
     @Test
@@ -232,6 +263,90 @@ class InventoryAndPaymentEventConsumerTest {
                 acknowledgment);
         assertThat(order.getInventoryStatus()).isEqualTo(Order.InventoryStatus.CONFIRMED);
         assertThat(order.getReconciliationStatus()).isEqualTo(Order.ReconciliationStatus.NONE);
+    }
+
+    @Test
+    void zeroQuantityReleaseConfirmation_settlesPendingCancelledItemSafelyAndRejectsContradictions() {
+        Order pendingCancelled = twoItemOrder(206L);
+        pendingCancelled.setOrderStatus(Order.OrderStatus.CANCELLED);
+        pendingCancelled.setInventoryStatus(Order.InventoryStatus.PENDING);
+        // Item 2 was already reserved; Item 1 was still PENDING (cancelled before reservation / provisioning).
+        pendingCancelled.setInventoryStatus(Order.InventoryStatus.PARTIALLY_RESERVED);
+        pendingCancelled.getItems().get(1).setReservationStatus(OrderItem.ReservationStatus.RESERVED);
+        when(orderRepository.findByIdForUpdate(206L)).thenReturn(Optional.of(pendingCancelled));
+
+        // 1. Contradictory zero-quantity release for an already RESERVED item 2 must NOT settle it
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":206,\"productId\":2,\"quantity\":0}",
+                acknowledgment);
+        assertThat(pendingCancelled.getItems().get(1).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.RESERVED);
+
+        // 2. Contradictory mismatched positive quantity for item 2 (quantity=9 instead of 1) must NOT settle it
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":206,\"productId\":2,\"quantity\":9}",
+                acknowledgment);
+        assertThat(pendingCancelled.getItems().get(1).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.RESERVED);
+
+        // 3. Wrong productId does not touch unrelated items
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":206,\"productId\":999,\"quantity\":0}",
+                acknowledgment);
+        assertThat(pendingCancelled.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.PENDING);
+
+        // 4. Legitimate zero-quantity release settles PENDING item 1 -> RELEASED; duplicate zero-qty replay is harmless
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":206,\"productId\":1,\"quantity\":0}",
+                acknowledgment);
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":206,\"productId\":1,\"quantity\":0}",
+                acknowledgment);
+        assertThat(pendingCancelled.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.RELEASED);
+        assertThat(pendingCancelled.getInventoryStatus()).isEqualTo(Order.InventoryStatus.PARTIALLY_RESERVED);
+
+        // 5. Delayed INVENTORY_RESERVED on settled item 1 cannot resurrect it
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RESERVED\",\"orderId\":206,\"productId\":1,\"quantity\":2}",
+                acknowledgment);
+        assertThat(pendingCancelled.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.RELEASED);
+        verify(orderEventProducer, never()).publishOrderCancelled(eq(206L), anyString(), anyLong(), eq(1L), anyInt());
+
+        // 6. Ordinary positive release (quantity=1) settles item 2 -> order converges to RELEASED
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":206,\"productId\":2,\"quantity\":1}",
+                acknowledgment);
+        assertThat(pendingCancelled.getItems().get(1).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.RELEASED);
+        assertThat(pendingCancelled.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RELEASED);
+    }
+
+    @Test
+    void malformedNonNumericNegativeOrActiveOrderReleaseEvents_neverTouchDatabase() {
+        Order activeOrder = twoItemOrder(207L);
+        activeOrder.setOrderStatus(Order.OrderStatus.PENDING);
+        lenient().when(orderRepository.findByIdForUpdate(207L)).thenReturn(Optional.of(activeOrder));
+
+        // Malformed non-integer, negative, and invalid-id payloads are discarded before touching repository
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":207,\"productId\":1,\"quantity\":\"bad\"}",
+                acknowledgment);
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":207,\"productId\":1,\"quantity\":-1}",
+                acknowledgment);
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":0,\"productId\":1,\"quantity\":0}",
+                acknowledgment);
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RESERVED\",\"orderId\":207,\"productId\":1,\"quantity\":0}",
+                acknowledgment);
+        verify(orderRepository, never()).findByIdForUpdate(anyLong());
+
+        // Stray INVENTORY_RELEASED against non-cancelled PENDING order is rejected without settling items
+        inventoryEventConsumer.handleInventoryEvent(
+                "{\"eventType\":\"INVENTORY_RELEASED\",\"orderId\":207,\"productId\":1,\"quantity\":0}",
+                acknowledgment);
+        assertThat(activeOrder.getOrderStatus()).isEqualTo(Order.OrderStatus.PENDING);
+        assertThat(activeOrder.getItems().get(0).getReservationStatus()).isEqualTo(OrderItem.ReservationStatus.PENDING);
+        verify(orderRepository, never()).save(any(Order.class));
+        verify(acknowledgment, times(5)).acknowledge();
     }
 
     @Test

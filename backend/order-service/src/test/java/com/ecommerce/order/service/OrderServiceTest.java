@@ -324,16 +324,26 @@ class OrderServiceTest {
         // Admin can read
         assertThat(orderService.getOrderById(100L, adminUser).getOrderNumber()).isEqualTo("ORD-100");
 
-        // Owner can cancel unpaid PENDING order -> releases reserved items
+        // Owner can cancel unpaid PENDING order -> enqueues release without marking RELEASED prematurely
         OrderDTO cancelled = orderService.cancelOrder(100L, customerUser);
         assertThat(cancelled.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
-        assertThat(cancelled.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RELEASED);
+        assertThat(cancelled.getInventoryStatus()).isEqualTo(Order.InventoryStatus.RESERVED);
         verify(orderEventProducer, times(1)).publishOrderCancelled(100L, "ORD-100", 10L, 1L, 2);
 
         // Cancelling an already CANCELLED order is idempotent and does not publish duplicate releases
         OrderDTO idempotentCancel = orderService.cancelOrder(100L, customerUser);
         assertThat(idempotentCancel.getOrderStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
         verify(orderEventProducer, times(1)).publishOrderCancelled(100L, "ORD-100", 10L, 1L, 2);
+
+        // Authoritative INVENTORY_RELEASED transitions order item and order inventoryStatus to RELEASED
+        orderService.handleInventoryReleased(100L, 1L);
+        assertThat(orderService.getOrderById(100L, customerUser).getInventoryStatus())
+                .isEqualTo(Order.InventoryStatus.RELEASED);
+
+        // Duplicate INVENTORY_RELEASED and payment claim on CANCELLED order are safe/rejected
+        orderService.handleInventoryReleased(100L, 1L);
+        assertThatThrownBy(() -> orderService.acquirePaymentClaim(100L, 10L, "TXN-CANCELLED", new BigDecimal("118.00")))
+                .isInstanceOf(OrderStateException.class);
     }
 
     @Test

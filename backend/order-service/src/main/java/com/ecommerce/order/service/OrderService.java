@@ -713,19 +713,30 @@ public class OrderService {
             logger.warn("Ignoring INVENTORY_RESERVED for orderId={} with unknown productId={}", orderId, productId);
             return;
         }
+        if (quantity != null && (quantity <= 0 || !quantity.equals(item.getQuantity()))) {
+            logger.warn("Ignoring INVENTORY_RESERVED with invalid/contradictory quantity: orderId={}, productId={}, expected={}, actual={}",
+                    orderId, productId, item.getQuantity(), quantity);
+            return;
+        }
 
         if (order.getOrderStatus() == Order.OrderStatus.CANCELLED
                 || order.getOrderStatus() == Order.OrderStatus.FAILED) {
-            if (item.getReservationStatus() != OrderItem.ReservationStatus.RELEASED) {
-                logger.info("Compensating late INVENTORY_RESERVED for terminated orderId={}, productId={}", orderId, productId);
-                List<OrderOutboxEvent> compEvents = enqueueOrderCancelledEvent(
-                        order.getId(), order.getOrderNumber(), order.getCustomerId(),
-                        item.getProductId(), item.getQuantity());
-                item.setReservationStatus(OrderItem.ReservationStatus.RELEASED);
-                recomputeInventoryStatusAfterTermination(order);
-                orderRepository.save(order);
-                dispatchOutboxAfterCommit(compEvents);
+            if (item.getReservationStatus() == OrderItem.ReservationStatus.RELEASED
+                    || item.getReservationStatus() == OrderItem.ReservationStatus.CONFIRMED
+                    || item.getReservationStatus() == OrderItem.ReservationStatus.RESERVED) {
+                logger.debug("Ignoring late/duplicate INVENTORY_RESERVED for terminated orderId={}, productId={}, itemStatus={}",
+                        orderId, productId, item.getReservationStatus());
+                return;
             }
+            logger.info("Compensating late INVENTORY_RESERVED for terminated orderId={}, productId={}", orderId, productId);
+            List<OrderOutboxEvent> compEvents = enqueueOrderCancelledEvent(
+                    order.getId(), order.getOrderNumber(), order.getCustomerId(),
+                    item.getProductId(), item.getQuantity());
+            // Reflect active reservation honestly until Inventory Service confirms INVENTORY_RELEASED.
+            item.setReservationStatus(OrderItem.ReservationStatus.RESERVED);
+            recomputeInventoryStatusAfterTermination(order);
+            orderRepository.save(order);
+            dispatchOutboxAfterCommit(compEvents);
             return;
         }
 
@@ -761,7 +772,9 @@ public class OrderService {
         }
 
         OrderItem failedItem = findOrderItem(order, productId);
-        if (failedItem != null && failedItem.getReservationStatus() == OrderItem.ReservationStatus.PENDING) {
+        if (failedItem != null
+                && failedItem.getReservationStatus() != OrderItem.ReservationStatus.CONFIRMED
+                && failedItem.getReservationStatus() != OrderItem.ReservationStatus.RELEASED) {
             failedItem.setReservationStatus(OrderItem.ReservationStatus.FAILED);
         }
 
@@ -775,29 +788,30 @@ public class OrderService {
             return;
         }
 
+        boolean alreadyTerminated = order.getOrderStatus() == Order.OrderStatus.CANCELLED
+                || order.getOrderStatus() == Order.OrderStatus.FAILED;
+
         if (order.getOrderStatus() == Order.OrderStatus.PENDING
                 || order.getOrderStatus() == Order.OrderStatus.CONFIRMED) {
             order.setOrderStatus(Order.OrderStatus.FAILED);
             order.setFailureReason(truncateReason(reason != null ? reason : "Inventory reservation failed"));
         }
 
-        // Release any sibling items that succeeded earlier in this multi-item order.
+        // Release any sibling items that succeeded or are still awaiting reservation when this failure terminates the order.
         List<OrderOutboxEvent> compEvents = new ArrayList<>();
-        for (OrderItem sibling : order.getItems()) {
-            if (!sibling.getProductId().equals(productId)
-                    && sibling.getReservationStatus() == OrderItem.ReservationStatus.RESERVED) {
-                compEvents.addAll(enqueueOrderCancelledEvent(
-                        order.getId(), order.getOrderNumber(), order.getCustomerId(),
-                        sibling.getProductId(), sibling.getQuantity()));
-                sibling.setReservationStatus(OrderItem.ReservationStatus.RELEASED);
+        if (!alreadyTerminated) {
+            for (OrderItem sibling : order.getItems()) {
+                if (!sibling.getProductId().equals(productId)
+                        && (sibling.getReservationStatus() == OrderItem.ReservationStatus.RESERVED
+                        || sibling.getReservationStatus() == OrderItem.ReservationStatus.PENDING)) {
+                    compEvents.addAll(enqueueOrderCancelledEvent(
+                            order.getId(), order.getOrderNumber(), order.getCustomerId(),
+                            sibling.getProductId(), sibling.getQuantity()));
+                }
             }
         }
 
-        boolean hasReserved = order.getItems().stream()
-                .anyMatch(i -> i.getReservationStatus() == OrderItem.ReservationStatus.RESERVED);
-        if (!hasReserved) {
-            order.setInventoryStatus(Order.InventoryStatus.FAILED);
-        }
+        recomputeInventoryStatusAfterTermination(order);
 
         orderRepository.save(order);
         dispatchOutboxAfterCommit(compEvents);
@@ -807,14 +821,44 @@ public class OrderService {
 
     @Transactional
     public void handleInventoryReleased(Long orderId, Long productId) {
+        handleInventoryReleased(orderId, productId, null);
+    }
+
+    /**
+     * Settles an order item and recomputes order inventory status upon authoritative
+     * {@code INVENTORY_RELEASED} confirmation.
+     *
+     * <p>Accepts {@code releasedQuantity == 0} strictly for unreserved ({@code PENDING})
+     * pre-reservation cancellations and rejects negative, contradictory, or non-terminated
+     * order release events so malformed payloads cannot settle unrelated items.</p>
+     */
+    @Transactional
+    public void handleInventoryReleased(Long orderId, Long productId, Integer releasedQuantity) {
+        if (orderId == null || orderId <= 0 || productId == null || productId <= 0) {
+            logger.warn("Ignoring INVENTORY_RELEASED with invalid identifiers: orderId={}, productId={}", orderId, productId);
+            return;
+        }
+        if (releasedQuantity != null && releasedQuantity < 0) {
+            logger.warn("Ignoring INVENTORY_RELEASED with negative releasedQuantity={}: orderId={}, productId={}",
+                    releasedQuantity, orderId, productId);
+            return;
+        }
+
         Order order = orderRepository.findByIdForUpdate(orderId).orElse(null);
         if (order == null) {
             logger.warn("Ignoring INVENTORY_RELEASED for unknown orderId={}", orderId);
             return;
         }
+        if (order.getOrderStatus() != Order.OrderStatus.CANCELLED
+                && order.getOrderStatus() != Order.OrderStatus.FAILED) {
+            logger.warn("Ignoring INVENTORY_RELEASED for non-terminated orderId={}, status={}",
+                    orderId, order.getOrderStatus());
+            return;
+        }
 
         OrderItem item = findOrderItem(order, productId);
         if (item == null) {
+            logger.warn("Ignoring INVENTORY_RELEASED for orderId={} with unknown productId={}", orderId, productId);
             return;
         }
         if (item.getReservationStatus() == OrderItem.ReservationStatus.CONFIRMED) {
@@ -822,13 +866,38 @@ public class OrderService {
                     orderId, productId);
             return;
         }
-
-        if (item.getReservationStatus() != OrderItem.ReservationStatus.RELEASED) {
-            item.setReservationStatus(OrderItem.ReservationStatus.RELEASED);
+        if (item.getReservationStatus() == OrderItem.ReservationStatus.FAILED) {
+            logger.debug("Ignoring INVENTORY_RELEASED for already FAILED orderId={}, productId={}",
+                    orderId, productId);
             recomputeInventoryStatusAfterTermination(order);
             orderRepository.save(order);
-            logger.info("Inventory release confirmed: orderId={}, productId={}", orderId, productId);
+            return;
         }
+        if (item.getReservationStatus() == OrderItem.ReservationStatus.RELEASED) {
+            logger.debug("Ignoring idempotent INVENTORY_RELEASED replay for orderId={}, productId={}, releasedQuantity={}",
+                    orderId, productId, releasedQuantity);
+            return;
+        }
+
+        if (releasedQuantity != null) {
+            if (releasedQuantity == 0) {
+                if (item.getReservationStatus() == OrderItem.ReservationStatus.RESERVED) {
+                    logger.warn("Ignoring contradictory zero-quantity INVENTORY_RELEASED for already RESERVED item: orderId={}, productId={}",
+                            orderId, productId);
+                    return;
+                }
+            } else if (!releasedQuantity.equals(item.getQuantity())) {
+                logger.warn("Ignoring INVENTORY_RELEASED with contradictory quantity: orderId={}, productId={}, expected={}, actual={}",
+                        orderId, productId, item.getQuantity(), releasedQuantity);
+                return;
+            }
+        }
+
+        item.setReservationStatus(OrderItem.ReservationStatus.RELEASED);
+        recomputeInventoryStatusAfterTermination(order);
+        orderRepository.save(order);
+        logger.info("Inventory release confirmed: orderId={}, productId={}, releasedQuantity={}",
+                orderId, productId, releasedQuantity);
     }
 
     @Transactional
@@ -982,12 +1051,17 @@ public class OrderService {
         order.setPaymentStatus(Order.PaymentStatus.FAILED);
         order.setPaymentClaimStatus(Order.PaymentClaimStatus.FAILED);
         order.setPaymentClaimUpdatedAt(LocalDateTime.now());
-        if (order.getOrderStatus() != Order.OrderStatus.CANCELLED) {
+        boolean alreadyTerminated = order.getOrderStatus() == Order.OrderStatus.CANCELLED
+                || order.getOrderStatus() == Order.OrderStatus.FAILED;
+        if (!alreadyTerminated) {
             order.setOrderStatus(Order.OrderStatus.FAILED);
         }
         order.setFailureReason(truncateReason(failureReason != null ? failureReason : "Payment failed"));
 
-        List<OrderOutboxEvent> outboxEvents = releaseOrderInventoryViaOutbox(order);
+        // Avoid queueing duplicate ORDER_CANCELLED outbox events when an order was already cancelled.
+        List<OrderOutboxEvent> outboxEvents = alreadyTerminated
+                ? List.of()
+                : releaseOrderInventoryViaOutbox(order);
         orderRepository.save(order);
         dispatchOutboxAfterCommit(outboxEvents);
         logger.warn("Order marked terminally failed after payment rejection: orderId={}, ref={}", orderId, paymentReference);
@@ -1145,13 +1219,10 @@ public class OrderService {
                 queued.addAll(enqueueOrderCancelledEvent(
                         order.getId(), order.getOrderNumber(), order.getCustomerId(),
                         item.getProductId(), item.getQuantity()));
-                if (item.getReservationStatus() == OrderItem.ReservationStatus.RESERVED) {
-                    // Only RESERVED rows have guaranteed reservations in Inventory Service; PENDING rows
-                    // stay PENDING so late INVENTORY_RESERVED callbacks still trigger compensation if needed.
-                    item.setReservationStatus(OrderItem.ReservationStatus.RELEASED);
-                }
             }
         }
+        // Keep PENDING/RESERVED item statuses until authoritative INVENTORY_RELEASED or
+        // INVENTORY_FAILED confirmation settles from Inventory Service.
         recomputeInventoryStatusAfterTermination(order);
         return queued;
     }
@@ -1196,9 +1267,14 @@ public class OrderService {
     }
 
     private void recomputeInventoryStatusAfterTermination(Order order) {
+        if (order.getOrderStatus() != Order.OrderStatus.CANCELLED
+                && order.getOrderStatus() != Order.OrderStatus.FAILED) {
+            return;
+        }
         boolean anyPendingOrReserved = order.getItems().stream()
                 .anyMatch(i -> i.getReservationStatus() == OrderItem.ReservationStatus.PENDING
-                        || i.getReservationStatus() == OrderItem.ReservationStatus.RESERVED);
+                        || i.getReservationStatus() == OrderItem.ReservationStatus.RESERVED
+                        || i.getReservationStatus() == OrderItem.ReservationStatus.CONFIRMED);
         if (anyPendingOrReserved) {
             return;
         }
@@ -1206,6 +1282,12 @@ public class OrderService {
                 .anyMatch(i -> i.getReservationStatus() == OrderItem.ReservationStatus.RELEASED);
         if (anyReleased) {
             order.setInventoryStatus(Order.InventoryStatus.RELEASED);
+            return;
+        }
+        boolean anyFailed = order.getItems().stream()
+                .anyMatch(i -> i.getReservationStatus() == OrderItem.ReservationStatus.FAILED);
+        if (anyFailed) {
+            order.setInventoryStatus(Order.InventoryStatus.FAILED);
         }
     }
 

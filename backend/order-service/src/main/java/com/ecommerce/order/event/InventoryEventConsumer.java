@@ -42,8 +42,8 @@ public class InventoryEventConsumer {
         Long orderId = longOrNull(event, "orderId");
         Long productId = longOrNull(event, "productId");
 
-        if (eventType == null || orderId == null || productId == null) {
-            logger.warn("Discarding inventory event missing required routing fields: eventType={}, orderId={}, productId={}",
+        if (eventType == null || orderId == null || orderId <= 0 || productId == null || productId <= 0) {
+            logger.warn("Discarding inventory event missing or invalid routing fields: eventType={}, orderId={}, productId={}",
                     eventType, orderId, productId);
             acknowledgment.acknowledge();
             return;
@@ -51,14 +51,41 @@ public class InventoryEventConsumer {
 
         switch (eventType) {
             case "INVENTORY_RESERVED" -> {
+                if (hasNonIntegerQuantity(event)) {
+                    logger.warn("Discarding INVENTORY_RESERVED with non-integer quantity: orderId={}, productId={}",
+                            orderId, productId);
+                    acknowledgment.acknowledge();
+                    return;
+                }
                 Integer quantity = intOrNull(event, "quantity");
+                if (quantity != null && quantity <= 0) {
+                    logger.warn("Discarding INVENTORY_RESERVED with non-positive quantity={}: orderId={}, productId={}",
+                            quantity, orderId, productId);
+                    acknowledgment.acknowledge();
+                    return;
+                }
                 orderService.handleInventoryReserved(orderId, productId, quantity);
             }
             case "INVENTORY_FAILED" -> {
                 String reason = textOrNull(event, "reason");
                 orderService.handleInventoryFailed(orderId, productId, reason);
             }
-            case "INVENTORY_RELEASED" -> orderService.handleInventoryReleased(orderId, productId);
+            case "INVENTORY_RELEASED" -> {
+                if (hasNonIntegerQuantity(event)) {
+                    logger.warn("Discarding INVENTORY_RELEASED with non-integer quantity: orderId={}, productId={}",
+                            orderId, productId);
+                    acknowledgment.acknowledge();
+                    return;
+                }
+                Integer releasedQuantity = intOrNull(event, "quantity");
+                if (releasedQuantity != null && releasedQuantity < 0) {
+                    logger.warn("Discarding INVENTORY_RELEASED with negative quantity={}: orderId={}, productId={}",
+                            releasedQuantity, orderId, productId);
+                    acknowledgment.acknowledge();
+                    return;
+                }
+                orderService.handleInventoryReleased(orderId, productId, releasedQuantity);
+            }
             case "INVENTORY_DEDUCTED" -> orderService.handleInventoryDeducted(orderId, productId);
             case "INVENTORY_DEDUCTION_FAILED" -> {
                 String reason = textOrNull(event, "reason");
@@ -68,6 +95,11 @@ public class InventoryEventConsumer {
         }
 
         acknowledgment.acknowledge();
+    }
+
+    private boolean hasNonIntegerQuantity(JsonNode node) {
+        JsonNode qtyNode = node.get("quantity");
+        return qtyNode != null && !qtyNode.isNull() && !qtyNode.canConvertToInt();
     }
 
     private String textOrNull(JsonNode node, String field) {

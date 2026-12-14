@@ -144,8 +144,8 @@ public class InventoryService {
                     return new ReservationOutcome(mapToDTO(inventory), false);
                 }
                 throw new InvalidReservationStateException(
-                        "Reservation already finalized with status " + reservation.getStatus(),
-                        "INVALID_RESERVATION_STATE");
+                        "Reservation already terminated with status " + reservation.getStatus(),
+                        "RESERVATION_ALREADY_TERMINATED");
             }
         }
 
@@ -208,13 +208,15 @@ public class InventoryService {
                         "Reservation product mismatch for key: " + effectiveKey,
                         "RESERVATION_PRODUCT_MISMATCH");
             }
-            if (reservation.getStatus() == InventoryReservation.ReservationStatus.RELEASED) {
-                logger.info("Idempotent release replay ignored: key={}", effectiveKey);
+            if (reservation.getStatus() == InventoryReservation.ReservationStatus.RELEASED
+                    || reservation.getStatus() == InventoryReservation.ReservationStatus.CANCELLED) {
+                logger.info("Idempotent release replay ignored (status={}): key={}", reservation.getStatus(), effectiveKey);
                 return false;
             }
             if (reservation.getStatus() == InventoryReservation.ReservationStatus.CONFIRMED) {
                 throw new InvalidReservationStateException(
-                        "Cannot release an already confirmed reservation: " + effectiveKey);
+                        "Cannot release an already confirmed reservation: " + effectiveKey,
+                        "RESERVATION_ALREADY_CONFIRMED");
             }
             releaseQuantity = reservation.getQuantity();
             if (inventory.getReservedQuantity() < releaseQuantity) {
@@ -284,9 +286,10 @@ public class InventoryService {
                 logger.info("Idempotent confirmation replay ignored: key={}", effectiveKey);
                 return false;
             }
-            if (reservation.getStatus() == InventoryReservation.ReservationStatus.RELEASED) {
+            if (reservation.getStatus() == InventoryReservation.ReservationStatus.RELEASED
+                    || reservation.getStatus() == InventoryReservation.ReservationStatus.CANCELLED) {
                 throw new InvalidReservationStateException(
-                        "Cannot confirm a released reservation: " + effectiveKey);
+                        "Cannot confirm a terminated reservation (" + reservation.getStatus() + "): " + effectiveKey);
             }
             deductQuantity = reservation.getQuantity();
             if (inventory.getReservedQuantity() < deductQuantity) {
@@ -326,9 +329,101 @@ public class InventoryService {
         return reservationRepository.findByOrderIdOrderByIdAsc(orderId);
     }
 
+    /**
+     * Authoritatively handles order cancellation events in {@code inventory-service}, distinguishing
+     * active reserved stock, pre-reservation cancellations (including products whose inventory row
+     * has not been provisioned yet — persisting a durable {@code CANCELLED} tombstone in
+     * {@code inventory_reservations} without altering stock balances or creating synthetic inventory rows),
+     * and duplicate replays.
+     *
+     * <p>Maintains strict global {@code Inventory -> InventoryReservation} pessimistic write-lock
+     * ordering to prevent deadlocks and MVCC snapshot anomalies against concurrent {@link #reserveInventory}.</p>
+     */
+    @Transactional
+    public CancellationOutcome cancelOrReleaseOrderReservation(
+            Long productId,
+            Integer quantity,
+            Long orderId,
+            String reservationKey) {
+
+        requirePositiveQuantity(quantity);
+        String effectiveKey = resolveReservationKey(productId, orderId, reservationKey);
+        if (effectiveKey == null) {
+            throw new InvalidRequestException("Order ID or reservation key is required", "INVALID_RESERVATION_KEY");
+        }
+
+        Optional<Inventory> inventoryOpt = inventoryRepository.findByProductIdForUpdate(productId);
+        Optional<InventoryReservation> existingOpt = reservationRepository.findByReservationKeyForUpdate(effectiveKey);
+
+        if (existingOpt.isPresent()) {
+            InventoryReservation reservation = existingOpt.get();
+            validateReservationOwnership(reservation, orderId, productId, effectiveKey);
+
+            return switch (reservation.getStatus()) {
+                case RELEASED -> {
+                    logger.info("Idempotent cancellation replay ignored (already RELEASED): key={}", effectiveKey);
+                    yield new CancellationOutcome(CancellationOutcome.Resolution.ALREADY_RELEASED, 0);
+                }
+                case CANCELLED -> {
+                    logger.info("Idempotent cancellation replay ignored (already CANCELLED): key={}", effectiveKey);
+                    yield new CancellationOutcome(CancellationOutcome.Resolution.ALREADY_CANCELLED, 0);
+                }
+                case CONFIRMED -> throw new InvalidReservationStateException(
+                        "Cannot release an already confirmed reservation: " + effectiveKey,
+                        "RESERVATION_ALREADY_CONFIRMED");
+                case RESERVED -> {
+                    Inventory inventory = inventoryOpt.orElseThrow(() -> new ResourceNotFoundException(
+                            "Inventory not found for product: " + productId, "INVENTORY_NOT_FOUND"));
+                    int releaseQuantity = reservation.getQuantity();
+                    if (inventory.getReservedQuantity() < releaseQuantity) {
+                        throw new InvalidReservationStateException(
+                                String.format("Reserved balance (%d) is lower than release quantity (%d)",
+                                        inventory.getReservedQuantity(), releaseQuantity));
+                    }
+                    reservation.setStatus(InventoryReservation.ReservationStatus.RELEASED);
+                    reservationRepository.save(reservation);
+
+                    inventory.setReservedQuantity(inventory.getReservedQuantity() - releaseQuantity);
+                    inventory.setAvailableQuantity(inventory.getAvailableQuantity() + releaseQuantity);
+                    inventoryRepository.save(inventory);
+
+                    logger.info("Inventory released on cancellation: productId={}, orderId={}, qty={}, available={}, reserved={}",
+                            productId, orderId, releaseQuantity,
+                            inventory.getAvailableQuantity(), inventory.getReservedQuantity());
+                    yield new CancellationOutcome(CancellationOutcome.Resolution.RELEASED_RESERVED_STOCK, releaseQuantity);
+                }
+            };
+        }
+
+        // Cancellation arrived before reservation creation (or before inventory provisioning):
+        // persist a durable CANCELLED tombstone storing positive requested quantity (> 0 CHECK constraint)
+        // without creating synthetic inventory rows or altering stock balances so late ORDER_CREATED fails closed.
+        InventoryReservation tombstone = new InventoryReservation(effectiveKey, orderId, productId, quantity);
+        tombstone.setStatus(InventoryReservation.ReservationStatus.CANCELLED);
+        reservationRepository.save(tombstone);
+        logger.info("Recorded durable pre-reservation CANCELLED tombstone: key={}, orderId={}, productId={}, inventoryPresent={}",
+                effectiveKey, orderId, productId, inventoryOpt.isPresent());
+        return new CancellationOutcome(CancellationOutcome.Resolution.CANCELLED_BEFORE_RESERVATION, 0);
+    }
+
+    private void validateReservationOwnership(
+            InventoryReservation reservation, Long orderId, Long productId, String effectiveKey) {
+        if (orderId != null && (reservation.getOrderId() == null || !reservation.getOrderId().equals(orderId))) {
+            throw new InvalidReservationStateException(
+                    "Reservation does not belong to order: " + orderId,
+                    "RESERVATION_OWNERSHIP_MISMATCH");
+        }
+        if (!reservation.getProductId().equals(productId)) {
+            throw new InvalidReservationStateException(
+                    "Reservation product mismatch for key: " + effectiveKey,
+                    "RESERVATION_PRODUCT_MISMATCH");
+        }
+    }
+
     private Inventory lockInventoryByProductId(Long productId) {
         return inventoryRepository.findByProductIdForUpdate(productId)
-                .orElseThrow(() -> new ResourceNotFoundException("Inventory not found for product: " + productId));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Inventory not found for product: " + productId, "INVENTORY_NOT_FOUND"));
     }
 
     private void requirePositiveQuantity(Integer quantity) {
@@ -380,5 +475,17 @@ public class InventoryService {
      * Outcome returned for idempotent reservation attempts.
      */
     public record ReservationOutcome(InventoryDTO inventory, boolean newlyReserved) {
+    }
+
+    /**
+     * Authoritative resolution returned when processing order cancellation against inventory state.
+     */
+    public record CancellationOutcome(Resolution resolution, int releasedQuantity) {
+        public enum Resolution {
+            RELEASED_RESERVED_STOCK,
+            CANCELLED_BEFORE_RESERVATION,
+            ALREADY_RELEASED,
+            ALREADY_CANCELLED
+        }
     }
 }

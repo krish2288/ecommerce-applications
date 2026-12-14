@@ -51,7 +51,14 @@ public class InventoryReservation {
     private LocalDateTime updatedAt;
 
     public enum ReservationStatus {
-        RESERVED, CONFIRMED, RELEASED
+        /** Active reservation currently deducted from {@code available_quantity}. */
+        RESERVED,
+        /** Permanently deducted after paid order confirmation. */
+        CONFIRMED,
+        /** Reserved stock authoritatively restored back to {@code available_quantity}. */
+        RELEASED,
+        /** Cancellation persisted before any stock reservation existed; blocks late reserve retries. */
+        CANCELLED
     }
 
     @PrePersist

@@ -22,6 +22,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -218,5 +219,55 @@ class InventoryServiceTest {
                 () -> inventoryService.releaseInventory(1L, 2, 300L, "custom-foreign-key"));
         assertEquals(18, testInventory.getAvailableQuantity());
         assertEquals(2, testInventory.getReservedQuantity());
+    }
+
+    @Test
+    @DisplayName("Out-of-order cancellation records durable CANCELLED tombstone, rejects late reserve/deduct, and tolerates replays")
+    void cancelOrReleaseOrderReservation_coversAllResolutionsSafely() {
+        // 1. Pre-reservation cancellation when Inventory exists but Reservation does not exist
+        when(inventoryRepository.findByProductIdForUpdate(1L)).thenReturn(Optional.of(testInventory));
+        when(reservationRepository.findByReservationKeyForUpdate("order-501-product-1")).thenReturn(Optional.empty());
+        when(reservationRepository.save(any(InventoryReservation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        InventoryService.CancellationOutcome preCancel =
+                inventoryService.cancelOrReleaseOrderReservation(1L, 3, 501L, null);
+        assertEquals(InventoryService.CancellationOutcome.Resolution.CANCELLED_BEFORE_RESERVATION, preCancel.resolution());
+        assertEquals(0, preCancel.releasedQuantity());
+        assertEquals(20, testInventory.getAvailableQuantity());
+        assertEquals(0, testInventory.getReservedQuantity());
+
+        // 2. Duplicate cancellation or late reserve against CANCELLED marker is blocked/idempotent
+        InventoryReservation cancelledMarker = new InventoryReservation("order-501-product-1", 501L, 1L, 3);
+        cancelledMarker.setStatus(InventoryReservation.ReservationStatus.CANCELLED);
+        when(reservationRepository.findByReservationKeyForUpdate("order-501-product-1"))
+                .thenReturn(Optional.of(cancelledMarker));
+
+        InventoryService.CancellationOutcome replayCancel =
+                inventoryService.cancelOrReleaseOrderReservation(1L, 3, 501L, null);
+        assertEquals(InventoryService.CancellationOutcome.Resolution.ALREADY_CANCELLED, replayCancel.resolution());
+
+        InvalidReservationStateException lateReserveEx = assertThrows(InvalidReservationStateException.class,
+                () -> inventoryService.reserveInventory(1L, 3, 501L, null));
+        assertEquals("RESERVATION_ALREADY_TERMINATED", lateReserveEx.getErrorCode());
+        assertThrows(InvalidReservationStateException.class,
+                () -> inventoryService.deductInventory(1L, 3, 501L, null));
+        assertFalse(inventoryService.releaseInventory(1L, 3, 501L, null));
+
+        // 3. Cancellation when Inventory record has not yet been provisioned MUST persist durable
+        //    CANCELLED tombstone (keeping positive requested quantity > 0 for DB constraint without
+        //    creating synthetic Inventory row) and return CANCELLED_BEFORE_RESERVATION (0 released).
+        when(inventoryRepository.findByProductIdForUpdate(999L)).thenReturn(Optional.empty());
+        when(reservationRepository.findByReservationKeyForUpdate("order-502-product-999")).thenReturn(Optional.empty());
+        InventoryService.CancellationOutcome absentOutcome =
+                inventoryService.cancelOrReleaseOrderReservation(999L, 2, 502L, null);
+        assertEquals(InventoryService.CancellationOutcome.Resolution.CANCELLED_BEFORE_RESERVATION, absentOutcome.resolution());
+        assertEquals(0, absentOutcome.releasedQuantity());
+        verify(inventoryRepository, never()).save(any(Inventory.class));
+        verify(reservationRepository).save(argThat(r ->
+                "order-502-product-999".equals(r.getReservationKey())
+                        && r.getProductId().equals(999L)
+                        && r.getOrderId().equals(502L)
+                        && r.getQuantity() == 2
+                        && r.getStatus() == InventoryReservation.ReservationStatus.CANCELLED));
     }
 }
