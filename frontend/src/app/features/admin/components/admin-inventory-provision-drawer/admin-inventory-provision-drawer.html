@@ -1,0 +1,199 @@
+<app-drawer
+  [open]="open()"
+  placement="right"
+  desktopWidth="520px"
+  title="Initialize Inventory"
+  description="Set starting available stock, reorder level, and warehouse location for an active product without inventory."
+  [showCloseButton]="!isDirty() && !mutating()"
+  [closeOnBackdrop]="!isDirty() && !mutating()"
+  [closeOnEscape]="!isDirty() && !mutating()"
+  closeLabel="Close inventory initialization panel"
+  (closed)="onDrawerClosed($event)"
+>
+  <div class="aip-body" (keydown.escape)="onEscapePressed($event)">
+    @if (ambiguousState(); as ambiguous) {
+      <div class="aip-alert aip-alert--warn" role="alert">
+        <app-icon name="alert" size="sm" />
+        <div class="aip-alert__content">
+          <strong>Unconfirmed Inventory Initialization</strong>
+          <p>{{ ambiguous.message }}</p>
+          @if (ambiguous.resolutionNote) {
+            <p class="aip-alert__meta">{{ ambiguous.resolutionNote }}</p>
+          }
+          <div class="aip-alert__actions">
+            @if (!ambiguous.reconciled) {
+              <app-button
+                variant="outline"
+                size="sm"
+                type="button"
+                [loading]="reconciling()"
+                [disabled]="reconciling()"
+                (pressed)="reconcileRequested.emit()"
+              >
+                Verify Inventory Status
+              </app-button>
+            }
+            <app-button
+              variant="ghost"
+              size="sm"
+              type="button"
+              [disabled]="reconciling() || mutating()"
+              (pressed)="ambiguousDismissRequested.emit()"
+            >
+              Dismiss
+            </app-button>
+          </div>
+        </div>
+      </div>
+    }
+
+    @if (serverError(); as errMsg) {
+      <div class="aip-alert aip-alert--err" role="alert">
+        <app-icon name="alert" size="sm" />
+        <p>{{ errMsg }}</p>
+      </div>
+    }
+
+    @if (!catalogAvailable() || !catalogScopeComplete()) {
+      <div class="aip-search-box">
+        <label for="aip-catalog-search" class="aip-search-box__label">
+          Locate Active Catalog Product by Keyword
+        </label>
+        <div class="aip-search-box__row">
+          <div class="aip-search-box__input">
+            <app-input
+              placeholder="Search active name or brand…"
+              name="catalogSearch"
+              leadingIcon="search"
+              [value]="catalogKeyword()"
+              (valueChange)="catalogKeyword.set($event)"
+            />
+          </div>
+          <app-button
+            variant="secondary"
+            size="md"
+            type="button"
+            [loading]="searchLoading()"
+            [disabled]="searchLoading()"
+            (pressed)="onSearchCatalog()"
+          >
+            Find
+          </app-button>
+        </div>
+        @if (searchError(); as sErr) {
+          <p class="aip-search-box__err">{{ sErr }}</p>
+        }
+      </div>
+    }
+
+    @if (productOptions().length === 0) {
+      <div class="aip-empty-candidates" role="status">
+        <app-icon name="info" size="sm" />
+        <div>
+          <strong>No uninitialized products listed right now</strong>
+          <p>
+            Every loaded active product already has inventory. Create a new product first or search by keyword above.
+          </p>
+        </div>
+      </div>
+    }
+
+    <form id="aip-provision-form" class="aip-form" [formGroup]="form" (ngSubmit)="onSubmit()" novalidate>
+      <app-select
+        label="Eligible Catalog Product"
+        name="productId"
+        placeholder="Choose active product without inventory…"
+        [options]="productOptions()"
+        [required]="true"
+        [error]="fieldError('productId')"
+        [value]="form.controls.productId.value"
+        (valueChange)="onProductChanged($event)"
+      />
+
+      @if (selectedProduct(); as prod) {
+        <div class="aip-product-card">
+          <div class="aip-product-card__head">
+            <strong>{{ prod.name }}</strong>
+            <app-badge variant="neutral">{{ prod.status || 'ACTIVE' }}</app-badge>
+          </div>
+          <p class="aip-product-card__meta tabular-nums">
+            Product #{{ prod.id }} · SKU: <code>{{ prod.sku }}</code>
+            @if (prod.categoryName) {
+              · {{ prod.categoryName }}
+            }
+          </p>
+        </div>
+      }
+
+      @if (eligibility(); as elig) {
+        <div
+          class="aip-alert"
+          [class.aip-alert--ok]="elig.kind === 'eligible-absent'"
+          [class.aip-alert--warn]="elig.kind === 'already-provisioned' || elig.kind === 'verification-error'"
+          [class.aip-alert--info]="elig.kind === 'checking'"
+          role="status"
+        >
+          <app-icon [name]="elig.kind === 'eligible-absent' ? 'check-circle' : 'info'" size="sm" />
+          <p>{{ elig.message }}</p>
+        </div>
+      }
+
+      <div class="aip-two-col">
+        <app-input
+          label="Starting Available Stock"
+          name="availableQuantity"
+          inputMode="numeric"
+          placeholder="10"
+          hint="Non-negative integer (>= 0)"
+          [required]="true"
+          [error]="fieldError('availableQuantity')"
+          formControlName="availableQuantity"
+        />
+
+        <app-input
+          label="Reorder Level"
+          name="reorderLevel"
+          inputMode="numeric"
+          placeholder="10"
+          hint="Low-stock alert level (>= 0)"
+          [required]="true"
+          [error]="fieldError('reorderLevel')"
+          formControlName="reorderLevel"
+        />
+      </div>
+
+      <app-input
+        label="Warehouse Location"
+        name="warehouseLocation"
+        placeholder="e.g. Warehouse A"
+        [hint]="'Optional, max ' + warehouseLimit + ' characters.'"
+        [error]="fieldError('warehouseLocation')"
+        formControlName="warehouseLocation"
+      />
+    </form>
+  </div>
+
+  <div drawer-footer class="aip-actions">
+    <app-button
+      variant="outline"
+      size="md"
+      type="button"
+      [disabled]="mutating()"
+      (pressed)="onCancelRequested()"
+    >
+      Cancel
+    </app-button>
+
+    <app-button
+      variant="primary"
+      size="md"
+      type="button"
+      [loading]="mutating()"
+      [disabled]="!canSubmitProvision()"
+      loadingLabel="Initializing inventory"
+      (pressed)="onSubmit()"
+    >
+      Initialize Inventory
+    </app-button>
+  </div>
+</app-drawer>

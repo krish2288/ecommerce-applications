@@ -96,6 +96,29 @@ class InventoryServiceTest {
 
         assertThrows(InvalidRequestException.class, () -> inventoryService.addStock(1L, 0));
         assertThrows(InvalidRequestException.class, () -> inventoryService.addStock(1L, -5));
+        InvalidRequestException overflowEx = assertThrows(InvalidRequestException.class,
+                () -> inventoryService.addStock(1L, Integer.MAX_VALUE));
+        assertEquals("INVALID_QUANTITY", overflowEx.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("Update Inventory - Updates reorder level and warehouse without altering available or reserved stock")
+    void updateInventory_ThresholdAndWarehouseOnly_PreservesStockQuantities() {
+        testInventory.setAvailableQuantity(25);
+        testInventory.setReservedQuantity(7);
+        when(inventoryRepository.findByProductIdForUpdate(1L)).thenReturn(Optional.of(testInventory));
+        when(inventoryRepository.save(any(Inventory.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        InventoryDTO.UpdateRequest req = new InventoryDTO.UpdateRequest();
+        req.setReorderLevel(12);
+        req.setWarehouseLocation("  WH-NORTH-01  ");
+
+        InventoryDTO updated = inventoryService.updateInventory(1L, req);
+        assertEquals(25, updated.getAvailableQuantity());
+        assertEquals(7, updated.getReservedQuantity());
+        assertEquals(12, updated.getReorderLevel());
+        assertEquals("WH-NORTH-01", updated.getWarehouseLocation());
+        assertEquals("IN_STOCK", updated.getStockStatus());
     }
 
     @Test
@@ -269,5 +292,67 @@ class InventoryServiceTest {
                         && r.getOrderId().equals(502L)
                         && r.getQuantity() == 2
                         && r.getStatus() == InventoryReservation.ReservationStatus.CANCELLED));
+    }
+
+    @Test
+    @DisplayName("Replenishment exceeding combined physical stock capacity with reserved stock throws INVALID_QUANTITY")
+    void addStock_exceedingPhysicalCapacityWithReservedStock_throwsInvalidQuantity() {
+        testInventory.setAvailableQuantity(Integer.MAX_VALUE - 10); // 2,147,483,637
+        testInventory.setReservedQuantity(10); // physical = 2,147,483,647
+        when(inventoryRepository.findByProductIdForUpdate(1L)).thenReturn(Optional.of(testInventory));
+
+        InvalidRequestException ex = assertThrows(InvalidRequestException.class,
+                () -> inventoryService.addStock(1L, 1));
+        assertEquals("INVALID_QUANTITY", ex.getErrorCode());
+        assertEquals(Integer.MAX_VALUE - 10, testInventory.getAvailableQuantity());
+        assertEquals(10, testInventory.getReservedQuantity());
+        verify(inventoryRepository, never()).save(any(Inventory.class));
+    }
+
+    @Test
+    @DisplayName("Replenishment reaching exact MAX_INT physical capacity allows subsequent reservation release")
+    void addStock_exactPhysicalCapacityBoundary_allowsSubsequentRelease() {
+        testInventory.setAvailableQuantity(Integer.MAX_VALUE - 11); // 2,147,483,636
+        testInventory.setReservedQuantity(10); // physical = 2,147,483,646
+        InventoryReservation reservation = new InventoryReservation("order-700-product-1", 700L, 1L, 10);
+        reservation.setStatus(InventoryReservation.ReservationStatus.RESERVED);
+
+        when(inventoryRepository.findByProductIdForUpdate(1L)).thenReturn(Optional.of(testInventory));
+        when(inventoryRepository.save(any(Inventory.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(reservationRepository.findByReservationKeyForUpdate("order-700-product-1"))
+                .thenReturn(Optional.of(reservation));
+
+        InventoryDTO replenished = inventoryService.addStock(1L, 1);
+        assertEquals(Integer.MAX_VALUE - 10, replenished.getAvailableQuantity());
+        assertEquals(10, replenished.getReservedQuantity());
+
+        assertTrue(inventoryService.releaseInventory(1L, 10, 700L, null));
+        assertEquals(Integer.MAX_VALUE, testInventory.getAvailableQuantity());
+        assertEquals(0, testInventory.getReservedQuantity());
+    }
+
+    @Test
+    @DisplayName("Absolute availableQuantity update exceeding combined physical capacity throws INVALID_QUANTITY")
+    void updateInventory_absoluteAvailableExceedingPhysicalCapacity_throwsInvalidQuantity() {
+        testInventory.setAvailableQuantity(100);
+        testInventory.setReservedQuantity(10);
+        when(inventoryRepository.findByProductIdForUpdate(1L)).thenReturn(Optional.of(testInventory));
+
+        InventoryDTO.UpdateRequest overflowReq = new InventoryDTO.UpdateRequest();
+        overflowReq.setAvailableQuantity(Integer.MAX_VALUE);
+
+        InvalidRequestException ex = assertThrows(InvalidRequestException.class,
+                () -> inventoryService.updateInventory(1L, overflowReq));
+        assertEquals("INVALID_QUANTITY", ex.getErrorCode());
+        assertEquals(100, testInventory.getAvailableQuantity());
+        assertEquals(10, testInventory.getReservedQuantity());
+        verify(inventoryRepository, never()).save(any(Inventory.class));
+
+        when(inventoryRepository.save(any(Inventory.class))).thenAnswer(inv -> inv.getArgument(0));
+        InventoryDTO.UpdateRequest boundaryReq = new InventoryDTO.UpdateRequest();
+        boundaryReq.setAvailableQuantity(Integer.MAX_VALUE - 10);
+        InventoryDTO updated = inventoryService.updateInventory(1L, boundaryReq);
+        assertEquals(Integer.MAX_VALUE - 10, updated.getAvailableQuantity());
+        assertEquals(10, updated.getReservedQuantity());
     }
 }

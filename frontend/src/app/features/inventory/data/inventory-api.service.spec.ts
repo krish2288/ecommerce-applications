@@ -142,4 +142,55 @@ describe('InventoryApiService', () => {
     });
     expect((captured503 as ApiError).status).toBe(503);
   });
+
+  it('supports createInventory, addStock, and threshold-only updateInventoryThreshold without availableQuantity overwrite', () => {
+    const postSpy = vi.fn().mockReturnValue(
+      of({ success: true, message: 'OK', data: sampleInventory, timestamp: '' }),
+    );
+    const putSpy = vi.fn().mockReturnValue(
+      of({
+        success: true,
+        message: 'OK',
+        data: { ...sampleInventory, reorderLevel: 8, warehouseLocation: 'WH-B' },
+        timestamp: '',
+      }),
+    );
+
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: ApiClient, useValue: { get: vi.fn(), post: postSpy, put: putSpy } },
+      ],
+    });
+
+    const service = TestBed.inject(InventoryApiService);
+
+    service
+      .createInventory({
+        productId: 40,
+        sku: '  ELEC-040 ',
+        availableQuantity: 10,
+        reorderLevel: 5,
+        warehouseLocation: ' Warehouse A ',
+      })
+      .subscribe();
+    expect(postSpy).toHaveBeenCalledWith('/inventory', {
+      productId: 40,
+      sku: 'ELEC-040',
+      availableQuantity: 10,
+      reorderLevel: 5,
+      warehouseLocation: 'Warehouse A',
+    });
+
+    service.addStock(1, 5).subscribe();
+    expect(postSpy).toHaveBeenCalledWith('/inventory/1/add-stock', { quantity: 5 });
+
+    service
+      .updateInventoryThreshold(1, { reorderLevel: 8, warehouseLocation: ' WH-B ' })
+      .subscribe();
+    expect(putSpy).toHaveBeenCalledWith('/inventory/1', {
+      reorderLevel: 8,
+      warehouseLocation: 'WH-B',
+    });
+  });
 });

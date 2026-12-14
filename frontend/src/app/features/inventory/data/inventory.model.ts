@@ -12,6 +12,28 @@ export interface InventoryDto {
   readonly updatedAt: string | null;
 }
 
+export interface CreateInventoryRequest {
+  readonly productId: number;
+  readonly sku: string;
+  readonly availableQuantity: number;
+  readonly reorderLevel: number;
+  readonly warehouseLocation?: string | null;
+}
+
+export interface AddStockRequest {
+  readonly quantity: number;
+}
+
+/**
+ * Threshold and warehouse update payload (`PUT /api/inventory/{productId}`).
+ * Deliberately omits `availableQuantity` so administrative threshold edits cannot overwrite
+ * concurrent reservations, releases, or additive stock replenishment under READ COMMITTED / REPEATABLE READ.
+ */
+export interface UpdateInventoryThresholdRequest {
+  readonly reorderLevel: number;
+  readonly warehouseLocation?: string | null;
+}
+
 export type InventoryLoadStatus =
   | 'idle'
   | 'loading'

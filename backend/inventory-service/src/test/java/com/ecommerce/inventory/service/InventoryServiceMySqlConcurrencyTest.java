@@ -5,6 +5,7 @@ import com.ecommerce.inventory.entity.Inventory;
 import com.ecommerce.inventory.entity.InventoryOutboxEvent;
 import com.ecommerce.inventory.entity.InventoryReservation;
 import com.ecommerce.inventory.event.OrderEventConsumer;
+import com.ecommerce.inventory.exception.InvalidRequestException;
 import com.ecommerce.inventory.exception.InvalidReservationStateException;
 import com.ecommerce.inventory.repository.InventoryOutboxEventRepository;
 import com.ecommerce.inventory.repository.InventoryRepository;
@@ -545,6 +546,169 @@ class InventoryServiceMySqlConcurrencyTest {
                         .isEqualTo(10);
                 assertThat(finalInv.getReservedQuantity()).isEqualTo(0);
             }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentAdminAddStockThresholdUpdateAndOrderReservations_preserveAccountingInvariant() throws Exception {
+        long productId = PRODUCT_SEQ.incrementAndGet();
+        inventoryRepository.saveAndFlush(new Inventory(productId, "QA-ADM-" + productId, 20, 5));
+
+        long order1 = ORDER_SEQ.incrementAndGet();
+        long order2 = ORDER_SEQ.incrementAndGet();
+
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        try {
+            CyclicBarrier barrier = new CyclicBarrier(4);
+            Future<InventoryDTO> addStockF = pool.submit(() -> {
+                barrier.await();
+                return inventoryService.addStock(productId, 15);
+            });
+            Future<InventoryDTO> thresholdF = pool.submit(() -> {
+                barrier.await();
+                InventoryDTO.UpdateRequest req = new InventoryDTO.UpdateRequest();
+                req.setReorderLevel(8);
+                req.setWarehouseLocation("WH-ADM-01");
+                return inventoryService.updateInventory(productId, req);
+            });
+            Future<Boolean> res1F = pool.submit(() -> {
+                barrier.await();
+                return inventoryService.reserveInventory(productId, 4, order1, null).newlyReserved();
+            });
+            Future<Boolean> res2F = pool.submit(() -> {
+                barrier.await();
+                return inventoryService.reserveInventory(productId, 6, order2, null).newlyReserved();
+            });
+
+            addStockF.get();
+            thresholdF.get();
+            assertThat(res1F.get()).isTrue();
+            assertThat(res2F.get()).isTrue();
+
+            Inventory after = inventoryRepository.findByProductId(productId).orElseThrow();
+            assertThat(after.getAvailableQuantity()).isEqualTo(25);
+            assertThat(after.getReservedQuantity()).isEqualTo(10);
+            assertThat(after.getAvailableQuantity() + after.getReservedQuantity()).isEqualTo(35);
+            assertThat(after.getReorderLevel()).isEqualTo(8);
+            assertThat(after.getWarehouseLocation()).isEqualTo("WH-ADM-01");
+
+            assertThat(inventoryService.releaseInventory(productId, 4, order1, null)).isTrue();
+            Inventory afterRelease = inventoryRepository.findByProductId(productId).orElseThrow();
+            assertThat(afterRelease.getAvailableQuantity()).isEqualTo(29);
+            assertThat(afterRelease.getReservedQuantity()).isEqualTo(6);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentDuplicateInventoryCreation_allowsSingleRecordAndRejectsDuplicate() throws Exception {
+        long productId = PRODUCT_SEQ.incrementAndGet();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CyclicBarrier barrier = new CyclicBarrier(2);
+            List<Future<Boolean>> futures = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                futures.add(pool.submit(() -> {
+                    barrier.await();
+                    InventoryDTO.CreateRequest req = new InventoryDTO.CreateRequest();
+                    req.setProductId(productId);
+                    req.setSku("QA-DUP-" + productId);
+                    req.setAvailableQuantity(12);
+                    req.setReorderLevel(3);
+                    inventoryService.createInventory(req);
+                    return true;
+                }));
+            }
+
+            int createdCount = 0;
+            int rejectedCount = 0;
+            for (Future<Boolean> f : futures) {
+                try {
+                    if (Boolean.TRUE.equals(f.get())) {
+                        createdCount++;
+                    }
+                } catch (Exception ex) {
+                    rejectedCount++;
+                }
+            }
+            assertThat(createdCount).isEqualTo(1);
+            assertThat(rejectedCount).isEqualTo(1);
+            Inventory saved = inventoryRepository.findByProductId(productId).orElseThrow();
+            assertThat(saved.getAvailableQuantity()).isEqualTo(12);
+            assertThat(saved.getReservedQuantity()).isEqualTo(0);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentReplenishmentAndReservationReleaseNearCapacityBoundary_enforcesPhysicalCapWithoutOverflow()
+            throws Exception {
+        long fullCapProductId = PRODUCT_SEQ.incrementAndGet();
+        long exactBoundaryProductId = PRODUCT_SEQ.incrementAndGet();
+        long fullCapOrderId = ORDER_SEQ.incrementAndGet();
+        long exactBoundaryOrderId = ORDER_SEQ.incrementAndGet();
+
+        // Scenario 1: physical = Integer.MAX_VALUE (MAX-10 avail + 10 reserved); addStock(1) MUST fail
+        InventoryDTO.CreateRequest reqFull = new InventoryDTO.CreateRequest();
+        reqFull.setProductId(fullCapProductId);
+        reqFull.setSku("QA-CAP-FULL-" + fullCapProductId);
+        reqFull.setAvailableQuantity(Integer.MAX_VALUE);
+        inventoryService.createInventory(reqFull);
+        assertThat(inventoryService.reserveInventory(fullCapProductId, 10, fullCapOrderId, null).newlyReserved())
+                .isTrue();
+
+        // Scenario 2: physical = Integer.MAX_VALUE - 1 (MAX-11 avail + 10 reserved); addStock(1) + release(10) reach exact MAX_VALUE
+        InventoryDTO.CreateRequest reqExact = new InventoryDTO.CreateRequest();
+        reqExact.setProductId(exactBoundaryProductId);
+        reqExact.setSku("QA-CAP-EXACT-" + exactBoundaryProductId);
+        reqExact.setAvailableQuantity(Integer.MAX_VALUE - 1);
+        inventoryService.createInventory(reqExact);
+        assertThat(inventoryService.reserveInventory(exactBoundaryProductId, 10, exactBoundaryOrderId, null)
+                .newlyReserved()).isTrue();
+
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        try {
+            CyclicBarrier barrier = new CyclicBarrier(4);
+            Future<Throwable> fullAddErr = pool.submit(() -> {
+                barrier.await();
+                try {
+                    inventoryService.addStock(fullCapProductId, 1);
+                    return null;
+                } catch (Throwable t) {
+                    return t;
+                }
+            });
+            Future<Boolean> fullRelease = pool.submit(() -> {
+                barrier.await();
+                return inventoryService.releaseInventory(fullCapProductId, 10, fullCapOrderId, null);
+            });
+            Future<InventoryDTO> exactAdd = pool.submit(() -> {
+                barrier.await();
+                return inventoryService.addStock(exactBoundaryProductId, 1);
+            });
+            Future<Boolean> exactRelease = pool.submit(() -> {
+                barrier.await();
+                return inventoryService.releaseInventory(exactBoundaryProductId, 10, exactBoundaryOrderId, null);
+            });
+
+            Throwable addFailure = fullAddErr.get();
+            assertThat(addFailure).isInstanceOf(InvalidRequestException.class);
+            assertThat(((InvalidRequestException) addFailure).getErrorCode()).isEqualTo("INVALID_QUANTITY");
+            assertThat(fullRelease.get()).isTrue();
+            assertThat(exactAdd.get().getAvailableQuantity()).isGreaterThanOrEqualTo(Integer.MAX_VALUE - 10);
+            assertThat(exactRelease.get()).isTrue();
+
+            Inventory afterFull = inventoryRepository.findByProductId(fullCapProductId).orElseThrow();
+            assertThat(afterFull.getAvailableQuantity()).isEqualTo(Integer.MAX_VALUE);
+            assertThat(afterFull.getReservedQuantity()).isEqualTo(0);
+
+            Inventory afterExact = inventoryRepository.findByProductId(exactBoundaryProductId).orElseThrow();
+            assertThat(afterExact.getAvailableQuantity()).isEqualTo(Integer.MAX_VALUE);
+            assertThat(afterExact.getReservedQuantity()).isEqualTo(0);
         } finally {
             pool.shutdownNow();
         }

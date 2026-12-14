@@ -1,0 +1,291 @@
+<app-drawer
+  [open]="open()"
+  placement="right"
+  desktopWidth="520px"
+  [title]="drawerTitle()"
+  [description]="drawerDescription()"
+  [showCloseButton]="!isDirty() && !isMutating()"
+  [closeOnBackdrop]="!isDirty() && !isMutating()"
+  [closeOnEscape]="!isDirty() && !isMutating()"
+  closeLabel="Close stock adjustment panel"
+  (closed)="onDrawerClosed($event)"
+>
+  <div class="aia-body" (keydown.escape)="onEscapePressed($event)">
+    @if (loadingTarget()) {
+      <div class="aia-skel" aria-live="polite" aria-label="Loading current inventory record">
+        <app-skeleton width="60%" height="22px" />
+        <app-skeleton width="100%" height="92px" />
+        <app-skeleton width="100%" height="140px" />
+      </div>
+    } @else if (inventory(); as inv) {
+      @if (thresholdConflict(); as conflict) {
+        <div class="aia-alert aia-alert--warn" role="alert">
+          <app-icon name="alert" size="sm" />
+          <div class="aia-alert__content">
+            <strong>Stock Record Changed Since Panel Opened</strong>
+            <p>{{ conflict.message }}</p>
+            <p class="aia-alert__meta tabular-nums">
+              Latest values: Available {{ conflict.latestInventory.availableQuantity }} · Reserved
+              {{ conflict.latestInventory.reservedQuantity }} · Reorder Level
+              {{ conflict.latestInventory.reorderLevel }} · Warehouse
+              {{ conflict.latestInventory.warehouseLocation || 'Unassigned' }}
+            </p>
+            <app-button
+              variant="outline"
+              size="sm"
+              type="button"
+              (pressed)="conflictReloadRequested.emit(conflict.latestInventory)"
+            >
+              Load Latest Values
+            </app-button>
+          </div>
+        </div>
+      }
+
+      @if (ambiguousState(); as ambiguous) {
+        <div class="aia-alert aia-alert--warn" role="alert">
+          <app-icon name="alert" size="sm" />
+          <div class="aia-alert__content">
+            <strong>
+              {{
+                ambiguous.operation === 'add-stock'
+                  ? 'Pending Stock Addition Verification'
+                  : 'Pending Reorder & Location Update'
+              }}
+            </strong>
+            <p>{{ ambiguous.message }}</p>
+            @if (ambiguous.resolutionNote) {
+              <p class="aia-alert__meta">{{ ambiguous.resolutionNote }}</p>
+            }
+            <div class="aia-alert__actions">
+              @if (!ambiguous.reconciled) {
+                <app-button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  [loading]="reconciling()"
+                  [disabled]="reconciling()"
+                  (pressed)="reconcileRequested.emit()"
+                >
+                  Verify Current Stock
+                </app-button>
+              }
+              @if (ambiguous.operation !== 'add-stock') {
+                <app-button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  [disabled]="reconciling() || isMutating()"
+                  (pressed)="ambiguousDismissRequested.emit()"
+                >
+                  Dismiss
+                </app-button>
+              }
+            </div>
+          </div>
+        </div>
+      }
+
+      @if (serverError(); as errMsg) {
+        <div class="aia-alert aia-alert--err" role="alert">
+          <app-icon name="alert" size="sm" />
+          <p>{{ errMsg }}</p>
+        </div>
+      }
+
+      <!-- Authoritative Stock Summary -->
+      <section class="aia-snapshot surface-card" aria-label="Current stock quantities">
+        <div class="aia-snapshot__head">
+          <div>
+            <strong>{{ product()?.name ?? 'Product #' + inv.productId }}</strong>
+            <span class="aia-snapshot__sub tabular-nums">
+              SKU: {{ inv.sku }} · Product #{{ inv.productId }}
+            </span>
+          </div>
+          <app-badge [variant]="statusVariant(inv.stockStatus)">
+            {{ inv.stockStatus.replace('_', ' ') }}
+          </app-badge>
+        </div>
+
+        <dl class="aia-kv-list tabular-nums">
+          <div class="aia-kv-row">
+            <dt>Available Stock</dt>
+            <dd>{{ inv.availableQuantity }} units</dd>
+          </div>
+          <div class="aia-kv-row">
+            <dt>Reserved Stock</dt>
+            <dd>{{ inv.reservedQuantity }} units</dd>
+          </div>
+          <div class="aia-kv-row">
+            <dt>Total Stock</dt>
+            <dd>{{ currentPhysicalTotal() ?? 'Overflow' }} units</dd>
+          </div>
+        </dl>
+      </section>
+
+      <!-- Form 1: Add Stock -->
+      <form
+        class="aia-panel surface-card"
+        [formGroup]="addStockForm"
+        (ngSubmit)="onSubmitAddStock()"
+        aria-labelledby="aia-add-heading"
+        novalidate
+      >
+        <div class="aia-panel__head">
+          <h3 id="aia-add-heading">Add Stock</h3>
+          <span class="aia-panel__sub">
+            Stock additions are applied immediately. If a request is interrupted, verify your inventory before submitting it again.
+          </span>
+        </div>
+
+        <app-input
+          label="Add Stock (+ Units)"
+          name="addQuantity"
+          inputMode="numeric"
+          placeholder="10"
+          hint="Whole number added to available stock. Reserved stock stays read-only."
+          [required]="true"
+          [error]="addQuantityError()"
+          formControlName="quantity"
+        />
+
+        <div class="aia-preview tabular-nums" aria-live="polite">
+          @if (expectedAvailablePreview() !== null && expectedAvailablePreview() !== 'overflow') {
+            <div class="aia-preview__row">
+              <span>Expected Available After Add</span>
+              <strong>{{ expectedAvailablePreview() }} units</strong>
+            </div>
+            <div class="aia-preview__row">
+              <span>Reserved Stock (Unchanged)</span>
+              <span>{{ inv.reservedQuantity }} units</span>
+            </div>
+            <div class="aia-preview__row">
+              <span>Expected Total Stock</span>
+              <span>
+                {{
+                  expectedPhysicalPreview() === 'overflow'
+                    ? 'Exceeds max integer'
+                    : expectedPhysicalPreview() + ' units'
+                }}
+              </span>
+            </div>
+          } @else {
+            <span class="aia-preview__muted">Enter a positive whole quantity for preview.</span>
+          }
+          <span class="aia-preview__note">
+            Preview assumes no concurrent orders reserve units before confirmation.
+          </span>
+        </div>
+
+        @if (hasActiveAddStockBlock()) {
+          <div class="aia-ack-box">
+            <app-checkbox
+              label="I verified current inventory and warehouse records and confirm clearing this warning or submitting again."
+              [checked]="acknowledgedUnresolved()"
+              (checkedChange)="acknowledgedUnresolved.set($event)"
+            />
+            @if (unresolvedRecord() && !storageCorrupted()) {
+              <div class="aia-ack-box__actions">
+                <app-button
+                  variant="secondary"
+                  size="sm"
+                  type="button"
+                  [disabled]="isMutating() || !acknowledgedUnresolved()"
+                  (pressed)="onAcknowledgeUnresolvedWarning()"
+                >
+                  Acknowledge &amp; Clear Warning
+                </app-button>
+              </div>
+            }
+          </div>
+        }
+
+        <app-button
+          variant="primary"
+          size="md"
+          type="submit"
+          [fullWidth]="true"
+          [loading]="mutatingAction() === 'add-stock'"
+          [disabled]="
+            isMutating() ||
+            storageCorrupted() ||
+            expectedAvailablePreview() === 'overflow' ||
+            (hasActiveAddStockBlock() && !acknowledgedUnresolved())
+          "
+          loadingLabel="Adding stock"
+        >
+          {{
+            parsedAddQuantity() !== null
+              ? 'Confirm Add +' + parsedAddQuantity() + ' Units'
+              : 'Confirm Add Stock'
+          }}
+        </app-button>
+      </form>
+
+      <!-- Form 2: Reorder Level & Warehouse Location -->
+      <form
+        class="aia-panel surface-card"
+        [formGroup]="thresholdForm"
+        (ngSubmit)="onSubmitThreshold()"
+        aria-labelledby="aia-threshold-heading"
+        novalidate
+      >
+        <div class="aia-panel__head">
+          <h3 id="aia-threshold-heading">Reorder Level &amp; Warehouse Location</h3>
+          <span class="aia-panel__sub">
+            Update the reorder threshold and warehouse location without changing available or reserved stock.
+          </span>
+        </div>
+
+        <div class="aia-two-col">
+          <app-input
+            label="Reorder Level"
+            name="reorderLevel"
+            inputMode="numeric"
+            placeholder="10"
+            hint="Whole number >= 0"
+            [required]="true"
+            [error]="thresholdFieldError('reorderLevel')"
+            formControlName="reorderLevel"
+          />
+
+          <app-input
+            label="Warehouse Location"
+            name="warehouseLocation"
+            placeholder="e.g. Warehouse A"
+            [hint]="'Optional, max ' + warehouseLimit + ' chars'"
+            [error]="thresholdFieldError('warehouseLocation')"
+            formControlName="warehouseLocation"
+          />
+        </div>
+
+        <app-button
+          variant="outline"
+          size="md"
+          type="submit"
+          [fullWidth]="true"
+          [loading]="mutatingAction() === 'update-threshold'"
+          [disabled]="isMutating()"
+          loadingLabel="Saving settings"
+        >
+          Save Threshold &amp; Location
+        </app-button>
+      </form>
+    }
+  </div>
+
+  @if (!loadingTarget()) {
+    <div drawer-footer class="aia-footer">
+      <app-button
+        variant="outline"
+        size="md"
+        type="button"
+        [fullWidth]="true"
+        [disabled]="isMutating()"
+        (pressed)="onCancelRequested()"
+      >
+        Done / Close
+      </app-button>
+    </div>
+  }
+</app-drawer>

@@ -1,0 +1,415 @@
+<section class="ai-page" aria-labelledby="ai-heading">
+  <header class="ai-header">
+    <div class="ai-header__titles">
+      <div class="ai-header__heading-row">
+        <h1 id="ai-heading" class="ai-header__title">Inventory Management</h1>
+        @if (store.listStatus() === 'loaded') {
+          <app-badge [variant]="hasActiveFilters() ? 'info' : 'neutral'">
+            {{
+              hasActiveFilters()
+                ? viewResult().totalFiltered + ' matching (of ' + store.summary().totalRecords + ' total)'
+                : store.summary().totalRecords + ' total records'
+            }}
+          </app-badge>
+        }
+      </div>
+      <p class="ai-header__sub text-secondary">
+        @if (store.lastSyncAt(); as syncedAt) {
+          Last verified warehouse sync: {{ syncedAt | date: 'medium' }}
+          @if (store.isStale()) {
+            · Showing last verified snapshot (refresh failed)
+          }
+        } @else if (store.isLoading()) {
+          Loading current warehouse inventory…
+        } @else {
+          Warehouse stock levels, reorder alerts, and storage locations
+        }
+      </p>
+    </div>
+
+    <div class="ai-header__actions">
+      <app-button
+        variant="outline"
+        size="md"
+        leadingIcon="refresh"
+        [loading]="store.isLoading()"
+        [disabled]="store.isLoading() || store.isMutating()"
+        (pressed)="store.loadInventoryAndCatalog(true)"
+      >
+        Refresh
+      </app-button>
+      <app-button
+        variant="primary"
+        size="md"
+        leadingIcon="plus"
+        [disabled]="store.isMutating()"
+        (pressed)="onOpenProvision()"
+      >
+        Initialize Inventory
+      </app-button>
+    </div>
+  </header>
+
+  <div class="ai-notice" role="note">
+    <app-icon name="info" size="sm" />
+    <p>
+      Manage available stock, reorder levels, and warehouse locations. Reserved stock is managed automatically by customer orders.
+    </p>
+  </div>
+
+  @if (store.storageCorrupted()) {
+    <div class="ai-alert ai-alert--err" role="alert">
+      <app-icon name="alert" size="sm" />
+      <div class="ai-alert__body">
+        <strong>Stock Recovery Warning: Local Recovery Data Unreadable</strong>
+        <p>
+          Stored recovery information from an earlier stock addition is corrupted or unreadable. Stock additions remain blocked until you verify your inventory balances and confirm resetting this warning.
+        </p>
+        <app-checkbox
+          label="I verified current inventory balances and take responsibility for resetting this warning."
+          [checked]="acknowledgedCorruptedStorage()"
+          (checkedChange)="acknowledgedCorruptedStorage.set($event)"
+        />
+        <div class="ai-alert__actions">
+          <app-button
+            variant="outline"
+            size="md"
+            [disabled]="!acknowledgedCorruptedStorage()"
+            (pressed)="onAcknowledgeCorruptedStorage()"
+          >
+            Confirm &amp; Reset Recovery State
+          </app-button>
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (store.isStale()) {
+    <div class="ai-alert ai-alert--warn" role="alert">
+      <app-icon name="alert" size="sm" />
+      <p>
+        <strong>Stale Snapshot Shown:</strong>&nbsp;{{ store.listError() ?? 'Latest inventory refresh failed. Quantities below reflect the previous verified snapshot rather than current stock.' }}
+      </p>
+    </div>
+  }
+
+  @if (store.catalogStatus() === 'error' || store.catalogStatus() === 'partial') {
+    <div class="ai-alert ai-alert--warn" role="status">
+      <app-icon name="info" size="sm" />
+      <p>
+        @if (store.catalogStatus() === 'error') {
+          <strong>Catalog Details Unavailable:</strong>&nbsp;Product names and uninitialized product totals are temporarily hidden while catalog details load. Inventory records remain manageable by SKU and Product ID.
+        } @else {
+          <strong>Partial Catalog Loaded:</strong>&nbsp;Showing catalog details for up to 500 active products; use search inside Initialize Inventory for items beyond page 5.
+        }
+      </p>
+    </div>
+  }
+
+  @for (pending of store.unresolvedAddStockList(); track pending.productId) {
+    <div class="ai-alert ai-alert--warn" role="alert">
+      <app-icon name="alert" size="sm" />
+      <div class="ai-alert__body">
+        <strong>
+          Pending Verification: +{{ pending.requestedQuantity }} Units ({{
+            pending.sku ?? 'Product #' + pending.productId
+          }})
+        </strong>
+        <p>{{ pending.message }}</p>
+        @if (pending.verificationStatus === 'verification-failed') {
+          <p class="ai-alert__meta">
+            <strong>Verification could not complete:</strong>&nbsp;Unable to reach inventory records automatically after reload. Refresh data and confirm the stock count before acknowledging or submitting another addition.
+          </p>
+        } @else if (pending.observedAvailable !== null) {
+          <p class="ai-alert__meta tabular-nums">
+            Current observed stock: <strong>{{ pending.observedAvailable }}</strong> available ({{
+              pending.observedReserved ?? 0
+            }} reserved).
+          </p>
+        }
+        @if (pending.resolutionNote) {
+          <p class="ai-alert__meta">{{ pending.resolutionNote }}</p>
+        }
+        <app-checkbox
+          label="I verified current inventory and warehouse records and confirm clearing this warning."
+          [checked]="isPageWarningAcknowledged(pending.productId)"
+          (checkedChange)="onTogglePageWarningAcknowledge(pending.productId, $event)"
+        />
+        <div class="ai-alert__actions">
+          <app-button
+            variant="outline"
+            size="md"
+            (pressed)="onInspectUnresolvedRow(pending.productId)"
+          >
+            Inspect Stock Record
+          </app-button>
+          <app-button
+            variant="secondary"
+            size="md"
+            [disabled]="!isPageWarningAcknowledged(pending.productId)"
+            (pressed)="onAcknowledgeUnresolvedOnPage(pending.productId)"
+          >
+            Acknowledge &amp; Clear Warning
+          </app-button>
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (pageAmbiguousOutcome(); as ambiguous) {
+    @if (ambiguous.operation !== 'add-stock') {
+      <div class="ai-alert ai-alert--warn" role="alert">
+        <app-icon name="alert" size="sm" />
+        <div class="ai-alert__body">
+          <strong>Unconfirmed Inventory Operation ({{ ambiguous.sku }})</strong>
+          <p>{{ ambiguous.message }}</p>
+          @if (ambiguous.resolutionNote) {
+            <p>{{ ambiguous.resolutionNote }}</p>
+          }
+          <div class="ai-alert__actions">
+            <app-button variant="ghost" size="sm" (pressed)="store.dismissAmbiguousOutcome()">
+              Dismiss
+            </app-button>
+          </div>
+        </div>
+      </div>
+    }
+  }
+
+  @if (store.mutationError() && store.drawerMode() === 'closed' && !pageAmbiguousOutcome()) {
+    <div class="ai-alert ai-alert--err" role="alert">
+      <app-icon name="alert" size="sm" />
+      <p>{{ store.mutationError() }}</p>
+    </div>
+  }
+
+  <!-- Summary Metrics -->
+  @if (store.listStatus() === 'loaded') {
+    @let metrics = store.summary();
+    <div class="ai-kpis" role="region" aria-label="Authoritative inventory summary counts">
+      <article class="ai-kpi surface-card">
+        <span class="ai-kpi__label">Inventory Records</span>
+        <strong class="ai-kpi__value tabular-nums">{{ metrics.totalRecords }}</strong>
+        <span class="ai-kpi__meta tabular-nums">{{ metrics.inStockCount }} IN STOCK</span>
+      </article>
+
+      <article class="ai-kpi surface-card">
+        <span class="ai-kpi__label">Low Stock (1..Reorder)</span>
+        <strong class="ai-kpi__value ai-kpi__value--warn tabular-nums">{{ metrics.lowStockCount }}</strong>
+        <span class="ai-kpi__meta">Excludes 0-stock items</span>
+      </article>
+
+      <article class="ai-kpi surface-card">
+        <span class="ai-kpi__label">Out of Stock (0 Avail)</span>
+        <strong class="ai-kpi__value ai-kpi__value--err tabular-nums">{{ metrics.outOfStockCount }}</strong>
+        <span class="ai-kpi__meta">Needs replenishment</span>
+      </article>
+
+      <article class="ai-kpi surface-card">
+        <span class="ai-kpi__label">Reserved Held Units</span>
+        <strong class="ai-kpi__value tabular-nums">{{ metrics.totalReservedUnits }}</strong>
+        <span class="ai-kpi__meta tabular-nums">
+          @if (metrics.unprovisionedCount !== null) {
+            {{ metrics.unprovisionedCount }} unprovisioned catalog SKU(s)
+          } @else {
+            <a routerLink="/admin/products" class="ai-kpi__link">Manage Active Products</a>
+          }
+        </span>
+      </article>
+    </div>
+  }
+
+  <!-- Filters & Search Toolbar -->
+  <div class="ai-toolbar surface-card">
+    <div class="ai-status-tabs" role="group" aria-label="Filter by stock status">
+      <button
+        type="button"
+        class="ai-tab"
+        [class.is-active]="query().status === 'ALL'"
+        (click)="onStatusFilter('ALL')"
+      >
+        All ({{ store.summary().totalRecords }})
+      </button>
+      <button
+        type="button"
+        class="ai-tab"
+        [class.is-active]="query().status === 'LOW_STOCK'"
+        (click)="onStatusFilter('LOW_STOCK')"
+      >
+        Low Stock ({{ store.summary().lowStockCount }})
+      </button>
+      <button
+        type="button"
+        class="ai-tab"
+        [class.is-active]="query().status === 'OUT_OF_STOCK'"
+        (click)="onStatusFilter('OUT_OF_STOCK')"
+      >
+        Out of Stock ({{ store.summary().outOfStockCount }})
+      </button>
+      <button
+        type="button"
+        class="ai-tab"
+        [class.is-active]="query().status === 'IN_STOCK'"
+        (click)="onStatusFilter('IN_STOCK')"
+      >
+        In Stock ({{ store.summary().inStockCount }})
+      </button>
+    </div>
+
+    <form class="ai-filters-grid" (submit)="onApplyFilters($event)">
+      <div class="ai-filters-grid__search">
+        <app-input
+          label="Search Loaded Inventory"
+          type="search"
+          name="keyword"
+          leadingIcon="search"
+          placeholder="Search SKU, product name, #ID, or warehouse…"
+          hint="Filters full verified Inventory Service collection locally."
+          [value]="draftKeyword()"
+          (valueChange)="draftKeyword.set($event)"
+        />
+      </div>
+
+      <app-select
+        label="Warehouse"
+        name="warehouse"
+        [options]="warehouseOptions()"
+        [value]="draftWarehouse()"
+        (valueChange)="draftWarehouse.set($event ?? '')"
+      />
+
+      <app-select
+        label="Sort By"
+        name="sortBy"
+        [options]="sortOptions"
+        [value]="draftSort()"
+        (valueChange)="draftSort.set($event ?? 'productId:asc')"
+      />
+
+      <div class="ai-filters-grid__actions">
+        <app-button variant="secondary" size="md" type="submit">Apply Filters</app-button>
+        @if (hasActiveFilters() || query().sortBy !== 'productId' || query().sortDir !== 'asc') {
+          <app-button variant="outline" size="md" type="button" (pressed)="onClearFilters()">
+            Reset
+          </app-button>
+        }
+      </div>
+    </form>
+  </div>
+
+  <!-- States & Listing -->
+  @if (store.listStatus() === 'loading' || store.listStatus() === 'idle') {
+    <div class="ai-skel surface-card" aria-live="polite" aria-label="Loading warehouse inventory">
+      <app-skeleton width="42%" height="24px" />
+      <app-skeleton width="100%" height="56px" />
+      <app-skeleton width="100%" height="56px" />
+      <app-skeleton width="100%" height="56px" />
+    </div>
+  } @else if (store.listStatus() === 'unauthorized') {
+    <app-error-state
+      title="Administrator Authorization Required"
+      [message]="store.listError() ?? 'Active administrator sign-in is required to view and manage inventory.'"
+      [retryLabel]="null"
+    />
+  } @else if (store.listStatus() === 'error' || store.listStatus() === 'malformed') {
+    <app-error-state
+      [title]="
+        store.listStatus() === 'malformed'
+          ? 'Malformed Inventory Response'
+          : 'Unable to Load Warehouse Inventory'
+      "
+      [message]="store.listError() ?? 'Inventory records could not be loaded right now.'"
+      retryLabel="Retry Loading Inventory"
+      (retry)="store.loadInventoryAndCatalog()"
+    />
+  } @else if (isGlobalEmpty()) {
+    <app-empty-state
+      icon="layers"
+      title="No Inventory Records Found"
+      description="No inventory records exist yet. Initialize inventory for eligible active products."
+      actionLabel="Initialize Inventory"
+      (actionClick)="onOpenProvision()"
+    />
+  } @else if (isFilteredEmpty()) {
+    <app-empty-state
+      icon="search"
+      title="No Matching Inventory Records"
+      description="No inventory rows match the active stock status, warehouse, or keyword criteria."
+      actionLabel="Clear Filters"
+      (actionClick)="onClearFilters()"
+    />
+  } @else {
+    <app-admin-inventory-table
+      [rows]="viewResult().pagedRows"
+      [busy]="store.isMutating()"
+      [unresolvedMap]="unresolvedMap()"
+      (adjustRequested)="onAdjustRequested($event)"
+    />
+
+    <div class="ai-pagination-bar">
+      <app-pagination
+        [pageIndex]="viewResult().safePage"
+        [totalPages]="viewResult().totalPages"
+        [totalElements]="viewResult().totalFiltered"
+        [pageSize]="query().size"
+        ariaLabel="Inventory pagination"
+        (pageChange)="onPageChanged($event)"
+      />
+
+      <div class="ai-pagination-bar__size">
+        <app-select
+          label="Rows per page"
+          name="pageSize"
+          [options]="pageSizeOptions"
+          [value]="'' + query().size"
+          (valueChange)="onPageSizeChanged($event)"
+        />
+      </div>
+    </div>
+  }
+
+  <app-admin-inventory-provision-drawer
+    [open]="store.drawerMode() === 'provision'"
+    [unprovisionedProducts]="store.unprovisionedCatalogProducts()"
+    [searchResults]="store.catalogSearchResults()"
+    [searchLoading]="store.catalogSearchLoading()"
+    [searchError]="store.catalogSearchError()"
+    [catalogScopeComplete]="store.catalogScopeComplete()"
+    [catalogAvailable]="store.catalogAvailable()"
+    [eligibility]="store.provisionEligibility()"
+    [mutating]="store.mutatingAction() === 'provision'"
+    [reconciling]="store.reconciling()"
+    [serverError]="store.mutationError()"
+    [fieldErrors]="store.fieldErrors()"
+    [ambiguousState]="store.ambiguousOutcome()"
+    (productSelected)="store.checkProvisionEligibility($event)"
+    (catalogSearchRequested)="store.searchCatalogProductsForProvisioning($event)"
+    (provisionSubmitted)="onProvisionSubmitted($event)"
+    (reconcileRequested)="store.reconcileAmbiguousOutcome()"
+    (ambiguousDismissRequested)="store.dismissAmbiguousOutcome()"
+    (closeRequested)="store.closeDrawer()"
+  />
+
+  <app-admin-inventory-adjust-drawer
+    [open]="store.drawerMode() === 'adjust'"
+    [loadingTarget]="store.loadingTarget()"
+    [inventory]="store.adjustTargetInventory()"
+    [product]="store.adjustTargetProduct()"
+    [mutatingAction]="store.mutatingAction()"
+    [reconciling]="store.reconciling()"
+    [serverError]="store.mutationError()"
+    [fieldErrors]="store.fieldErrors()"
+    [thresholdConflict]="store.thresholdConflict()"
+    [ambiguousState]="store.ambiguousOutcome()"
+    [unresolvedRecord]="adjustTargetUnresolvedRecord()"
+    [storageCorrupted]="store.storageCorrupted()"
+    [hasUnresolvedAddStock]="adjustTargetHasUnresolved()"
+    (addStockSubmitted)="onAddStockSubmitted($event)"
+    (thresholdSubmitted)="onThresholdSubmitted($event)"
+    (reconcileRequested)="store.reconcileAmbiguousOutcome()"
+    (acknowledgeUnresolvedRequested)="onAcknowledgeFromDrawer($event)"
+    (ambiguousDismissRequested)="store.dismissAmbiguousOutcome()"
+    (conflictReloadRequested)="onConflictReload($event)"
+    (closeRequested)="store.closeDrawer()"
+  />
+</section>

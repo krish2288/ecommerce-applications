@@ -1,0 +1,216 @@
+<!-- Desktop semantic table (>= 1180px) -->
+<div
+  class="ait-table-wrap surface-card"
+  tabindex="0"
+  role="region"
+  aria-labelledby="ait-table-caption"
+>
+  <table class="ait-table">
+    <caption id="ait-table-caption" class="visually-hidden">
+      Warehouse inventory stock levels, reserved holds, reorder thresholds, and actions
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col" class="ait-col-product">Product / SKU</th>
+        <th scope="col" class="ait-col-num">Available</th>
+        <th scope="col" class="ait-col-num" title="Stock reserved by active customer orders">Reserved</th>
+        <th scope="col" class="ait-col-num">Total Stock</th>
+        <th scope="col" class="ait-col-num">Reorder</th>
+        <th scope="col" class="ait-col-warehouse">Warehouse</th>
+        <th scope="col" class="ait-col-status">Status</th>
+        <th scope="col" class="ait-table__actions-col">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (row of rows(); track row.inventory.productId) {
+        @let inv = row.inventory;
+        <tr>
+          <td>
+            <div class="ait-product">
+              <div class="ait-product__thumb">
+                <app-product-image
+                  [src]="mediaSrc(row)"
+                  [alt]="row.product?.name ?? 'Product #' + inv.productId"
+                  aspectRatio="1 / 1"
+                />
+              </div>
+              <div class="ait-product__meta">
+                @if (row.product; as prod) {
+                  <strong class="ait-product__name">{{ prod.name }}</strong>
+                  <span class="ait-product__sub tabular-nums">
+                    SKU: {{ inv.sku }} · Product #{{ inv.productId }}
+                    @if (prod.categoryName) {
+                      · {{ prod.categoryName }}
+                    }
+                  </span>
+                } @else {
+                  <strong class="ait-product__name">Product #{{ inv.productId }}</strong>
+                  <span class="ait-product__sub tabular-nums">
+                    SKU: {{ inv.sku }} ·
+                    {{
+                      row.enrichmentStatus === 'catalog-error'
+                        ? 'Catalog metadata unavailable'
+                        : 'Catalog match unavailable / inactive'
+                    }}
+                  </span>
+                }
+                @if (hasUnresolved(inv.productId)) {
+                  <span class="ait-unresolved-tag">Verification pending before next stock addition</span>
+                }
+              </div>
+            </div>
+          </td>
+          <td class="ait-num tabular-nums">
+            <span class="ait-num__pair">
+              <strong
+                class="ait-num__val"
+                [class.ait-num--zero]="inv.availableQuantity === 0"
+                [class.ait-num--low]="inv.stockStatus === 'LOW_STOCK'"
+              >
+                {{ inv.availableQuantity | number: '1.0-0' }}
+              </strong>
+              <span class="ait-unit">avail</span>
+            </span>
+          </td>
+          <td class="ait-num tabular-nums">
+            <span class="ait-num__pair">
+              <strong class="ait-num__val">{{ inv.reservedQuantity | number: '1.0-0' }}</strong>
+              <span class="ait-unit">held</span>
+            </span>
+          </td>
+          <td class="ait-num tabular-nums">
+            <span class="ait-num__val">{{ physicalLabel(row) }}</span>
+          </td>
+          <td class="ait-num tabular-nums">
+            <span class="ait-num__val">{{ inv.reorderLevel | number: '1.0-0' }}</span>
+          </td>
+          <td class="ait-warehouse">
+            {{ inv.warehouseLocation || 'Unassigned' }}
+          </td>
+          <td class="ait-status-cell">
+            <app-badge [variant]="statusVariant(inv.stockStatus)">
+              {{ statusLabel(inv.stockStatus) }}
+            </app-badge>
+          </td>
+          <td class="ait-actions-cell">
+            <div class="ait-actions">
+              <a
+                [routerLink]="['/products', inv.productId]"
+                class="ait-pdp-link"
+                [attr.aria-label]="'View storefront page for ' + (row.product?.name ?? inv.sku)"
+              >
+                PDP
+              </a>
+              <app-button
+                variant="outline"
+                size="md"
+                leadingIcon="layers"
+                [disabled]="busy()"
+                (pressed)="adjustRequested.emit(row)"
+              >
+                Manage Stock
+              </app-button>
+            </div>
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</div>
+
+<!-- Responsive card presentation (< 900px) -->
+<ul class="ait-cards" role="list" aria-label="Inventory records list">
+  @for (row of rows(); track row.inventory.productId) {
+    @let inv = row.inventory;
+    <li class="ait-card surface-card">
+      <div class="ait-card__head">
+        <div class="ait-product">
+          <div class="ait-product__thumb">
+            <app-product-image
+              [src]="mediaSrc(row)"
+              [alt]="row.product?.name ?? 'Product #' + inv.productId"
+              aspectRatio="1 / 1"
+            />
+          </div>
+          <div class="ait-product__meta">
+            @if (row.product; as prod) {
+              <strong class="ait-product__name">{{ prod.name }}</strong>
+              <span class="ait-product__sub tabular-nums">
+                SKU: {{ inv.sku }} · #{{ inv.productId }}
+              </span>
+            } @else {
+              <strong class="ait-product__name">Product #{{ inv.productId }}</strong>
+              <span class="ait-product__sub tabular-nums">
+                SKU: {{ inv.sku }} ·
+                {{
+                  row.enrichmentStatus === 'catalog-error'
+                    ? 'Metadata unavailable'
+                    : 'Unmatched / inactive'
+                }}
+              </span>
+            }
+          </div>
+        </div>
+        <app-badge [variant]="statusVariant(inv.stockStatus)">
+          {{ statusLabel(inv.stockStatus) }}
+        </app-badge>
+      </div>
+
+      @if (hasUnresolved(inv.productId)) {
+        <p class="ait-unresolved-tag">Verification pending before next stock addition</p>
+      }
+
+      <dl class="ait-card__details tabular-nums">
+        <div>
+          <dt>Available Stock</dt>
+          <dd
+            [class.ait-num--zero]="inv.availableQuantity === 0"
+            [class.ait-num--low]="inv.stockStatus === 'LOW_STOCK'"
+          >
+            {{ inv.availableQuantity | number: '1.0-0' }}
+          </dd>
+        </div>
+        <div>
+          <dt>Reserved Stock</dt>
+          <dd>{{ inv.reservedQuantity | number: '1.0-0' }}</dd>
+        </div>
+        <div>
+          <dt>Total Stock</dt>
+          <dd>{{ physicalLabel(row) }}</dd>
+        </div>
+        <div>
+          <dt>Reorder Level</dt>
+          <dd>{{ inv.reorderLevel | number: '1.0-0' }}</dd>
+        </div>
+        <div>
+          <dt>Warehouse Location</dt>
+          <dd>{{ inv.warehouseLocation || 'Unassigned' }}</dd>
+        </div>
+        <div>
+          <dt>Updated</dt>
+          <dd>{{ inv.updatedAt ? (inv.updatedAt | date: 'shortDate') : 'Recorded' }}</dd>
+        </div>
+      </dl>
+
+      <div class="ait-card__actions">
+        <a
+          [routerLink]="['/products', inv.productId]"
+          class="ait-pdp-link"
+          [attr.aria-label]="'View storefront page for ' + (row.product?.name ?? inv.sku)"
+        >
+          View Product Page
+        </a>
+        <app-button
+          variant="primary"
+          size="md"
+          leadingIcon="layers"
+          [fullWidth]="true"
+          [disabled]="busy()"
+          (pressed)="adjustRequested.emit(row)"
+        >
+          Manage Stock
+        </app-button>
+      </div>
+    </li>
+  }
+</ul>

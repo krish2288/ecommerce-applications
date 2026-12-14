@@ -69,10 +69,13 @@ public class InventoryService {
                     "DUPLICATE_INVENTORY");
         }
 
+        int initialAvailable = requireValidQuantityField(request.getAvailableQuantity(), "available");
+        validatePhysicalCapacity(initialAvailable, 0L);
+
         Inventory inventory = new Inventory();
         inventory.setProductId(request.getProductId());
         inventory.setSku(request.getSku().trim());
-        inventory.setAvailableQuantity(request.getAvailableQuantity());
+        inventory.setAvailableQuantity(initialAvailable);
         inventory.setReservedQuantity(0);
         inventory.setReorderLevel(request.getReorderLevel() != null ? request.getReorderLevel() : 10);
         inventory.setWarehouseLocation(trimToNull(request.getWarehouseLocation()));
@@ -88,7 +91,10 @@ public class InventoryService {
         Inventory inventory = lockInventoryByProductId(productId);
 
         if (request.getAvailableQuantity() != null) {
-            inventory.setAvailableQuantity(request.getAvailableQuantity());
+            long nextAvailable = requireValidQuantityField(request.getAvailableQuantity(), "available");
+            long currentReserved = requireValidQuantityField(inventory.getReservedQuantity(), "reserved");
+            validatePhysicalCapacity(nextAvailable, currentReserved);
+            inventory.setAvailableQuantity((int) nextAvailable);
         }
         if (request.getReorderLevel() != null) {
             inventory.setReorderLevel(request.getReorderLevel());
@@ -106,7 +112,11 @@ public class InventoryService {
     public InventoryDTO addStock(Long productId, Integer quantity) {
         requirePositiveQuantity(quantity);
         Inventory inventory = lockInventoryByProductId(productId);
-        inventory.setAvailableQuantity(inventory.getAvailableQuantity() + quantity);
+        long currentAvailable = requireValidQuantityField(inventory.getAvailableQuantity(), "available");
+        long currentReserved = requireValidQuantityField(inventory.getReservedQuantity(), "reserved");
+        long nextAvailable = currentAvailable + (long) quantity;
+        validatePhysicalCapacity(nextAvailable, currentReserved);
+        inventory.setAvailableQuantity((int) nextAvailable);
         inventory = inventoryRepository.save(inventory);
         logger.info("Stock added: productId={}, added={}, available={}",
                 productId, quantity, inventory.getAvailableQuantity());
@@ -156,8 +166,13 @@ public class InventoryService {
                             productId, inventory.getAvailableQuantity(), quantity));
         }
 
-        inventory.setAvailableQuantity(inventory.getAvailableQuantity() - quantity);
-        inventory.setReservedQuantity(inventory.getReservedQuantity() + quantity);
+        long currentAvailable = requireValidQuantityField(inventory.getAvailableQuantity(), "available");
+        long currentReserved = requireValidQuantityField(inventory.getReservedQuantity(), "reserved");
+        long nextAvailable = currentAvailable - (long) quantity;
+        long nextReserved = currentReserved + (long) quantity;
+        validatePhysicalCapacity(nextAvailable, nextReserved);
+        inventory.setAvailableQuantity((int) nextAvailable);
+        inventory.setReservedQuantity((int) nextReserved);
         inventory = inventoryRepository.save(inventory);
 
         if (effectiveKey != null) {
@@ -232,8 +247,11 @@ public class InventoryService {
                             releaseQuantity, inventory.getReservedQuantity()));
         }
 
-        inventory.setReservedQuantity(inventory.getReservedQuantity() - releaseQuantity);
-        inventory.setAvailableQuantity(inventory.getAvailableQuantity() + releaseQuantity);
+        long nextReserved = (long) inventory.getReservedQuantity() - (long) releaseQuantity;
+        long nextAvailable = (long) inventory.getAvailableQuantity() + (long) releaseQuantity;
+        validatePhysicalCapacity(nextAvailable, nextReserved);
+        inventory.setReservedQuantity((int) nextReserved);
+        inventory.setAvailableQuantity((int) nextAvailable);
         inventoryRepository.save(inventory);
 
         logger.info("Inventory released: productId={}, quantity={}, available={}, reserved={}",
@@ -383,8 +401,11 @@ public class InventoryService {
                     reservation.setStatus(InventoryReservation.ReservationStatus.RELEASED);
                     reservationRepository.save(reservation);
 
-                    inventory.setReservedQuantity(inventory.getReservedQuantity() - releaseQuantity);
-                    inventory.setAvailableQuantity(inventory.getAvailableQuantity() + releaseQuantity);
+                    long nextReserved = (long) inventory.getReservedQuantity() - (long) releaseQuantity;
+                    long nextAvailable = (long) inventory.getAvailableQuantity() + (long) releaseQuantity;
+                    validatePhysicalCapacity(nextAvailable, nextReserved);
+                    inventory.setReservedQuantity((int) nextReserved);
+                    inventory.setAvailableQuantity((int) nextAvailable);
                     inventoryRepository.save(inventory);
 
                     logger.info("Inventory released on cancellation: productId={}, orderId={}, qty={}, available={}, reserved={}",
@@ -429,6 +450,28 @@ public class InventoryService {
     private void requirePositiveQuantity(Integer quantity) {
         if (quantity == null || quantity < 1) {
             throw new InvalidRequestException("Quantity must be at least 1", "INVALID_QUANTITY");
+        }
+    }
+
+    private int requireValidQuantityField(Integer value, String fieldName) {
+        if (value == null || value < 0) {
+            throw new InvalidRequestException(
+                    "Invalid inventory " + fieldName + " quantity",
+                    "INVALID_QUANTITY");
+        }
+        return value;
+    }
+
+    private void validatePhysicalCapacity(long availableQuantity, long reservedQuantity) {
+        if (availableQuantity < 0
+                || reservedQuantity < 0
+                || availableQuantity > Integer.MAX_VALUE
+                || reservedQuantity > Integer.MAX_VALUE
+                || (availableQuantity + reservedQuantity) > Integer.MAX_VALUE) {
+            throw new InvalidRequestException(
+                    "Inventory quantities cannot be negative and total physical stock (available + reserved) cannot exceed "
+                            + Integer.MAX_VALUE,
+                    "INVALID_QUANTITY");
         }
     }
 

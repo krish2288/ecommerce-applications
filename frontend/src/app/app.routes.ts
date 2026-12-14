@@ -119,18 +119,11 @@ export const routes: Routes = [
       },
       {
         path: 'inventory',
-        loadComponent: loadRouteStatus,
-        title: 'Inventory — BREVIK Admin',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'COMMERCE MANAGEMENT',
-          title: 'Warehouse Inventory Operations',
-          description:
-            'Low-stock queue, stock additions, and threshold controls will be activated in Phase 9.13.',
-          scheduledPhase: 'Phase 9.13',
-          primaryActionLabel: 'Return to Operational Overview',
-          primaryActionRoute: '/admin/overview',
-        } satisfies RouteStatusData,
+        loadComponent: () =>
+          import('./features/admin/pages/inventory/admin-inventory').then(
+            (m) => m.AdminInventoryPage,
+          ),
+        title: 'Inventory Management — BREVIK Admin',
       },
       {
         path: 'orders',

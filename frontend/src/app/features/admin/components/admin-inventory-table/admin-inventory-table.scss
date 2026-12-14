@@ -1,0 +1,114 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+:host { display: block; container-type: inline-size; }
+
+.ait-table-wrap { display: none; overflow-x: auto; max-width: 100%; }
+.ait-cards { display: grid; grid-template-columns: 1fr; gap: var(--sp-3); margin: 0; padding: 0; list-style: none; }
+
+@container (min-width: 680px) {
+  .ait-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@include mx.respond-above('admin-split') {
+  .ait-table-wrap { display: block; }
+  .ait-cards { display: none; }
+}
+
+.ait-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-body-sm);
+
+  th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--border-default); vertical-align: middle; }
+  th:first-child, td:first-child { padding-left: var(--sp-3); }
+  th:last-child, td:last-child { padding-right: var(--sp-3); }
+
+  th {
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-semibold);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    line-height: 1.3;
+    color: var(--text-secondary);
+    background: var(--bg-canvas);
+    white-space: normal;
+    vertical-align: bottom;
+  }
+
+  tbody tr:last-child td { border-bottom: 0; }
+}
+
+.ait-col-product { min-width: 205px; }
+.ait-col-num, .ait-table__actions-col { width: 1%; }
+.ait-col-warehouse { min-width: 76px; }
+.ait-col-status, .ait-status-cell { white-space: nowrap; }
+.ait-table__actions-col, .ait-actions-cell { text-align: right; }
+
+.ait-product { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.ait-product__thumb { width: 44px; height: 44px; flex-shrink: 0; border-radius: var(--radius-sm); overflow: hidden; background: var(--bg-stone); border: 1px solid var(--border-default); }
+.ait-product__meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ait-product__name { font-weight: var(--fw-semibold); color: var(--text-primary); overflow-wrap: break-word; }
+.ait-product__sub { font-size: var(--fs-xs); color: var(--text-secondary); overflow-wrap: break-word; }
+.ait-unresolved-tag { margin: 2px 0 0; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--status-warning); }
+
+.ait-num__pair { display: inline-flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; }
+.ait-num__val { white-space: nowrap; font-weight: var(--fw-semibold); }
+.ait-num--zero { color: var(--status-error); }
+.ait-num--low { color: var(--status-warning); }
+.ait-unit { font-size: var(--fs-xs); color: var(--text-secondary); }
+.ait-warehouse { color: var(--text-secondary); max-width: 112px; overflow-wrap: break-word; }
+
+.ait-actions { display: inline-flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.ait-actions ::ng-deep .ui-btn--md { min-height: 44px; padding: 0 var(--sp-3); font-size: var(--fs-xs); }
+
+@include mx.respond-above('xl') {
+  .ait-table th, .ait-table td { padding: var(--sp-3) 10px; }
+  .ait-col-product { min-width: 220px; }
+  .ait-warehouse { max-width: 124px; }
+  .ait-actions { flex-direction: row; align-items: center; justify-content: flex-end; gap: var(--sp-2); }
+}
+
+.ait-pdp-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  text-decoration: none;
+  white-space: nowrap;
+
+  &:hover { background: var(--bg-stone); }
+  &:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+}
+
+.ait-card { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); min-width: 0; }
+.ait-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
+
+.ait-card__details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2) var(--sp-3);
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  font-size: var(--fs-xs);
+
+  dt { color: var(--text-secondary); margin-bottom: 2px; }
+  dd { margin: 0; font-weight: var(--fw-semibold); color: var(--text-primary); overflow-wrap: break-word; }
+}
+
+.ait-card__actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-2);
+  @include mx.respond-above('sm') { grid-template-columns: auto 1fr; }
+}
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -444,7 +444,6 @@ describe('App', () => {
     await router.navigateByUrl('/admin/inventory');
     await fixture.whenStable();
     expect(router.url).toBe('/admin/inventory');
-    expect(compiled.querySelector('app-route-status')).toBeTruthy();
-    expect(compiled.textContent).toContain('Phase 9.13');
+    expect(compiled.querySelector('app-admin-inventory-page')).toBeTruthy();
   });
 });
