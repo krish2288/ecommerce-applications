@@ -4,7 +4,9 @@ import {
   MAX_SAFE_WHOLE_DOLLARS,
   parseDecimal2ToCents,
   parseExactBackendCents,
+  safeAddCents,
 } from '../../../core/utils/monetary.utils';
+export { safeAddCents };
 import {
   isKnownOrderInventoryStatus,
   isKnownOrderPaymentClaimStatus,
@@ -17,7 +19,10 @@ import {
   buildPaymentMonetarySummary,
   describeLinkedOrderPayment,
   hasRefundSignal,
+  hasUniqueRefunds,
   hasUniqueTransactions,
+  isValidRefundRecordWithContext,
+  isValidTransactionRecord,
   parseStrictPaymentId,
 } from '../../payments/data/payment-ledger.utils';
 import {
@@ -34,9 +39,6 @@ import {
   PaymentRefundDto,
   PaymentStatsDto,
   PaymentTransactionDto,
-  SUPPORTED_REFUND_STATUSES,
-  SUPPORTED_TRANSACTION_STATUSES,
-  SUPPORTED_TRANSACTION_TYPES,
 } from '../../payments/data/payment.model';
 import {
   ADMIN_PAYMENT_PAGE_SIZE_OPTIONS,
@@ -55,9 +57,6 @@ import {
 } from './admin-payment.model';
 
 const SUPPORTED_METHODS: ReadonlySet<string> = new Set(ALL_BACKEND_PAYMENT_METHODS);
-const SUPPORTED_TX_TYPES: ReadonlySet<string> = new Set(SUPPORTED_TRANSACTION_TYPES);
-const SUPPORTED_TX_STATUSES: ReadonlySet<string> = new Set(SUPPORTED_TRANSACTION_STATUSES);
-const SUPPORTED_REFUND_STATUSES_SET: ReadonlySet<string> = new Set(SUPPORTED_REFUND_STATUSES);
 const STRICT_DECIMAL_2_PATTERN = /^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/;
 const UNSETTLED_PAYMENT_STATUSES = new Set<string>([
   'INITIATED',
@@ -260,19 +259,6 @@ export function createRefundIdempotencyKey(paymentId: number): string {
   return `admin-refund-${paymentId}-${Date.now()}-${rand}`;
 }
 
-export function safeAddCents(a: number, b: number): number | null {
-  if (
-    !Number.isSafeInteger(a) ||
-    !Number.isSafeInteger(b) ||
-    a < 0 ||
-    b < 0 ||
-    a > Number.MAX_SAFE_INTEGER - b
-  ) {
-    return null;
-  }
-  return a + b;
-}
-
 function formatCentsUsd(cents: number): string {
   return `$${(cents / 100).toLocaleString('en-US', {
     minimumFractionDigits: 2,
@@ -284,31 +270,7 @@ export function isValidAdminTransactionRecord(
   tx: unknown,
   expectedCurrency = 'USD',
 ): tx is PaymentTransactionDto {
-  if (!tx || typeof tx !== 'object') {
-    return false;
-  }
-  const candidate = tx as Partial<PaymentTransactionDto>;
-  const amountCents = parseExactBackendCents(candidate.amount, { allowZero: false });
-  return (
-    typeof candidate.id === 'number' &&
-    Number.isSafeInteger(candidate.id) &&
-    candidate.id >= 1 &&
-    typeof candidate.transactionReference === 'string' &&
-    candidate.transactionReference.trim().length > 0 &&
-    typeof candidate.transactionType === 'string' &&
-    SUPPORTED_TX_TYPES.has(candidate.transactionType.trim().toUpperCase()) &&
-    typeof candidate.attemptNumber === 'number' &&
-    Number.isSafeInteger(candidate.attemptNumber) &&
-    candidate.attemptNumber >= 1 &&
-    amountCents !== null &&
-    typeof candidate.currency === 'string' &&
-    candidate.currency.trim().toUpperCase() === expectedCurrency &&
-    typeof candidate.paymentMethod === 'string' &&
-    SUPPORTED_METHODS.has(candidate.paymentMethod.trim().toUpperCase()) &&
-    typeof candidate.status === 'string' &&
-    SUPPORTED_TX_STATUSES.has(candidate.status.trim().toUpperCase()) &&
-    typeof candidate.simulated === 'boolean'
-  );
+  return isValidTransactionRecord(tx, expectedCurrency, { normalizeEnums: true });
 }
 
 export function verifyAdminTransactionLedger(
@@ -326,8 +288,6 @@ export function verifyAdminTransactionLedger(
       message: 'Transaction ledger currency cannot be verified because payment currency is unsupported.',
     };
   }
-  const seenIds = new Set<number>();
-  const seenRefs = new Set<string>();
   for (const tx of list) {
     if (!isValidAdminTransactionRecord(tx, currency)) {
       return {
@@ -336,16 +296,13 @@ export function verifyAdminTransactionLedger(
         message: 'Transaction ledger contains malformed fields, unsupported currency, or invalid precision.',
       };
     }
-    const normalizedRef = tx.transactionReference.trim();
-    if (seenIds.has(tx.id) || seenRefs.has(normalizedRef)) {
-      return {
-        status: 'invalid',
-        count: list.length,
-        message: 'Transaction ledger contains duplicate transaction identifiers or references.',
-      };
-    }
-    seenIds.add(tx.id);
-    seenRefs.add(normalizedRef);
+  }
+  if (!hasUniqueTransactions(list, true)) {
+    return {
+      status: 'invalid',
+      count: list.length,
+      message: 'Transaction ledger contains duplicate transaction identifiers or references.',
+    };
   }
   return { status: 'verified', count: list.length, message: null };
 }
@@ -358,42 +315,10 @@ function isValidAdminRefundRecord(
     readonly expectedCurrency?: string;
   },
 ): refund is PaymentRefundDto {
-  if (!refund || typeof refund !== 'object') {
-    return false;
-  }
-  const r = refund as Partial<PaymentRefundDto>;
-  const expectedCurrency = (context?.expectedCurrency ?? 'USD').trim().toUpperCase();
-  const amountCents = parseExactBackendCents(r.amount, { allowZero: false });
-  if (
-    typeof r.id !== 'number' ||
-    !Number.isSafeInteger(r.id) ||
-    r.id < 1 ||
-    typeof r.refundReference !== 'string' ||
-    r.refundReference.trim().length === 0 ||
-    typeof r.paymentId !== 'number' ||
-    !Number.isSafeInteger(r.paymentId) ||
-    r.paymentId < 1 ||
-    typeof r.orderId !== 'number' ||
-    !Number.isSafeInteger(r.orderId) ||
-    r.orderId < 1 ||
-    amountCents === null ||
-    typeof r.currency !== 'string' ||
-    r.currency.trim().toUpperCase() !== expectedCurrency ||
-    typeof r.status !== 'string' ||
-    !SUPPORTED_REFUND_STATUSES_SET.has(r.status.trim().toUpperCase()) ||
-    typeof r.reason !== 'string' ||
-    r.reason.trim().length === 0 ||
-    typeof r.simulated !== 'boolean'
-  ) {
-    return false;
-  }
-  if (context?.expectedPaymentId !== undefined && r.paymentId !== context.expectedPaymentId) {
-    return false;
-  }
-  if (context?.expectedOrderId !== undefined && r.orderId !== context.expectedOrderId) {
-    return false;
-  }
-  return true;
+  return isValidRefundRecordWithContext(refund, {
+    ...context,
+    normalizeStatus: true,
+  });
 }
 
 /**
@@ -571,9 +496,6 @@ export function computeAdminRefundTotalsBreakdown(
     };
   }
 
-  const seenIds = new Set<number>();
-  const seenRefs = new Set<string>();
-
   for (const r of refunds) {
     if (!isValidAdminRefundRecord(r, context)) {
       return {
@@ -588,23 +510,20 @@ export function computeAdminRefundTotalsBreakdown(
         failedCount: 0,
       };
     }
-
-    const ref = r.refundReference.trim();
-    if (seenIds.has(r.id) || seenRefs.has(ref)) {
-      return {
-        isValid: false,
-        invalidReason: 'Refund ledger contains duplicate refund identifiers or references.',
-        completedCents: null,
-        pendingCents: null,
-        failedCents: null,
-        completedCount: 0,
-        pendingCount: 0,
-        failedCount: 0,
-      };
-    }
-    seenIds.add(r.id);
-    seenRefs.add(ref);
-
+  }
+  if (!hasUniqueRefunds(refunds, true)) {
+    return {
+      isValid: false,
+      invalidReason: 'Refund ledger contains duplicate refund identifiers or references.',
+      completedCents: null,
+      pendingCents: null,
+      failedCents: null,
+      completedCount: 0,
+      pendingCount: 0,
+      failedCount: 0,
+    };
+  }
+  for (const r of refunds) {
     const cents = parseExactBackendCents(r.amount, { allowZero: false });
     if (cents === null) {
       return {

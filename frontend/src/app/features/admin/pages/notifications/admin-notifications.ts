@@ -242,7 +242,7 @@ export class AdminNotificationsPage {
   }
 
   protected onRefresh(): void {
-    this.store.loadNotifications(this.query());
+    this.store.loadNotifications(this.query(), { refreshSummary: true });
     const selectedId = this.store.selectedNotificationId();
     if (selectedId !== null) {
       this.store.inspectNotification(selectedId);

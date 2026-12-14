@@ -2,6 +2,13 @@ import { computed, effect, inject, Injectable, signal, untracked } from '@angula
 import { AuthStore } from '../../../core/auth/auth.store';
 import { SafeStorage } from '../../../core/utils/safe-storage';
 import {
+  hasExactAllowedKeys,
+  isPositiveSafeInt,
+  ParsedRegistryEnvelope,
+  readVersionedRegistryEnvelope,
+  writeVersionedRegistryEnvelope,
+} from './admin-mutation-storage.utils';
+import {
   isKnownOrderStatus,
   KnownOrderStatus,
   OrderDto,
@@ -26,11 +33,6 @@ export interface PersistedUnresolvedOrderMutation {
   readonly targetStatus: KnownOrderStatus;
   readonly state: PersistedOrderMutationState;
   readonly updatedAtEpochMs: number;
-}
-
-interface PersistedRegistryEnvelope {
-  readonly version: 1;
-  readonly entries: readonly PersistedUnresolvedOrderMutation[];
 }
 
 export interface UnresolvedOrderMutationRecord {
@@ -66,7 +68,6 @@ const VALID_PERSISTED_STATES = new Set<PersistedOrderMutationState>([
   'uncertain-refreshed',
 ]);
 
-const ALLOWED_ENVELOPE_KEYS = new Set(['version', 'entries']);
 const ALLOWED_ENTRY_KEYS = new Set([
   'version',
   'userId',
@@ -78,21 +79,12 @@ const ALLOWED_ENTRY_KEYS = new Set([
   'updatedAtEpochMs',
 ]);
 
-function isPositiveSafeInt(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
-}
-
-function hasExactKeys(obj: Record<string, unknown>, allowed: ReadonlySet<string>): boolean {
-  const keys = Object.keys(obj);
-  return keys.length === allowed.size && keys.every((k) => allowed.has(k));
-}
-
 function isValidEntry(value: unknown): value is PersistedUnresolvedOrderMutation {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return false;
   }
   const obj = value as Record<string, unknown>;
-  if (!hasExactKeys(obj, ALLOWED_ENTRY_KEYS)) {
+  if (!hasExactAllowedKeys(obj, ALLOWED_ENTRY_KEYS)) {
     return false;
   }
   const c = value as Partial<PersistedUnresolvedOrderMutation>;
@@ -447,47 +439,22 @@ export class AdminOrderMutationRegistry {
     };
   }
 
-  private readEnvelope(): {
-    readonly entries: readonly PersistedUnresolvedOrderMutation[];
-    readonly corrupted: boolean;
-  } {
-    const raw = this.storage.getItem(ADMIN_ORDER_UNRESOLVED_STORAGE_KEY);
-    if (raw === null) {
-      return { entries: [], corrupted: false };
-    }
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return { entries: [], corrupted: true };
-      }
-      const obj = parsed as Record<string, unknown>;
-      if (!hasExactKeys(obj, ALLOWED_ENVELOPE_KEYS) || obj['version'] !== 1 || !Array.isArray(obj['entries'])) {
-        return { entries: [], corrupted: true };
-      }
-      const entries = obj['entries'] as unknown[];
-      if (entries.length > ADMIN_ORDER_UNRESOLVED_MAX_ENTRIES) {
-        return { entries: [], corrupted: true };
-      }
-      for (const entry of entries) {
-        if (!isValidEntry(entry)) {
-          return { entries: [], corrupted: true };
-        }
-      }
-      return {
-        entries: entries as readonly PersistedUnresolvedOrderMutation[],
-        corrupted: false,
-      };
-    } catch {
-      return { entries: [], corrupted: true };
-    }
+  private readEnvelope(): ParsedRegistryEnvelope<PersistedUnresolvedOrderMutation> {
+    return readVersionedRegistryEnvelope(
+      this.storage,
+      ADMIN_ORDER_UNRESOLVED_STORAGE_KEY,
+      ADMIN_ORDER_UNRESOLVED_MAX_ENTRIES,
+      isValidEntry,
+    );
   }
 
   private writeEnvelope(entries: readonly PersistedUnresolvedOrderMutation[]): boolean {
-    const envelope: PersistedRegistryEnvelope = { version: 1, entries };
-    try {
-      return this.storage.setItem(ADMIN_ORDER_UNRESOLVED_STORAGE_KEY, JSON.stringify(envelope));
-    } catch {
-      return false;
-    }
+    return writeVersionedRegistryEnvelope(
+      this.storage,
+      ADMIN_ORDER_UNRESOLVED_STORAGE_KEY,
+      entries,
+      ADMIN_ORDER_UNRESOLVED_MAX_ENTRIES,
+      false,
+    );
   }
 }

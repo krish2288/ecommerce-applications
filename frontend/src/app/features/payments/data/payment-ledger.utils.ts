@@ -1,6 +1,9 @@
 import { catchError, map, Observable, of } from 'rxjs';
 import { ApiError } from '../../../core/errors/api-error.model';
-import { parseExactBackendCents } from '../../../core/utils/monetary.utils';
+import {
+  hasUniqueIdAndReference,
+  parseExactBackendCents,
+} from '../../../core/utils/monetary.utils';
 import { toCentsHalfUp } from '../../checkout/data/checkout-pricing.utils';
 import { OrderDto } from '../../orders/data/order.model';
 import { PaymentApiService } from './payment-api.service';
@@ -89,15 +92,29 @@ export function toNonNegativeCentsHalfUp(rawValue: unknown): number | null {
   return toCentsHalfUp(rawValue);
 }
 
+export interface TransactionValidationOptions {
+  readonly normalizeEnums?: boolean;
+}
+
+export interface RefundRecordValidationContext {
+  readonly expectedPaymentId?: number;
+  readonly expectedOrderId?: number;
+  readonly expectedCurrency?: string;
+  readonly normalizeStatus?: boolean;
+}
+
 export function isValidTransactionRecord(
   tx: unknown,
   expectedCurrency: string,
+  options?: TransactionValidationOptions,
 ): tx is PaymentTransactionDto {
   if (!tx || typeof tx !== 'object') {
     return false;
   }
   const candidate = tx as Partial<PaymentTransactionDto>;
   const amountCents = parseExactBackendCents(candidate.amount, { allowZero: false });
+  const normalize = (value: string) =>
+    options?.normalizeEnums ? value.trim().toUpperCase() : value;
   return (
     typeof candidate.id === 'number' &&
     Number.isSafeInteger(candidate.id) &&
@@ -105,7 +122,7 @@ export function isValidTransactionRecord(
     typeof candidate.transactionReference === 'string' &&
     candidate.transactionReference.trim().length > 0 &&
     typeof candidate.transactionType === 'string' &&
-    SUPPORTED_TX_TYPE_SET.has(candidate.transactionType) &&
+    SUPPORTED_TX_TYPE_SET.has(normalize(candidate.transactionType)) &&
     typeof candidate.attemptNumber === 'number' &&
     Number.isSafeInteger(candidate.attemptNumber) &&
     candidate.attemptNumber >= 1 &&
@@ -113,11 +130,60 @@ export function isValidTransactionRecord(
     typeof candidate.currency === 'string' &&
     candidate.currency.trim().toUpperCase() === expectedCurrency &&
     typeof candidate.paymentMethod === 'string' &&
-    SUPPORTED_METHOD_SET.has(candidate.paymentMethod) &&
+    SUPPORTED_METHOD_SET.has(normalize(candidate.paymentMethod)) &&
     typeof candidate.status === 'string' &&
-    SUPPORTED_TX_STATUS_SET.has(candidate.status) &&
+    SUPPORTED_TX_STATUS_SET.has(normalize(candidate.status)) &&
     typeof candidate.simulated === 'boolean'
   );
+}
+
+export function isValidRefundRecordWithContext(
+  refund: unknown,
+  context?: RefundRecordValidationContext,
+): refund is PaymentRefundDto {
+  if (!refund || typeof refund !== 'object') {
+    return false;
+  }
+  const candidate = refund as Partial<PaymentRefundDto>;
+  const expectedCurrency = (context?.expectedCurrency ?? 'USD').trim().toUpperCase();
+  const amountCents = parseExactBackendCents(candidate.amount, { allowZero: false });
+  const status =
+    typeof candidate.status === 'string'
+      ? context?.normalizeStatus
+        ? candidate.status.trim().toUpperCase()
+        : candidate.status
+      : '';
+
+  if (
+    typeof candidate.id !== 'number' ||
+    !Number.isSafeInteger(candidate.id) ||
+    candidate.id < 1 ||
+    typeof candidate.refundReference !== 'string' ||
+    candidate.refundReference.trim().length === 0 ||
+    typeof candidate.paymentId !== 'number' ||
+    !Number.isSafeInteger(candidate.paymentId) ||
+    candidate.paymentId < 1 ||
+    typeof candidate.orderId !== 'number' ||
+    !Number.isSafeInteger(candidate.orderId) ||
+    candidate.orderId < 1 ||
+    amountCents === null ||
+    typeof candidate.currency !== 'string' ||
+    candidate.currency.trim().toUpperCase() !== expectedCurrency ||
+    typeof candidate.status !== 'string' ||
+    !SUPPORTED_REFUND_STATUS_SET.has(status) ||
+    typeof candidate.reason !== 'string' ||
+    candidate.reason.trim().length === 0 ||
+    typeof candidate.simulated !== 'boolean'
+  ) {
+    return false;
+  }
+  if (context?.expectedPaymentId !== undefined && candidate.paymentId !== context.expectedPaymentId) {
+    return false;
+  }
+  if (context?.expectedOrderId !== undefined && candidate.orderId !== context.expectedOrderId) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -130,59 +196,25 @@ export function isValidRefundRecord(
   expectedOrderId: number,
   expectedCurrency: string,
 ): refund is PaymentRefundDto {
-  if (!refund || typeof refund !== 'object') {
-    return false;
-  }
-  const candidate = refund as Partial<PaymentRefundDto>;
-  const amountCents = parseExactBackendCents(candidate.amount, { allowZero: false });
-
-  return (
-    typeof candidate.id === 'number' &&
-    Number.isSafeInteger(candidate.id) &&
-    candidate.id >= 1 &&
-    typeof candidate.refundReference === 'string' &&
-    candidate.refundReference.trim().length > 0 &&
-    typeof candidate.paymentId === 'number' &&
-    Number.isSafeInteger(candidate.paymentId) &&
-    candidate.paymentId === expectedPaymentId &&
-    typeof candidate.orderId === 'number' &&
-    Number.isSafeInteger(candidate.orderId) &&
-    candidate.orderId === expectedOrderId &&
-    amountCents !== null &&
-    typeof candidate.currency === 'string' &&
-    candidate.currency.trim().toUpperCase() === expectedCurrency &&
-    typeof candidate.status === 'string' &&
-    SUPPORTED_REFUND_STATUS_SET.has(candidate.status) &&
-    typeof candidate.reason === 'string' &&
-    candidate.reason.trim().length > 0 &&
-    typeof candidate.simulated === 'boolean'
-  );
+  return isValidRefundRecordWithContext(refund, {
+    expectedPaymentId,
+    expectedOrderId,
+    expectedCurrency,
+  });
 }
 
-export function hasUniqueTransactions(transactions: readonly PaymentTransactionDto[]): boolean {
-  const seenIds = new Set<number>();
-  const seenRefs = new Set<string>();
-  for (const tx of transactions) {
-    if (seenIds.has(tx.id) || seenRefs.has(tx.transactionReference)) {
-      return false;
-    }
-    seenIds.add(tx.id);
-    seenRefs.add(tx.transactionReference);
-  }
-  return true;
+export function hasUniqueTransactions(
+  transactions: readonly PaymentTransactionDto[],
+  trimReference = false,
+): boolean {
+  return hasUniqueIdAndReference(transactions, (tx) => tx.transactionReference, trimReference);
 }
 
-export function hasUniqueRefunds(refunds: readonly PaymentRefundDto[]): boolean {
-  const seenIds = new Set<number>();
-  const seenRefs = new Set<string>();
-  for (const r of refunds) {
-    if (seenIds.has(r.id) || seenRefs.has(r.refundReference)) {
-      return false;
-    }
-    seenIds.add(r.id);
-    seenRefs.add(r.refundReference);
-  }
-  return true;
+export function hasUniqueRefunds(
+  refunds: readonly PaymentRefundDto[],
+  trimReference = false,
+): boolean {
+  return hasUniqueIdAndReference(refunds, (r) => r.refundReference, trimReference);
 }
 
 export function sumCompletedRefundCents(refunds: readonly PaymentRefundDto[]): number | null {

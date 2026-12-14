@@ -6,6 +6,8 @@ import {
   describePaymentLedgerStatus,
   describePaymentSyncStatus,
   isValidCustomerPaymentRecord,
+  isValidRefundRecordWithContext,
+  isValidTransactionRecord,
   mapPaymentToHistoryCard,
   parseStrictPaymentId,
   reconcilePaymentRefunds,
@@ -456,5 +458,55 @@ describe('payment-ledger.utils', () => {
         false,
       ).refundAmountsVerified,
     ).toBe(false);
+  });
+
+  it('distinguishes strict customer enum matching from normalized admin enum matching in shared ledger validators', () => {
+    const lowerRefund = {
+      id: 11,
+      refundReference: 'RFND-LOWER',
+      paymentId: 50,
+      orderId: 91,
+      gatewayRefundId: null,
+      amount: 15,
+      currency: 'usd',
+      status: 'completed',
+      reason: 'Customer adjustment',
+      simulated: true,
+      failureReason: null,
+      createdAt: '2026-12-14T10:00:00Z',
+    };
+    expect(
+      isValidRefundRecordWithContext(lowerRefund, {
+        expectedPaymentId: 50,
+        expectedOrderId: 91,
+        expectedCurrency: 'USD',
+        normalizeStatus: false,
+      }),
+    ).toBe(false);
+    expect(
+      isValidRefundRecordWithContext(lowerRefund, {
+        expectedPaymentId: 50,
+        expectedOrderId: 91,
+        expectedCurrency: 'USD',
+        normalizeStatus: true,
+      }),
+    ).toBe(true);
+
+    const lowerTx = {
+      id: 21,
+      transactionReference: 'TX-LOWER',
+      gatewayTransactionId: null,
+      transactionType: 'charge',
+      attemptNumber: 1,
+      amount: 15,
+      currency: 'usd',
+      paymentMethod: 'card',
+      status: 'succeeded',
+      simulated: true,
+      failureReason: null,
+      createdAt: null,
+    };
+    expect(isValidTransactionRecord(lowerTx, 'USD', { normalizeEnums: false })).toBe(false);
+    expect(isValidTransactionRecord(lowerTx, 'USD', { normalizeEnums: true })).toBe(true);
   });
 });

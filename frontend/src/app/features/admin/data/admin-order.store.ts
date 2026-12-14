@@ -37,6 +37,12 @@ import {
   validateAdminOrderPage,
   validateAdminOrderStats,
 } from './admin-order.utils';
+import {
+  AdminSessionTracker,
+  CapturedAdminSession,
+  extractAdminErrorMessage,
+  isAuthFailureError,
+} from './admin-session.utils';
 
 export type AdminOrderListStatus =
   | 'idle'
@@ -70,12 +76,6 @@ export interface AdminOrderMutationNotice {
   readonly message: string;
 }
 
-interface CapturedAdminSession {
-  readonly epoch: number;
-  readonly userId: number;
-  readonly email: string;
-}
-
 const DEFINITE_REJECTION_STATUSES = new Set([400, 404, 409, 422]);
 
 /**
@@ -93,7 +93,10 @@ export class AdminOrderStore {
   private readonly cancelReads$ = new Subject<void>();
   private readonly cancelDetail$ = new Subject<void>();
   private readonly cancelMutations$ = new Subject<void>();
-  private lastSessionMarker: string | null = null;
+  private readonly sessionTracker = new AdminSessionTracker(this.authStore, {
+    requireValidToken: false,
+    normalizeEmail: false,
+  });
 
   private readonly _listStatus = signal<AdminOrderListStatus>('idle');
   private readonly _listError = signal<string | null>(null);
@@ -149,24 +152,21 @@ export class AdminOrderStore {
 
   constructor() {
     effect(() => {
-      const epoch = this.authStore.sessionEpoch();
-      const authenticated = this.authStore.isAuthenticated();
-      const isAdmin = this.authStore.isAdmin();
-      const userId = this.authStore.user()?.userId ?? 0;
-      const email = this.authStore.user()?.email ?? '';
-      const marker = `${epoch}:${authenticated ? 1 : 0}:${isAdmin ? 1 : 0}:${userId}:${email}`;
+      this.authStore.sessionEpoch();
+      this.authStore.isAuthenticated();
+      this.authStore.isAdmin();
+      this.authStore.user();
 
       untracked(() => {
-        if (this.lastSessionMarker !== null && this.lastSessionMarker !== marker) {
-          this.resetAllState();
-        } else if (!authenticated || !isAdmin) {
-          this.resetAllState();
-        }
-        this.lastSessionMarker = marker;
+        this.sessionTracker.syncBoundary({
+          onUnauthorized: () => this.resetAllState(),
+          onSessionChanged: () => this.resetAllState(),
+        });
       });
     });
 
     this.destroyRef.onDestroy(() => {
+      this.sessionTracker.markDestroyed();
       this.cancelReads$.next();
       this.cancelReads$.complete();
       this.cancelDetail$.next();
@@ -774,10 +774,7 @@ export class AdminOrderStore {
   private isAuthFailure(
     res: { readonly ok: true } | { readonly ok: false; readonly err: unknown },
   ): boolean {
-    if (res.ok || !(res.err instanceof ApiError)) {
-      return false;
-    }
-    return res.err.status === 401 || res.err.status === 403;
+    return !res.ok && isAuthFailureError(res.err);
   }
 
   private handleUnauthorizedFailure(): void {
@@ -817,37 +814,14 @@ export class AdminOrderStore {
   }
 
   private captureAdminSession(): CapturedAdminSession | null {
-    if (!this.authStore.isAuthenticated() || !this.authStore.isAdmin()) {
-      return null;
-    }
-    const user = this.authStore.user();
-    if (!user || !Number.isSafeInteger(user.userId) || user.userId < 1) {
-      return null;
-    }
-    return {
-      epoch: this.authStore.sessionEpoch(),
-      userId: user.userId,
-      email: user.email,
-    };
+    return this.sessionTracker.captureAuthorizedSession();
   }
 
   private isSameAdminSession(captured: CapturedAdminSession): boolean {
-    const current = this.captureAdminSession();
-    return (
-      current !== null &&
-      current.epoch === captured.epoch &&
-      current.userId === captured.userId &&
-      current.email === captured.email
-    );
+    return this.sessionTracker.isSessionCurrent(captured);
   }
 
   private formatError(err: unknown, fallback: string): string {
-    if (err instanceof ApiError) {
-      return err.message || fallback;
-    }
-    if (err instanceof Error && err.message.trim().length > 0) {
-      return err.message;
-    }
-    return fallback;
+    return extractAdminErrorMessage(err, fallback);
   }
 }

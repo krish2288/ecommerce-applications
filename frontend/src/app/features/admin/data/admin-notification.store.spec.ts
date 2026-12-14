@@ -196,6 +196,105 @@ describe('AdminNotificationStore', () => {
     expect(store.retryFeedback()?.kind).toBe('ambiguous');
   });
 
+  it('skips redundant size=1 summary HTTP calls on pagination/size turns while refreshing on filter changes and explicit refresh', () => {
+    const { store, getAdminNotifications } = setup();
+    const row = makeNotification({ id: 77, deliveryStatus: 'SENT' });
+
+    getAdminNotifications.mockImplementation((q: { deliveryStatus?: string | null; type?: string | null; size?: number }) => {
+      if (q.size === 1 && q.deliveryStatus === 'FAILED') {
+        return of(makePage([], 3, 3, 0, 1));
+      }
+      if (q.size === 1 && !q.deliveryStatus) {
+        return of(makePage([], 45, 45, 0, 1));
+      }
+      if (q.deliveryStatus === 'FAILED' && !q.type) {
+        return of(makePage([makeNotification({ id: 78, deliveryStatus: 'FAILED' })], 3, 1, 0, q.size ?? 20));
+      }
+      if (q.type === 'ORDER_SHIPPED') {
+        return of(makePage([row], 12, 2, 0, q.size ?? 10));
+      }
+      return of(makePage([row], 45, 3, 0, q.size ?? 20));
+    });
+
+    // 1. Initial unfiltered load: 1 main call + 1 FAILED summary count = 2 HTTP calls
+    store.loadNotifications(createDefaultAdminNotificationQuery());
+    expect(getAdminNotifications).toHaveBeenCalledTimes(2);
+    expect(store.summaryCounts()).toEqual({
+      totalNotifications: 45,
+      failedDeliveries: 3,
+      status: 'loaded',
+      error: null,
+    });
+
+    // 2. Pure pagination turn within same filter scope: 1 main call ONLY (skips summary GETs)
+    store.loadNotifications({ page: 1, size: 20, type: null, deliveryStatus: null });
+    expect(getAdminNotifications).toHaveBeenCalledTimes(3);
+
+    // 3. Pure page-size change within same filter scope: 1 main call ONLY
+    store.loadNotifications({ page: 0, size: 10, type: null, deliveryStatus: null });
+    expect(getAdminNotifications).toHaveBeenCalledTimes(4);
+
+    // 4. Filter change -> refreshes summary alongside main call (type filter triggers main + total + failed = 3 calls)
+    store.loadNotifications({ page: 0, size: 10, type: 'ORDER_SHIPPED', deliveryStatus: null });
+    expect(getAdminNotifications).toHaveBeenCalledTimes(7);
+
+    // 5. Explicit manual refresh within same filter scope forces summary refresh too
+    store.loadNotifications(
+      { page: 0, size: 10, type: 'ORDER_SHIPPED', deliveryStatus: null },
+      { refreshSummary: true },
+    );
+    expect(getAdminNotifications).toHaveBeenCalledTimes(10);
+  });
+
+  it('drops stale summary responses across refreshSummaryOnly and session transitions', () => {
+    const { store, epochSignal, getAdminNotifications } = setup();
+    const firstSummary$ = new Subject<PageResponse<NotificationDto> | null>();
+    const secondSummary$ = new Subject<PageResponse<NotificationDto> | null>();
+    const row = makeNotification({ id: 88, deliveryStatus: 'SENT' });
+
+    getAdminNotifications.mockImplementation((q: { size?: number; deliveryStatus?: string | null }) => {
+      if (q.size === 1 && q.deliveryStatus === 'FAILED') {
+        return firstSummary$.asObservable();
+      }
+      return of(makePage([row], 10, 1, 0, 20));
+    });
+
+    store.loadNotifications(createDefaultAdminNotificationQuery());
+    expect(store.listStatus()).toBe('loading');
+    expect(store.summaryCounts().status).toBe('loading');
+
+    // Trigger explicit refresh before first summary resolves
+    getAdminNotifications.mockImplementation((q: { size?: number; deliveryStatus?: string | null }) => {
+      if (q.size === 1 && q.deliveryStatus === 'FAILED') {
+        return secondSummary$.asObservable();
+      }
+      return of(makePage([row], 12, 1, 0, 20));
+    });
+    store.loadNotifications(createDefaultAdminNotificationQuery(), { refreshSummary: true });
+
+    // First (stale) summary emits an old count -> must be ignored
+    firstSummary$.next(makePage([], 99, 99, 0, 1));
+    firstSummary$.complete();
+    expect(store.summaryCounts().failedDeliveries).toBeNull();
+
+    // Second (current) summary emits authoritative count
+    secondSummary$.next(makePage([], 2, 2, 0, 1));
+    secondSummary$.complete();
+    expect(store.summaryCounts()).toEqual({
+      totalNotifications: 12,
+      failedDeliveries: 2,
+      status: 'loaded',
+      error: null,
+    });
+
+    // Session epoch change clears counts immediately and bumps summary sequence
+    TestBed.flushEffects();
+    epochSignal.set(1);
+    TestBed.flushEffects();
+    expect(store.summaryCounts().status).toBe('idle');
+    expect(store.summaryCounts().totalNotifications).toBeNull();
+  });
+
   it('clears all admin state immediately on session switch or authorization failure and drops stale responses', () => {
     const { store, userSignal, epochSignal, getAdminNotifications } = setup();
     const pendingList = new Subject<PageResponse<NotificationDto> | null>();

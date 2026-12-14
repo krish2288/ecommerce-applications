@@ -18,6 +18,11 @@ import {
 import { CategoryDto } from '../../catalog/data/category.model';
 import { ProductDto } from '../../catalog/data/product.model';
 import {
+  AdminSessionTracker,
+  extractAdminErrorMessage,
+  isAuthFailureError,
+} from './admin-session.utils';
+import {
   AdminProductAmbiguousState,
   AdminProductConflictState,
   AdminProductDrawerMode,
@@ -78,12 +83,12 @@ export class AdminProductStore {
   private readonly _ambiguousOutcome = signal<AdminProductAmbiguousState | null>(null);
   private readonly _reconciling = signal(false);
 
+  private readonly sessionTracker = new AdminSessionTracker(this.authStore, {
+    requireValidToken: true,
+    normalizeEmail: true,
+  });
   private readRevision = 0;
   private mutationRevision = 0;
-  private lastEpoch: number | null = this.authStore.sessionEpoch();
-  private lastUserId: number | null = this.authStore.user()?.userId ?? null;
-  private lastEmail: string | null = this.authStore.user()?.email?.trim().toLowerCase() ?? null;
-  private destroyed = false;
 
   readonly query = this._query.asReadonly();
   readonly listStatus = this._listStatus.asReadonly();
@@ -115,26 +120,18 @@ export class AdminProductStore {
 
   constructor() {
     effect(() => {
-      const authenticated = this.authStore.isAuthenticated();
-      const isAdmin = this.authStore.isAdmin();
-      const epoch = this.authStore.sessionEpoch();
-      const userId = this.authStore.user()?.userId ?? null;
+      this.authStore.isAuthenticated();
+      this.authStore.isAdmin();
+      this.authStore.sessionEpoch();
+      this.authStore.user();
 
       untracked(() => {
-        if (!authenticated || !isAdmin || userId === null) {
-          this.resetSessionState('unauthorized');
-          return;
-        }
-        if (this.lastEpoch !== epoch || this.lastUserId !== userId) {
-          this.resetSessionState('idle');
-          this.lastEpoch = epoch;
-          this.lastUserId = userId;
-        }
+        this.syncSessionBoundary();
       });
     });
 
     this.destroyRef.onDestroy(() => {
-      this.destroyed = true;
+      this.sessionTracker.markDestroyed();
       this.cancelReads$.next();
       this.cancelReads$.complete();
       this.cancelMutations$.next();
@@ -986,45 +983,29 @@ export class AdminProductStore {
   }
 
   private verifyDispatchIdentity(epoch: number, userId: number, email: string): boolean {
-    const current = this.authStore.user();
-    return (
-      this.isAuthorizedAdminSession() &&
-      this.authStore.sessionEpoch() === epoch &&
-      current?.userId === userId &&
-      (current?.email?.trim().toLowerCase() ?? null) === email
-    );
+    return this.sessionTracker.isSessionCurrent({ epoch, userId, email });
   }
 
   private isAuthFailure(err: unknown): boolean {
-    return err instanceof ApiError && (err.status === 401 || err.status === 403);
+    return isAuthFailureError(err);
   }
 
   private extractErrorMessage(err: unknown): string {
-    if (err instanceof ApiError) {
-      return err.message;
-    }
-    if (err instanceof Error && err.message) {
-      return err.message;
-    }
-    return 'Unable to reach Catalog Service right now.';
+    return extractAdminErrorMessage(err, 'Unable to reach Catalog Service right now.');
   }
 
   private isAuthorizedAdminSession(): boolean {
-    return (
-      this.authStore.isAuthenticated() &&
-      this.authStore.isAdmin() &&
-      this.authStore.getValidToken() !== null
-    );
+    return this.sessionTracker.isAuthorizedAdmin();
   }
 
   private isStaleSession(epoch: number, userId: number, email?: string | null): boolean {
-    const currentEmail = this.authStore.user()?.email?.trim().toLowerCase() ?? null;
+    const captured = this.sessionTracker.captureAuthorizedSession();
     return (
-      this.destroyed ||
-      !this.isAuthorizedAdminSession() ||
-      this.authStore.sessionEpoch() !== epoch ||
-      this.authStore.user()?.userId !== userId ||
-      (email !== undefined && currentEmail !== email)
+      this.sessionTracker.isDestroyed ||
+      captured === null ||
+      captured.epoch !== epoch ||
+      captured.userId !== userId ||
+      (email !== undefined && captured.email !== email)
     );
   }
 
@@ -1042,23 +1023,10 @@ export class AdminProductStore {
   }
 
   private syncSessionBoundary(): void {
-    const authenticated = this.authStore.isAuthenticated();
-    const isAdmin = this.authStore.isAdmin();
-    const epoch = this.authStore.sessionEpoch();
-    const user = this.authStore.user();
-    const userId = user?.userId ?? null;
-    const email = user?.email?.trim().toLowerCase() ?? null;
-
-    if (!authenticated || !isAdmin || userId === null || !email) {
-      this.resetSessionState('unauthorized');
-      return;
-    }
-    if (this.lastEpoch !== epoch || this.lastUserId !== userId || this.lastEmail !== email) {
-      this.resetSessionState('idle');
-      this.lastEpoch = epoch;
-      this.lastUserId = userId;
-      this.lastEmail = email;
-    }
+    this.sessionTracker.syncBoundary({
+      onUnauthorized: () => this.resetSessionState('unauthorized'),
+      onSessionChanged: () => this.resetSessionState('idle'),
+    });
   }
 
   private wipeUnauthorizedSession(message: string): void {

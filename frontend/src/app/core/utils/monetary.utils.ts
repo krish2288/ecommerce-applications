@@ -46,3 +46,35 @@ export function parseExactBackendCents(
   }
   return parseDecimal2ToCents(raw.toString().trim(), allowZero);
 }
+
+export function safeAddCents(a: number, b: number): number | null {
+  if (
+    !Number.isSafeInteger(a) ||
+    !Number.isSafeInteger(b) ||
+    a < 0 ||
+    b < 0 ||
+    a > Number.MAX_SAFE_INTEGER - b
+  ) {
+    return null;
+  }
+  return a + b;
+}
+
+export function hasUniqueIdAndReference<T extends { readonly id: number }>(
+  items: readonly T[],
+  getReference: (item: T) => string,
+  trimReference = false,
+): boolean {
+  const seenIds = new Set<number>();
+  const seenRefs = new Set<string>();
+  for (const item of items) {
+    const rawRef = getReference(item);
+    const ref = trimReference ? rawRef.trim() : rawRef;
+    if (seenIds.has(item.id) || seenRefs.has(ref)) {
+      return false;
+    }
+    seenIds.add(item.id);
+    seenRefs.add(ref);
+  }
+  return true;
+}

@@ -10,6 +10,7 @@ import {
 import { Observable, Subject, takeUntil } from 'rxjs';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ApiError } from '../../../core/errors/api-error.model';
+import { AdminSessionTracker } from './admin-session.utils';
 import { CatalogApiService } from '../../catalog/data/catalog-api.service';
 import { InventoryApiService } from '../../inventory/data/inventory-api.service';
 import { NotificationApiService } from '../../notifications/data/notification-api.service';
@@ -62,10 +63,11 @@ export class AdminOverviewStore {
   private readonly _lastFullRefreshAt = signal<string | null>(null);
   private readonly _lastRefreshAttemptAt = signal<string | null>(null);
 
+  private readonly sessionTracker = new AdminSessionTracker(this.authStore, {
+    requireValidToken: true,
+    normalizeEmail: true,
+  });
   private revision = 0;
-  private lastEpoch: number | null = this.authStore.sessionEpoch();
-  private lastUserId: number | null = this.authStore.user()?.userId ?? null;
-  private destroyed = false;
 
   readonly slots = this._slots.asReadonly();
   readonly lastFullRefreshAt = this._lastFullRefreshAt.asReadonly();
@@ -141,26 +143,18 @@ export class AdminOverviewStore {
 
   constructor() {
     effect(() => {
-      const authenticated = this.authStore.isAuthenticated();
-      const isAdmin = this.authStore.isAdmin();
-      const epoch = this.authStore.sessionEpoch();
-      const userId = this.authStore.user()?.userId ?? null;
+      this.authStore.isAuthenticated();
+      this.authStore.isAdmin();
+      this.authStore.sessionEpoch();
+      this.authStore.user();
 
       untracked(() => {
-        if (!authenticated || !isAdmin || userId === null) {
-          this.resetSessionState();
-          return;
-        }
-        if (this.lastEpoch !== epoch || this.lastUserId !== userId) {
-          this.resetSessionState();
-          this.lastEpoch = epoch;
-          this.lastUserId = userId;
-        }
+        this.syncSessionBoundary();
       });
     });
 
     this.destroyRef.onDestroy(() => {
-      this.destroyed = true;
+      this.sessionTracker.markDestroyed();
       this.revision += 1;
       this.cancelLoads$.next();
       this.cancelLoads$.complete();
@@ -365,37 +359,24 @@ export class AdminOverviewStore {
   }
 
   private isAuthorizedAdminSession(): boolean {
-    return (
-      this.authStore.isAuthenticated() &&
-      this.authStore.isAdmin() &&
-      this.authStore.getValidToken() !== null
-    );
+    return this.sessionTracker.isAuthorizedAdmin();
   }
 
   private isStaleRequest(epoch: number, userId: number, revision: number): boolean {
     return (
-      this.destroyed ||
+      this.sessionTracker.isDestroyed ||
       revision !== this.revision ||
-      !this.isAuthorizedAdminSession() ||
+      !this.sessionTracker.isAuthorizedAdmin() ||
       this.authStore.sessionEpoch() !== epoch ||
       this.authStore.user()?.userId !== userId
     );
   }
 
   private syncSessionBoundary(): void {
-    const authenticated = this.authStore.isAuthenticated();
-    const isAdmin = this.authStore.isAdmin();
-    const epoch = this.authStore.sessionEpoch();
-    const userId = this.authStore.user()?.userId ?? null;
-    if (!authenticated || !isAdmin || userId === null) {
-      this.resetSessionState();
-      return;
-    }
-    if (this.lastEpoch !== epoch || this.lastUserId !== userId) {
-      this.resetSessionState();
-      this.lastEpoch = epoch;
-      this.lastUserId = userId;
-    }
+    this.sessionTracker.syncBoundary({
+      onUnauthorized: () => this.resetSessionState(),
+      onSessionChanged: () => this.resetSessionState(),
+    });
   }
 
   private resetSessionState(): void {

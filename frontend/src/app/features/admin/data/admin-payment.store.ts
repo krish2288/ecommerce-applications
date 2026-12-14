@@ -73,6 +73,7 @@ import {
   AdminRefundMutationRegistry,
   UnresolvedRefundMutationRecord,
 } from './admin-refund-mutation-registry.service';
+import { AdminSessionTracker, CapturedAdminSession } from './admin-session.utils';
 
 export type AdminPaymentListStatus =
   | 'idle'
@@ -101,18 +102,6 @@ export type AdminPaymentStatsStatus =
   | 'malformed'
   | 'unauthorized';
 
-interface CapturedAdminSession {
-  readonly epoch: number;
-  readonly userId: number;
-  readonly email: string;
-}
-
-/**
- * Route-scoped read-only Signal store for `/admin/payments` and `/admin/payments/:paymentId`.
- * Separates paginated payment monitoring, aggregate statistics, single-payment inspection,
- * independent refund verification, and bounded associated-order reconciliation while enforcing
- * sessionEpoch isolation and zero browser persistence of customer financial records.
- */
 export interface RefundExecutionResult {
   readonly accepted: boolean;
   readonly outcome?: 'completed' | 'replayed' | 'gateway-failed' | 'pending' | 'rejected' | 'auth-error' | 'ambiguous';
@@ -132,7 +121,10 @@ export class AdminPaymentStore {
   private readonly cancelReads$ = new Subject<void>();
   private readonly cancelDetail$ = new Subject<void>();
   private readonly cancelMutations$ = new Subject<void>();
-  private lastSessionMarker = '';
+  private readonly sessionTracker = new AdminSessionTracker(this.authStore, {
+    requireValidToken: false,
+    normalizeEmail: false,
+  });
   private lastQuery: AdminPaymentQuery | null = null;
   private listRevision = 0;
   private statsRevision = 0;
@@ -298,22 +290,22 @@ export class AdminPaymentStore {
   );
 
   constructor() {
-    this.lastSessionMarker = this.computeSessionMarker();
     effect(() => {
-      const marker = this.computeSessionMarker();
-      const authenticated = this.authStore.isAuthenticated();
-      const isAdmin = this.authStore.isAdmin();
-      const userId = this.authStore.user()?.userId ?? 0;
+      this.authStore.sessionEpoch();
+      this.authStore.isAuthenticated();
+      this.authStore.isAdmin();
+      this.authStore.user();
 
       untracked(() => {
-        if (this.lastSessionMarker !== marker || !authenticated || !isAdmin || userId < 1) {
-          this.resetAllState();
-        }
-        this.lastSessionMarker = marker;
+        this.sessionTracker.syncBoundary({
+          onUnauthorized: () => this.resetAllState(),
+          onSessionChanged: () => this.resetAllState(),
+        });
       });
     });
 
     this.destroyRef.onDestroy(() => {
+      this.sessionTracker.markDestroyed();
       this.cancelInFlightReads();
       this.cancelReads$.complete();
       this.cancelDetail$.complete();
@@ -1316,42 +1308,12 @@ export class AdminPaymentStore {
     this._payments.set(copy);
   }
 
-  private computeSessionMarker(): string {
-    const epoch = this.authStore.sessionEpoch();
-    const authenticated = this.authStore.isAuthenticated();
-    const isAdmin = this.authStore.isAdmin();
-    const userId = this.authStore.user()?.userId ?? 0;
-    const email = this.authStore.user()?.email ?? '';
-    return `${epoch}:${authenticated ? 1 : 0}:${isAdmin ? 1 : 0}:${userId}:${email}`;
-  }
-
   private captureAuthorizedSession(): CapturedAdminSession | null {
-    const user = this.authStore.user();
-    if (
-      !this.authStore.isAuthenticated() ||
-      !this.authStore.isAdmin() ||
-      !user ||
-      !Number.isSafeInteger(user.userId) ||
-      user.userId < 1
-    ) {
-      return null;
-    }
-    return {
-      epoch: this.authStore.sessionEpoch(),
-      userId: user.userId,
-      email: user.email,
-    };
+    return this.sessionTracker.captureAuthorizedSession();
   }
 
   private isSessionCurrent(session: CapturedAdminSession): boolean {
-    const user = this.authStore.user();
-    return (
-      this.authStore.isAuthenticated() &&
-      this.authStore.isAdmin() &&
-      this.authStore.sessionEpoch() === session.epoch &&
-      user?.userId === session.userId &&
-      user?.email === session.email
-    );
+    return this.sessionTracker.isSessionCurrent(session);
   }
 
   private isStaleListOutcome(session: CapturedAdminSession, reqListRev: number): boolean {

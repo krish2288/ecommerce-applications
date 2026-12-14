@@ -1,6 +1,13 @@
 import { computed, DestroyRef, effect, inject, Injectable, signal, untracked } from '@angular/core';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { SafeStorage } from '../../../core/utils/safe-storage';
+import {
+  hasExactAllowedKeys,
+  isPositiveSafeInt,
+  ParsedRegistryEnvelope,
+  readVersionedRegistryEnvelope,
+  writeVersionedRegistryEnvelope,
+} from './admin-mutation-storage.utils';
 import { MAX_JAVA_INVENTORY_INT } from '../../inventory/data/inventory-api.service';
 import { InventoryDto, InventoryStockStatus } from '../../inventory/data/inventory.model';
 
@@ -22,11 +29,6 @@ export interface PersistedUnresolvedReplenishmentEntry {
   readonly requestedQuantity: number;
   readonly state: PersistedReplenishmentState;
   readonly updatedAtEpochMs: number;
-}
-
-interface PersistedRegistryEnvelope {
-  readonly version: 1;
-  readonly entries: readonly PersistedUnresolvedReplenishmentEntry[];
 }
 
 export interface UnresolvedAddStockRecord {
@@ -63,7 +65,6 @@ const VALID_PERSISTED_STATES = new Set<PersistedReplenishmentState>([
   'uncertain-refreshed',
 ]);
 
-const ALLOWED_ENVELOPE_KEYS = new Set(['version', 'entries']);
 const ALLOWED_ENTRY_KEYS = new Set([
   'version',
   'userId',
@@ -72,18 +73,6 @@ const ALLOWED_ENTRY_KEYS = new Set([
   'state',
   'updatedAtEpochMs',
 ]);
-
-function isPositiveSafeInt(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
-}
-
-function hasExactAllowedKeys(obj: Record<string, unknown>, allowed: ReadonlySet<string>): boolean {
-  const keys = Object.keys(obj);
-  if (keys.length !== allowed.size) {
-    return false;
-  }
-  return keys.every((key) => allowed.has(key));
-}
 
 function isValidPersistedEntry(value: unknown): value is PersistedUnresolvedReplenishmentEntry {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -106,11 +95,6 @@ function isValidPersistedEntry(value: unknown): value is PersistedUnresolvedRepl
     Number.isFinite(candidate.updatedAtEpochMs) &&
     candidate.updatedAtEpochMs > 0
   );
-}
-
-interface ParsedRegistry {
-  readonly entries: readonly PersistedUnresolvedReplenishmentEntry[];
-  readonly corrupted: boolean;
 }
 
 function buildDefaultUnresolvedMessage(
@@ -665,65 +649,24 @@ export class AdminInventoryMutationRegistry {
     this._unresolvedAddStock.set(next);
   }
 
-  private readStorageRegistry(): ParsedRegistry {
-    const raw = this.storage.getItem(ADMIN_INVENTORY_UNRESOLVED_STORAGE_KEY);
-    if (!raw) {
-      return { entries: [], corrupted: false };
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return { entries: [], corrupted: true };
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { entries: [], corrupted: true };
-    }
-    const obj = parsed as Record<string, unknown>;
-    if (!hasExactAllowedKeys(obj, ALLOWED_ENVELOPE_KEYS)) {
-      return { entries: [], corrupted: true };
-    }
-    const envelope = parsed as Partial<PersistedRegistryEnvelope>;
-    if (
-      envelope.version !== 1 ||
-      !Array.isArray(envelope.entries) ||
-      envelope.entries.length > ADMIN_INVENTORY_UNRESOLVED_MAX_ENTRIES
-    ) {
-      return { entries: [], corrupted: true };
-    }
-
-    const seenKeys = new Set<string>();
-    const validEntries: PersistedUnresolvedReplenishmentEntry[] = [];
-    for (const item of envelope.entries) {
-      if (!isValidPersistedEntry(item)) {
-        return { entries: [], corrupted: true };
-      }
-      const dedupKey = `${item.userId}:${item.productId}`;
-      if (seenKeys.has(dedupKey)) {
-        return { entries: [], corrupted: true };
-      }
-      seenKeys.add(dedupKey);
-      validEntries.push(item);
-    }
-    return { entries: validEntries, corrupted: false };
+  private readStorageRegistry(): ParsedRegistryEnvelope<PersistedUnresolvedReplenishmentEntry> {
+    return readVersionedRegistryEnvelope(
+      this.storage,
+      ADMIN_INVENTORY_UNRESOLVED_STORAGE_KEY,
+      ADMIN_INVENTORY_UNRESOLVED_MAX_ENTRIES,
+      isValidPersistedEntry,
+      (item) => `${item.userId}:${item.productId}`,
+    );
   }
 
   private writeStorageRegistry(entries: readonly PersistedUnresolvedReplenishmentEntry[]): boolean {
-    if (entries.length > ADMIN_INVENTORY_UNRESOLVED_MAX_ENTRIES) {
-      return false;
-    }
-    if (entries.length === 0) {
-      return this.storage.removeItem(ADMIN_INVENTORY_UNRESOLVED_STORAGE_KEY);
-    }
-    try {
-      const envelope: PersistedRegistryEnvelope = {
-        version: 1,
-        entries,
-      };
-      return this.storage.setItem(ADMIN_INVENTORY_UNRESOLVED_STORAGE_KEY, JSON.stringify(envelope));
-    } catch {
-      return false;
-    }
+    return writeVersionedRegistryEnvelope(
+      this.storage,
+      ADMIN_INVENTORY_UNRESOLVED_STORAGE_KEY,
+      entries,
+      ADMIN_INVENTORY_UNRESOLVED_MAX_ENTRIES,
+      true,
+    );
   }
 
   private getAuthorizedAdminUserId(): number | null {

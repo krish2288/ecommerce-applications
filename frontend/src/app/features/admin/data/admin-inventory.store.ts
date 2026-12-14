@@ -41,6 +41,13 @@ import {
   UnresolvedAddStockRecord,
 } from './admin-inventory-mutation-registry.service';
 import {
+  AdminSessionTracker,
+  CapturedAdminSession,
+  extractAdminErrorMessage,
+  isAuthFailureError,
+  isUncertainApiError,
+} from './admin-session.utils';
+import {
   buildInventoryRows,
   calculateExpectedAvailableStock,
   computeInventorySummary,
@@ -63,12 +70,6 @@ export type AdminCatalogEnrichmentStatus = 'idle' | 'loading' | 'loaded' | 'part
 const CATALOG_ENRICHMENT_PAGE_SIZE = 100;
 const MAX_CATALOG_ENRICHMENT_PAGES = 5;
 const DEFINITE_REJECTION_STATUSES = new Set([400, 404, 409, 422]);
-
-interface CapturedAdminSession {
-  readonly epoch: number;
-  readonly userId: number;
-  readonly email: string;
-}
 
 /**
  * Route-scoped Signal store for `/admin/inventory` managing authoritative inventory reads,
@@ -117,16 +118,16 @@ export class AdminInventoryStore {
   private readonly _reconciling = signal(false);
   private readonly _verifyingPersistedUnresolved = signal(false);
 
+  private readonly sessionTracker = new AdminSessionTracker(this.authStore, {
+    requireValidToken: true,
+    normalizeEmail: true,
+  });
   private readRevision = 0;
   private eligibilityRevision = 0;
   private searchRevision = 0;
   private mutationRevision = 0;
   private activeInFlightAddStock: { readonly userId: number; readonly productId: number } | null =
     null;
-  private lastEpoch: number | null = this.authStore.sessionEpoch();
-  private lastUserId: number | null = this.authStore.user()?.userId ?? null;
-  private lastEmail: string | null = this.authStore.user()?.email?.trim().toLowerCase() ?? null;
-  private destroyed = false;
 
   readonly listStatus = this._listStatus.asReadonly();
   readonly listError = this._listError.asReadonly();
@@ -206,29 +207,18 @@ export class AdminInventoryStore {
 
   constructor() {
     effect(() => {
-      const authenticated = this.authStore.isAuthenticated();
-      const isAdmin = this.authStore.isAdmin();
-      const epoch = this.authStore.sessionEpoch();
-      const user = this.authStore.user();
-      const userId = user?.userId ?? null;
-      const email = user?.email?.trim().toLowerCase() ?? null;
+      this.authStore.isAuthenticated();
+      this.authStore.isAdmin();
+      this.authStore.sessionEpoch();
+      this.authStore.user();
 
       untracked(() => {
-        if (!authenticated || !isAdmin || userId === null || !email) {
-          this.resetSessionState('unauthorized');
-          return;
-        }
-        if (this.lastEpoch !== epoch || this.lastUserId !== userId || this.lastEmail !== email) {
-          this.resetSessionState('idle');
-          this.lastEpoch = epoch;
-          this.lastUserId = userId;
-          this.lastEmail = email;
-        }
+        this.syncSessionBoundary();
       });
     });
 
     this.destroyRef.onDestroy(() => {
-      this.destroyed = true;
+      this.sessionTracker.markDestroyed();
       if (this.activeInFlightAddStock) {
         this.registry.markInFlightAborted(
           this.activeInFlightAddStock.userId,
@@ -346,7 +336,7 @@ export class AdminInventoryStore {
 
   openProvisionDrawer(): void {
     this.syncSessionBoundary();
-    if (!this.isAuthorizedAdminSession()) {
+    if (!this.sessionTracker.isAuthorizedAdmin()) {
       this.wipeUnauthorizedSession('Administrator authorization is required.');
       return;
     }
@@ -403,7 +393,7 @@ export class AdminInventoryStore {
       .pipe(takeUntil(this.cancelReads$))
       .subscribe({
         next: (fresh) => {
-          if (this.isStaleSession(session) || this.destroyed) {
+          if (this.isStaleSession(session) || this.sessionTracker.isDestroyed) {
             return;
           }
           const validated = validateInventoryDto(fresh);
@@ -438,7 +428,7 @@ export class AdminInventoryStore {
           void reqRev;
         },
         error: (err: unknown) => {
-          if (this.isStaleSession(session) || this.destroyed) {
+          if (this.isStaleSession(session) || this.sessionTracker.isDestroyed) {
             return;
           }
           this._loadingTarget.set(false);
@@ -1240,63 +1230,30 @@ export class AdminInventoryStore {
   }
 
   private syncSessionBoundary(): void {
-    const epoch = this.authStore.sessionEpoch();
-    const user = this.authStore.user();
-    const userId = user?.userId ?? null;
-    const email = user?.email?.trim().toLowerCase() ?? null;
-    if (this.lastEpoch !== epoch || this.lastUserId !== userId || this.lastEmail !== email) {
-      this.resetSessionState('idle');
-      this.lastEpoch = epoch;
-      this.lastUserId = userId;
-      this.lastEmail = email;
-    }
-  }
-
-  private isAuthorizedAdminSession(): boolean {
-    return (
-      this.authStore.isAuthenticated() &&
-      this.authStore.isAdmin() &&
-      this.authStore.user() !== null &&
-      this.authStore.getValidToken() !== null
-    );
+    this.sessionTracker.syncBoundary({
+      onUnauthorized: () => this.resetSessionState('unauthorized'),
+      onSessionChanged: () => this.resetSessionState('idle'),
+    });
   }
 
   private captureAuthorizedSession(): CapturedAdminSession | null {
-    if (!this.isAuthorizedAdminSession()) {
-      return null;
-    }
-    const user = this.authStore.user();
-    const email = user?.email?.trim().toLowerCase() ?? null;
-    if (!user || !email) {
-      return null;
-    }
-    return {
-      epoch: this.authStore.sessionEpoch(),
-      userId: user.userId,
-      email,
-    };
+    return this.sessionTracker.captureAuthorizedSession();
   }
 
   private verifyDispatchIdentity(session: CapturedAdminSession): boolean {
-    return !this.isStaleSession(session) && !this.destroyed;
+    return this.sessionTracker.isSessionCurrent(session);
   }
 
   private isStaleSession(session: CapturedAdminSession): boolean {
-    const currentEmail = this.authStore.user()?.email?.trim().toLowerCase() ?? null;
-    return (
-      !this.isAuthorizedAdminSession() ||
-      this.authStore.sessionEpoch() !== session.epoch ||
-      this.authStore.user()?.userId !== session.userId ||
-      currentEmail !== session.email
-    );
+    return this.sessionTracker.isStaleSession(session);
   }
 
   private isStaleRead(session: CapturedAdminSession, rev: number): boolean {
-    return this.destroyed || rev !== this.readRevision || this.isStaleSession(session);
+    return this.sessionTracker.isDestroyed || rev !== this.readRevision || this.isStaleSession(session);
   }
 
   private isStaleMutation(session: CapturedAdminSession, rev: number): boolean {
-    return this.destroyed || rev !== this.mutationRevision || this.isStaleSession(session);
+    return this.sessionTracker.isDestroyed || rev !== this.mutationRevision || this.isStaleSession(session);
   }
 
   private wipeUnauthorizedSession(message: string): void {
@@ -1362,29 +1319,14 @@ export class AdminInventoryStore {
   }
 
   private isAuthFailure(err: unknown): boolean {
-    return err instanceof ApiError && (err.status === 401 || err.status === 403);
+    return isAuthFailureError(err);
   }
 
   private isUncertainFailure(err: unknown): boolean {
-    if (!(err instanceof ApiError)) {
-      return true;
-    }
-    if (err.isNetworkError || err.status === 0 || err.status === 408) {
-      return true;
-    }
-    if (DEFINITE_REJECTION_STATUSES.has(err.status) || this.isAuthFailure(err)) {
-      return false;
-    }
-    return err.status >= 500 || err.kind === 'NETWORK' || err.kind === 'GATEWAY' || err.kind === 'SERVER';
+    return isUncertainApiError(err, DEFINITE_REJECTION_STATUSES);
   }
 
   private extractErrorMessage(err: unknown): string {
-    if (err instanceof ApiError) {
-      return err.message;
-    }
-    if (err instanceof Error && err.message.trim().length > 0) {
-      return err.message;
-    }
-    return 'Unable to reach Inventory Service right now.';
+    return extractAdminErrorMessage(err, 'Unable to reach Inventory Service right now.');
   }
 }

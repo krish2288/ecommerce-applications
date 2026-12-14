@@ -1,6 +1,15 @@
 import { computed, effect, inject, Injectable, signal, untracked } from '@angular/core';
 import { AuthStore } from '../../../core/auth/auth.store';
+import { parseExactBackendCents } from '../../../core/utils/monetary.utils';
 import { SafeStorage } from '../../../core/utils/safe-storage';
+import {
+  hasExactAllowedKeys,
+  isNonNegativeSafeInt,
+  isPositiveSafeInt,
+  ParsedRegistryEnvelope,
+  readVersionedRegistryEnvelope,
+  writeVersionedRegistryEnvelope,
+} from './admin-mutation-storage.utils';
 import {
   AdminRefundOperationLookupDto,
   isKnownPaymentRecordStatus,
@@ -35,11 +44,6 @@ export interface PersistedUnresolvedRefundMutation {
   readonly baselineRefundCount: number;
   readonly state: PersistedRefundMutationState;
   readonly updatedAtEpochMs: number;
-}
-
-interface PersistedRefundRegistryEnvelope {
-  readonly version: 1;
-  readonly entries: readonly PersistedUnresolvedRefundMutation[];
 }
 
 export interface UnresolvedRefundMutationRecord {
@@ -79,7 +83,6 @@ export interface ReconcileRefundAttemptOutcome {
 }
 
 const VALID_PERSISTED_STATES = new Set<PersistedRefundMutationState>(['in-flight', 'ambiguous']);
-const ALLOWED_ENVELOPE_KEYS = new Set(['version', 'entries']);
 const ALLOWED_ENTRY_KEYS = new Set([
   'version',
   'userId',
@@ -95,33 +98,12 @@ const ALLOWED_ENTRY_KEYS = new Set([
   'updatedAtEpochMs',
 ]);
 
-function isPositiveSafeInt(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
-}
-
-function isNonNegativeSafeInt(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-function hasExactKeys(obj: Record<string, unknown>, allowed: ReadonlySet<string>): boolean {
-  const keys = Object.keys(obj);
-  return keys.length === allowed.size && keys.every((k) => allowed.has(k));
-}
-
-function toCents(amount: unknown): number | null {
-  if (typeof amount !== 'number' || !Number.isFinite(amount)) {
-    return null;
-  }
-  const cents = Math.round(amount * 100);
-  return Number.isSafeInteger(cents) ? cents : null;
-}
-
 function isValidEntry(value: unknown): value is PersistedUnresolvedRefundMutation {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return false;
   }
   const obj = value as Record<string, unknown>;
-  if (!hasExactKeys(obj, ALLOWED_ENTRY_KEYS)) {
+  if (!hasExactAllowedKeys(obj, ALLOWED_ENTRY_KEYS)) {
     return false;
   }
   const c = value as Partial<PersistedUnresolvedRefundMutation>;
@@ -416,7 +398,9 @@ export class AdminRefundMutationRegistry {
     }
 
     const opRefund = operationLookup.refund;
-    const opAmountCents = opRefund ? toCents(opRefund.amount) : null;
+    const opAmountCents = opRefund
+      ? parseExactBackendCents(opRefund.amount, { allowZero: false })
+      : null;
     if (
       !opRefund ||
       opRefund.paymentId !== payment.id ||
@@ -447,7 +431,7 @@ export class AdminRefundMutationRegistry {
           r.id === opRefund.id &&
           r.refundReference === opRefund.refundReference &&
           r.status === 'COMPLETED' &&
-          toCents(r.amount) === record.amountCents,
+          parseExactBackendCents(r.amount, { allowZero: false }) === record.amountCents,
       );
       if (
         !ledgerMatch ||
@@ -508,46 +492,22 @@ export class AdminRefundMutationRegistry {
     );
   }
 
-  private readEnvelope():
-    | { readonly corrupted: true }
-    | { readonly corrupted: false; readonly entries: readonly PersistedUnresolvedRefundMutation[] } {
-    const raw = this.storage.getItem(ADMIN_REFUND_UNRESOLVED_STORAGE_KEY);
-    if (raw === null) {
-      return { corrupted: false, entries: [] };
-    }
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return { corrupted: true };
-      }
-      const env = parsed as Record<string, unknown>;
-      if (!hasExactKeys(env, ALLOWED_ENVELOPE_KEYS)) {
-        return { corrupted: true };
-      }
-      const typed = parsed as Partial<PersistedRefundRegistryEnvelope>;
-      if (typed.version !== 1 || !Array.isArray(typed.entries)) {
-        return { corrupted: true };
-      }
-      if (typed.entries.length > ADMIN_REFUND_UNRESOLVED_MAX_ENTRIES) {
-        return { corrupted: true };
-      }
-      if (!typed.entries.every((e) => isValidEntry(e))) {
-        return { corrupted: true };
-      }
-      return { corrupted: false, entries: typed.entries };
-    } catch {
-      return { corrupted: true };
-    }
+  private readEnvelope(): ParsedRegistryEnvelope<PersistedUnresolvedRefundMutation> {
+    return readVersionedRegistryEnvelope(
+      this.storage,
+      ADMIN_REFUND_UNRESOLVED_STORAGE_KEY,
+      ADMIN_REFUND_UNRESOLVED_MAX_ENTRIES,
+      isValidEntry,
+    );
   }
 
   private writeEnvelope(entries: readonly PersistedUnresolvedRefundMutation[]): boolean {
-    if (entries.length === 0) {
-      return this.storage.removeItem(ADMIN_REFUND_UNRESOLVED_STORAGE_KEY);
-    }
-    const payload: PersistedRefundRegistryEnvelope = { version: 1, entries };
-    return this.storage.setItem(
+    return writeVersionedRegistryEnvelope(
+      this.storage,
       ADMIN_REFUND_UNRESOLVED_STORAGE_KEY,
-      JSON.stringify(payload),
+      entries,
+      ADMIN_REFUND_UNRESOLVED_MAX_ENTRIES,
+      true,
     );
   }
 

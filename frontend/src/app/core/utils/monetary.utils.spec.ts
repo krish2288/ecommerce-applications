@@ -1,4 +1,9 @@
-import { parseDecimal2ToCents, parseExactBackendCents } from './monetary.utils';
+import {
+  hasUniqueIdAndReference,
+  parseDecimal2ToCents,
+  parseExactBackendCents,
+  safeAddCents,
+} from './monetary.utils';
 
 describe('monetary.utils', () => {
   it('parses exact 2-decimal backend amounts without silent rounding', () => {
@@ -18,5 +23,29 @@ describe('monetary.utils', () => {
     expect(parseExactBackendCents('10.00' as unknown)).toBeNull();
     expect(parseExactBackendCents(1e25)).toBeNull();
     expect(parseDecimal2ToCents('12.345', true)).toBeNull();
+  });
+
+  it('adds non-negative safe cent integers without overflow and validates unique id/reference pairs', () => {
+    expect(safeAddCents(1999, 501)).toBe(2500);
+    expect(safeAddCents(0, 0)).toBe(0);
+    expect(safeAddCents(-1, 10)).toBeNull();
+    expect(safeAddCents(10, 0.5)).toBeNull();
+    expect(safeAddCents(Number.MAX_SAFE_INTEGER, 1)).toBeNull();
+
+    const rows = [
+      { id: 1, ref: 'REF-1' },
+      { id: 2, ref: '  REF-1  ' },
+    ];
+    expect(hasUniqueIdAndReference(rows, (r) => r.ref, false)).toBe(true);
+    expect(hasUniqueIdAndReference(rows, (r) => r.ref, true)).toBe(false);
+    expect(
+      hasUniqueIdAndReference(
+        [
+          { id: 1, ref: 'A' },
+          { id: 1, ref: 'B' },
+        ],
+        (r) => r.ref,
+      ),
+    ).toBe(false);
   });
 });

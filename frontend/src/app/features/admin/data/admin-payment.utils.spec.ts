@@ -706,4 +706,59 @@ describe('admin-payment.utils', () => {
       ).eligible,
     ).toBe(false);
   });
+
+  it('preserves strict customer vs admin refund/transaction validation parity across trimmed whitespace and duplicate refs', () => {
+    const txLower = {
+      id: 9,
+      transactionReference: '  TX-TRIM-9  ',
+      gatewayTransactionId: null,
+      transactionType: 'charge',
+      attemptNumber: 1,
+      amount: 100,
+      currency: 'usd',
+      paymentMethod: 'card',
+      status: 'succeeded',
+      simulated: true,
+      failureReason: null,
+      createdAt: null,
+    };
+    const txLedger = verifyAdminTransactionLedger(makePayment({ amount: 100, refundableBalance: 100, transactions: [txLower] }));
+    expect(txLedger.status).toBe('verified');
+
+    // Duplicate trimmed refundReference rejected by computeAdminRefundTotalsBreakdown
+    const breakdownDup = computeAdminRefundTotalsBreakdown(
+      [
+        {
+          id: 1,
+          refundReference: 'RF-DUP',
+          paymentId: 101,
+          orderId: 501,
+          amount: 10,
+          currency: 'USD',
+          status: 'COMPLETED',
+          reason: 'A',
+          gatewayRefundId: null,
+          simulated: true,
+          failureReason: null,
+          createdAt: null,
+        },
+        {
+          id: 2,
+          refundReference: '  RF-DUP  ',
+          paymentId: 101,
+          orderId: 501,
+          amount: 10,
+          currency: 'USD',
+          status: 'COMPLETED',
+          reason: 'B',
+          gatewayRefundId: null,
+          simulated: true,
+          failureReason: null,
+          createdAt: null,
+        },
+      ],
+      { expectedPaymentId: 101, expectedOrderId: 501, expectedCurrency: 'USD' },
+    );
+    expect(breakdownDup.isValid).toBe(false);
+  });
 });
