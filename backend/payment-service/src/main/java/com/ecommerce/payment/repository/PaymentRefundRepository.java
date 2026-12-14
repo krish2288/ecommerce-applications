@@ -16,6 +16,10 @@ public interface PaymentRefundRepository extends JpaRepository<PaymentRefund, Lo
 
     Optional<PaymentRefund> findByPaymentIdAndIdempotencyKey(Long paymentId, String idempotencyKey);
 
+    Optional<PaymentRefund> findFirstByIdempotencyKey(String idempotencyKey);
+
+    boolean existsByPaymentIdAndStatus(Long paymentId, PaymentRefund.RefundStatus status);
+
     List<PaymentRefund> findByPaymentIdOrderByCreatedAtDesc(Long paymentId);
 
     List<PaymentRefund> findByPaymentIdInOrderByCreatedAtDesc(Collection<Long> paymentIds);

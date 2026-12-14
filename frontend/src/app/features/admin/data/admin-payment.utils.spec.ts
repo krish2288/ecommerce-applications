@@ -2,13 +2,16 @@ import {
   buildAdminPaymentMonetarySummary,
   computeAdminRefundTotalsBreakdown,
   evaluateAdminPaymentOrderLink,
+  evaluateAdminRefundEligibility,
   isStructurallyValidAdminPayment,
   parseAdminPaymentQueryParams,
+  parseExactRefundAmountInputCents,
   reconcileAdminPaymentRefunds,
   resolveAdminOperationalAttention,
   serializeAdminPaymentQueryParams,
   validateAdminPaymentPage,
   validateAdminPaymentStats,
+  validateRefundReasonInput,
   verifyAdminTransactionLedger,
 } from './admin-payment.utils';
 import {
@@ -586,5 +589,121 @@ describe('admin-payment.utils', () => {
       'Notification / Order Event Dispatch Failed',
       'Associated Order Mismatch',
     ]);
+  });
+
+  it('validates refund amounts, reasons, eligibility across all 10 statuses, and qualifies uninspected list balances', () => {
+    expect(parseExactRefundAmountInputCents('25.50')).toEqual({ ok: true, cents: 2550, amount: 25.5 });
+    expect(parseExactRefundAmountInputCents('0').ok).toBe(false);
+    expect(parseExactRefundAmountInputCents('-10').ok).toBe(false);
+    expect(parseExactRefundAmountInputCents('10.123').ok).toBe(false);
+    expect(parseExactRefundAmountInputCents('1e2').ok).toBe(false);
+    expect(validateRefundReasonInput('   ').ok).toBe(false);
+    expect(validateRefundReasonInput('Damaged packaging').ok).toBe(true);
+
+    // Uninspected COMPLETED payment list view qualifies as "Reported bal."
+    const uninspected = buildAdminPaymentMonetarySummary(makePayment(), null);
+    expect(uninspected.listBalanceLabel).toContain('Reported bal.');
+
+    const verifiedSync = {
+      status: 'verified' as const,
+      refunds: [],
+      refundAmountsVerified: true,
+      notice: null,
+    };
+    const verifiedBreakdown = computeAdminRefundTotalsBreakdown([], {
+      expectedPaymentId: 101,
+      expectedOrderId: 501,
+      expectedCurrency: 'USD',
+    });
+
+    const eligibleCompleted = evaluateAdminRefundEligibility(
+      makePayment(),
+      verifiedSync,
+      verifiedBreakdown,
+      buildAdminPaymentMonetarySummary(makePayment(), verifiedSync),
+      null,
+    );
+    expect(eligibleCompleted.eligible).toBe(true);
+    expect(eligibleCompleted.canPartialRefund).toBe(true);
+    expect(eligibleCompleted.canFullRefund).toBe(true);
+    expect(eligibleCompleted.remainingBalanceCents).toBe(21533);
+
+    // REFUND_FAILED remains eligible when verified ledger has no PENDING refund rows
+    const failedPriorPayment = makePayment({ status: 'REFUND_FAILED' });
+    const failedRefundRow: PaymentRefundDto = {
+      id: 71,
+      refundReference: 'RFND-FAIL-71',
+      paymentId: 101,
+      orderId: 501,
+      amount: 50,
+      currency: 'USD',
+      status: 'FAILED',
+      reason: 'Prior failure',
+      gatewayRefundId: 'SIM-RFND-FAIL',
+      simulated: true,
+      failureReason: 'Gateway error',
+      createdAt: '2026-12-14T11:00:00Z',
+    };
+    const failedPriorSync = reconcileAdminPaymentRefunds(failedPriorPayment, [failedRefundRow], false);
+    const failedPriorBreakdown = computeAdminRefundTotalsBreakdown([failedRefundRow], {
+      expectedPaymentId: 101,
+      expectedOrderId: 501,
+      expectedCurrency: 'USD',
+    });
+    const eligibleAfterFailed = evaluateAdminRefundEligibility(
+      failedPriorPayment,
+      failedPriorSync,
+      failedPriorBreakdown,
+      buildAdminPaymentMonetarySummary(failedPriorPayment, failedPriorSync),
+      null,
+    );
+    expect(eligibleAfterFailed.eligible).toBe(true);
+    expect(eligibleAfterFailed.hasPriorFailedRefund).toBe(true);
+
+    // Disallowed states & unverified/blocked gates fail closed
+    for (const badStatus of [
+      'INITIATED',
+      'PENDING',
+      'PROCESSING',
+      'FAILED',
+      'UNKNOWN',
+      'REFUND_PENDING',
+      'REFUNDED',
+    ] as const) {
+      const badPay = makePayment({
+        status: badStatus,
+        refundedAmount: badStatus === 'REFUNDED' ? 215.33 : 0,
+        refundableBalance: badStatus === 'REFUNDED' ? 0 : 215.33,
+      });
+      const res = evaluateAdminRefundEligibility(
+        badPay,
+        verifiedSync,
+        verifiedBreakdown,
+        buildAdminPaymentMonetarySummary(badPay, verifiedSync),
+        null,
+      );
+      expect(res.eligible).toBe(false);
+    }
+
+    expect(
+      evaluateAdminRefundEligibility(
+        makePayment(),
+        { status: 'unavailable', refunds: [], refundAmountsVerified: false, notice: 'Down' },
+        verifiedBreakdown,
+        buildAdminPaymentMonetarySummary(makePayment(), null),
+        null,
+      ).eligible,
+    ).toBe(false);
+
+    expect(
+      evaluateAdminRefundEligibility(
+        makePayment(),
+        verifiedSync,
+        verifiedBreakdown,
+        buildAdminPaymentMonetarySummary(makePayment(), verifiedSync),
+        null,
+        { unresolvedBlocked: true },
+      ).eligible,
+    ).toBe(false);
   });
 });

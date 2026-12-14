@@ -92,3 +92,21 @@ export interface AdminTransactionLedgerVerification {
   readonly count: number;
   readonly message: string | null;
 }
+
+export type AdminRefundMode = 'partial' | 'full';
+
+export interface AdminRefundEligibility {
+  readonly eligible: boolean;
+  readonly canPartialRefund: boolean;
+  readonly canFullRefund: boolean;
+  readonly remainingBalanceCents: number | null;
+  readonly originalAmountCents: number | null;
+  readonly refundedAmountCents: number | null;
+  readonly hasPriorFailedRefund: boolean;
+  readonly reason: string | null;
+}
+
+export interface AdminRefundMutationNotice {
+  readonly kind: 'success' | 'info' | 'warning' | 'error';
+  readonly message: string;
+}

@@ -1,0 +1,130 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.apr-body,
+.apr-summary,
+.apr-form,
+.apr-locked,
+.apr-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.apr-summary {
+  padding: var(--sp-3);
+  gap: var(--sp-2);
+}
+
+.apr-summary__head,
+.apr-preview__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.apr-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--fs-xs);
+
+  > div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+
+  dt { color: var(--text-secondary); }
+  dd { margin: 0; color: var(--text-primary); }
+}
+
+.apr-kv__total {
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border-subtle);
+  font-weight: var(--fw-semibold);
+
+  dt { color: var(--text-primary); }
+}
+
+.apr-locked,
+.apr-preview {
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  gap: 6px;
+  font-size: var(--fs-xs);
+}
+
+.apr-locked__label,
+.apr-preview__title {
+  font-weight: var(--fw-semibold);
+  color: var(--text-secondary);
+}
+
+.apr-locked__val {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  color: var(--text-primary);
+}
+
+.apr-locked__sub {
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.apr-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+
+  p { margin: 0; overflow-wrap: anywhere; }
+}
+
+.apr-alert--warn {
+  border: 1px solid var(--status-warning-border);
+  background: var(--status-warning-bg);
+  color: var(--status-warning);
+}
+
+.apr-alert--err {
+  border: 1px solid var(--status-error-border);
+  background: var(--status-error-bg);
+  color: var(--status-error);
+}
+
+.apr-alert--info {
+  border: 1px solid var(--status-info-border);
+  background: var(--status-info-bg);
+  color: var(--status-info);
+}
+
+.apr-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+  width: 100%;
+
+  ::ng-deep .ui-btn--md {
+    min-height: 44px;
+    width: 100%;
+  }
+
+  @include mx.respond-above('nav') {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+
+    ::ng-deep .ui-btn--md {
+      width: auto;
+    }
+  }
+}

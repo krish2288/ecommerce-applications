@@ -155,9 +155,105 @@
         <div class="apd__readonly-note" role="note">
           <app-icon name="shield" size="sm" />
           <p>
-            Read-only financial inspection (Phase 9.14.1). Refund initiation and settlement resolution remain disabled here. Payment records show the latest available financial information; some payment and refund outcomes may require further verification.
+            Simulated gateway only — refunds do not move real money, restore stock automatically, or create physical return workflows.
           </p>
         </div>
+      </section>
+    }
+
+    @if (registryCorrupted()) {
+      <div class="apd__alert apd__alert--err" role="alert">
+        <app-icon name="alert" size="sm" />
+        <div class="apd__alert-body">
+          <strong>Unreadable Refund Recovery State</strong>
+          <p>Local session recovery data could not be validated. Clearing unreadable data does not prove earlier refund operations resolved — refresh and verify the refund ledger carefully before initiating any refund.</p>
+          <app-button variant="outline" size="md" (pressed)="acknowledgeCorruptedStorageRequested.emit()">
+            Acknowledge &amp; Clear Recovery State
+          </app-button>
+        </div>
+      </div>
+    }
+
+    @if (unresolvedRefund(); as unres) {
+      <div class="apd__alert apd__alert--warn" role="alert">
+        <app-icon name="alert" size="sm" />
+        <div class="apd__alert-body">
+          <strong>Refund Outcome Requires Verification</strong>
+          <p>{{ unres.message }}</p>
+          <div class="apd__refund-actions">
+            <app-button
+              variant="primary"
+              size="md"
+              [disabled]="mutating()"
+              (pressed)="verifyUnresolvedRefundRequested.emit(current.id)"
+            >
+              Verify Refund Status
+            </app-button>
+            @if (unres.verificationStatus === 'verified-failed') {
+              <app-button
+                variant="outline"
+                size="md"
+                [disabled]="mutating()"
+                (pressed)="dismissUnresolvedRefundRequested.emit(current.id)"
+              >
+                Dismiss Failed Notice
+              </app-button>
+            }
+          </div>
+        </div>
+      </div>
+    }
+
+    @if (refundNotice(); as rNotice) {
+      <div
+        class="apd__alert"
+        [class.apd__alert--err]="rNotice.kind === 'error'"
+        [class.apd__alert--warn]="rNotice.kind === 'warning'"
+        [class.apd__alert--info]="rNotice.kind === 'info' || rNotice.kind === 'success'"
+        [attr.role]="rNotice.kind === 'error' ? 'alert' : 'status'"
+      >
+        <app-icon [name]="rNotice.kind === 'error' || rNotice.kind === 'warning' ? 'alert' : 'info'" size="sm" />
+        <div class="apd__alert-body">
+          <p>{{ rNotice.message }}</p>
+          <app-button variant="ghost" size="sm" (pressed)="dismissRefundNoticeRequested.emit()">
+            Dismiss
+          </app-button>
+        </div>
+      </div>
+    }
+
+    @if (refundEligibility(); as elig) {
+      <section class="apd__section" aria-label="Refund actions">
+        <h3 class="apd__section-title">Refund Operations</h3>
+        @if (elig.eligible) {
+          @if (elig.hasPriorFailedRefund) {
+            <p class="apd__sub">
+              Prior refund attempt failed. Review the ledger above before issuing a new attempt.
+            </p>
+          }
+          <div class="apd__refund-actions">
+            @if (elig.canPartialRefund) {
+              <app-button
+                variant="outline"
+                size="md"
+                [disabled]="mutating()"
+                (pressed)="partialRefundRequested.emit(current)"
+              >
+                Partial Refund
+              </app-button>
+            }
+            <app-button
+              variant="primary"
+              size="md"
+              [disabled]="!elig.canFullRefund || mutating()"
+              (pressed)="fullRefundRequested.emit(current)"
+            >
+              Refund Remaining Balance
+            </app-button>
+          </div>
+        } @else {
+          <p class="apd__sub">{{ elig.reason }}</p>
+        }
       </section>
     }
 

@@ -69,6 +69,8 @@ services:
     url: ${CATALOG_SERVICE_URL:http://localhost:8082}
   inventory:
     url: ${INVENTORY_SERVICE_URL:http://localhost:8083}
+  payment:
+    url: ${PAYMENT_SERVICE_URL:http://localhost:8085}
   http:
     connect-timeout-ms: 3000
     read-timeout-ms: 5000

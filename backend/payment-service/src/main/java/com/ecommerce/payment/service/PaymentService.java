@@ -19,6 +19,7 @@ import com.ecommerce.payment.repository.PaymentTransactionRepository;
 import com.ecommerce.payment.security.AuthenticatedUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.ConcurrencyFailureException;
@@ -40,6 +41,7 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -71,6 +73,7 @@ public class PaymentService {
     private final TransactionTemplate transactionTemplate;
     private final TransactionTemplate requiresNewTransactionTemplate;
     private final String defaultCurrency;
+    private final Clock clock;
 
     public PaymentService(
             PaymentRepository paymentRepository,
@@ -82,7 +85,21 @@ public class PaymentService {
             PlatformTransactionManager transactionManager,
             @Value("${payment.currency:USD}") String defaultCurrency) {
         this(paymentRepository, transactionRepository, refundRepository, orderClient,
-                paymentGateway, eventProducer, null, transactionManager, defaultCurrency);
+                paymentGateway, eventProducer, null, transactionManager, defaultCurrency, Clock.systemDefaultZone());
+    }
+
+    public PaymentService(
+            PaymentRepository paymentRepository,
+            PaymentTransactionRepository transactionRepository,
+            PaymentRefundRepository refundRepository,
+            OrderClient orderClient,
+            PaymentGateway paymentGateway,
+            PaymentEventProducer eventProducer,
+            PaymentOutboxService outboxService,
+            PlatformTransactionManager transactionManager,
+            @Value("${payment.currency:USD}") String defaultCurrency) {
+        this(paymentRepository, transactionRepository, refundRepository, orderClient,
+                paymentGateway, eventProducer, outboxService, transactionManager, defaultCurrency, Clock.systemDefaultZone());
     }
 
     @Autowired
@@ -95,7 +112,24 @@ public class PaymentService {
             PaymentEventProducer eventProducer,
             PaymentOutboxService outboxService,
             PlatformTransactionManager transactionManager,
-            @Value("${payment.currency:USD}") String defaultCurrency) {
+            @Value("${payment.currency:USD}") String defaultCurrency,
+            ObjectProvider<Clock> clockProvider) {
+        this(paymentRepository, transactionRepository, refundRepository, orderClient,
+                paymentGateway, eventProducer, outboxService, transactionManager, defaultCurrency,
+                clockProvider.getIfAvailable(Clock::systemDefaultZone));
+    }
+
+    public PaymentService(
+            PaymentRepository paymentRepository,
+            PaymentTransactionRepository transactionRepository,
+            PaymentRefundRepository refundRepository,
+            OrderClient orderClient,
+            PaymentGateway paymentGateway,
+            PaymentEventProducer eventProducer,
+            PaymentOutboxService outboxService,
+            PlatformTransactionManager transactionManager,
+            @Value("${payment.currency:USD}") String defaultCurrency,
+            Clock clock) {
         this.paymentRepository = paymentRepository;
         this.transactionRepository = transactionRepository;
         this.refundRepository = refundRepository;
@@ -107,6 +141,7 @@ public class PaymentService {
         this.requiresNewTransactionTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewTransactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.defaultCurrency = defaultCurrency != null ? defaultCurrency.trim().toUpperCase(Locale.ROOT) : "USD";
+        this.clock = clock != null ? clock : Clock.systemDefaultZone();
     }
 
     /**
@@ -278,16 +313,36 @@ public class PaymentService {
             PaymentDTO.RefundRequest request,
             String headerIdempotencyKey) {
         String idempotencyKey = resolveIdempotencyKey(headerIdempotencyKey, request.getIdempotencyKey());
-        String trimmedReason = request.getReason().trim();
-        BigDecimal requestedAmount = request.getAmount() != null
-                ? request.getAmount().setScale(2, RoundingMode.HALF_UP)
-                : null;
+        String trimmedReason = request.getReason() != null ? request.getReason().trim() : "";
+        if (trimmedReason.isEmpty()) {
+            throw new InvalidRequestException("Refund reason is required", "INVALID_REFUND_REASON");
+        }
+        BigDecimal requestedAmount = validateRefundAmount(request.getAmount());
+        validateRefundSimulatedOutcome(request.getSimulatedOutcome());
         String requestHash = computeHash(
                 paymentId + "|" + (requestedAmount != null ? requestedAmount.toPlainString() : "FULL")
                         + "|" + trimmedReason);
 
-        PreparedRefund prepared = claimRefundAttempt(
-                paymentId, requestedAmount, trimmedReason, idempotencyKey, requestHash);
+        String precheckOrderStatus = null;
+        if (orderClient != null) {
+            Optional<PaymentRefund> replayCandidate = idempotencyKey != null
+                    ? refundRepository.findByPaymentIdAndIdempotencyKey(paymentId, idempotencyKey)
+                    : Optional.empty();
+            if (replayCandidate.isEmpty()) {
+                Payment precheckPayment = paymentRepository.findById(paymentId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Payment not found with id: " + paymentId, "PAYMENT_NOT_FOUND"));
+                OrderSummaryResponse orderSummary = orderClient.getOrderSummaryInternal(precheckPayment.getOrderId());
+                if (orderSummary == null || orderSummary.getOrderStatus() == null) {
+                    throw new ServiceUnavailableException(
+                            "Order service returned an incomplete order state for refund coordination",
+                            "ORDER_SERVICE_UNAVAILABLE");
+                }
+                precheckOrderStatus = orderSummary.getOrderStatus().trim().toUpperCase(Locale.ROOT);
+            }
+        }
+
+        PreparedRefund prepared = claimRefundAttemptWithRetry(
+                paymentId, requestedAmount, trimmedReason, idempotencyKey, requestHash, precheckOrderStatus);
         if (prepared.replayDto() != null) {
             return new RefundOutcome(prepared.replayDto(), true);
         }
@@ -302,7 +357,7 @@ public class PaymentService {
                     prepared.currency(),
                     trimmedReason,
                     request.getSimulatedOutcome()));
-        } catch (RuntimeException ex) {
+        } catch (InvalidRequestException ex) {
             finalizeRefundOutcome(
                     paymentId,
                     prepared.refundId(),
@@ -313,10 +368,14 @@ public class PaymentService {
                             ex.getMessage(),
                             paymentGateway.isSimulated(),
                             paymentGateway.getProviderName()));
-            if (ex instanceof ServiceUnavailableException || ex instanceof InvalidRequestException) {
-                throw ex;
-            }
-            throw new ServiceUnavailableException("Refund execution failed at gateway", "REFUND_GATEWAY_ERROR", ex);
+            throw ex;
+        } catch (RuntimeException ex) {
+            logger.warn("Refund {} execution outcome uncertain after TX1 claim; preserving REFUND_PENDING protection: {}",
+                    prepared.refundReference(), ex.getMessage());
+            throw new ServiceUnavailableException(
+                    "Refund execution outcome is uncertain and remains pending reconciliation",
+                    "REFUND_OUTCOME_UNCERTAIN",
+                    ex);
         }
 
         RefundFinalizeResult finalized = finalizeRefundOutcome(
@@ -344,6 +403,133 @@ public class PaymentService {
                 .orElseThrow(() -> new ResourceNotFoundException("Payment not found with id: " + id, "PAYMENT_NOT_FOUND"));
         enforcePaymentOwnership(payment, currentUser);
         return getPaymentDtoWithDetails(payment);
+    }
+
+    /**
+     * Trusted internal lookup for sibling Order Service fulfillment safety checks.
+     */
+    @Transactional(readOnly = true)
+    public PaymentDTO getInternalPaymentSummaryByOrderId(Long orderId) {
+        Payment payment = paymentRepository.findByOrderId(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Payment not found for order: " + orderId, "PAYMENT_NOT_FOUND"));
+        return getPaymentDtoWithDetails(payment);
+    }
+
+    /**
+     * Authorizes Order Service fulfillment progression under a pessimistic payment row lock,
+     * planting a short-lived durable fence token to prevent concurrent full/conflicting refunds.
+     */
+    @Transactional
+    public PaymentDTO authorizeFulfillment(Long orderId, String fenceToken) {
+        String normalizedToken = fenceToken != null ? fenceToken.trim() : "";
+        if (normalizedToken.isEmpty()) {
+            throw new InvalidRequestException("Fulfillment fence token is required", "INVALID_FULFILLMENT_FENCE");
+        }
+        Payment payment = paymentRepository.findByOrderIdForUpdate(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Payment not found for order: " + orderId, "PAYMENT_NOT_FOUND"));
+
+        if (payment.getStatus() == Payment.PaymentStatus.REFUNDED) {
+            throw new PaymentStateException(
+                    "Cannot advance fulfillment after payment has been refunded",
+                    "PAYMENT_REFUND_BLOCKS_FULFILLMENT");
+        }
+        if (payment.getStatus() == Payment.PaymentStatus.REFUND_PENDING
+                || refundRepository.existsByPaymentIdAndStatus(payment.getId(), PaymentRefund.RefundStatus.PENDING)) {
+            throw new PaymentStateException(
+                    "Cannot advance fulfillment while a payment refund is pending",
+                    "PAYMENT_REFUND_BLOCKS_FULFILLMENT");
+        }
+        if (payment.getStatus() != Payment.PaymentStatus.COMPLETED
+                && payment.getStatus() != Payment.PaymentStatus.PARTIALLY_REFUNDED) {
+            throw new PaymentStateException(
+                    "Cannot advance order without completed settled payment (status=" + payment.getStatus() + ")",
+                    "ORDER_PRECONDITION_NOT_MET");
+        }
+
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (payment.getFulfillmentFenceToken() != null
+                && !payment.getFulfillmentFenceToken().isBlank()
+                && !normalizedToken.equals(payment.getFulfillmentFenceToken())) {
+            throw new PaymentStateException(
+                    "Another fulfillment transition is unresolved or in progress for this order",
+                    "CONCURRENT_FULFILLMENT_IN_PROGRESS");
+        }
+
+        payment.setFulfillmentFenceToken(normalizedToken);
+        payment.setFulfillmentFenceExpiresAt(now.plusSeconds(30));
+        payment.setFulfillmentVersion(payment.getFulfillmentVersion() + 1L);
+        Payment saved = paymentRepository.saveAndFlush(payment);
+        return getPaymentDtoWithDetails(saved);
+    }
+
+    /**
+     * Releases a previously acquired fulfillment fence token if still owned by the caller,
+     * assuming non-committed rollback cleanup unless {@code committed} is explicitly set.
+     */
+    @Transactional
+    public void releaseFulfillment(Long orderId, String fenceToken) {
+        releaseFulfillment(orderId, fenceToken, false);
+    }
+
+    /**
+     * Releases an active fulfillment fence token strictly matching ownership and durably latches
+     * {@code fulfillmentCommitted} when Order Service confirms fulfillment commit.
+     */
+    @Transactional
+    public void releaseFulfillment(Long orderId, String fenceToken, boolean committed) {
+        String normalizedToken = fenceToken != null ? fenceToken.trim() : "";
+        if (orderId == null || normalizedToken.isEmpty()) {
+            return;
+        }
+        paymentRepository.findByOrderIdForUpdate(orderId).ifPresent(payment -> {
+            if (normalizedToken.equals(payment.getFulfillmentFenceToken())) {
+                if (committed) {
+                    payment.setFulfillmentCommitted(true);
+                }
+                payment.setFulfillmentFenceToken(null);
+                payment.setFulfillmentFenceExpiresAt(null);
+                payment.setFulfillmentVersion(payment.getFulfillmentVersion() + 1L);
+                paymentRepository.save(payment);
+            } else {
+                logger.debug("Ignoring stale or mismatched fulfillment fence release: orderId={}, token={}, currentToken={}",
+                        orderId, normalizedToken, payment.getFulfillmentFenceToken());
+            }
+        });
+    }
+
+    /**
+     * Administrator-only exact refund lookup by durable idempotency key for unresolved recovery.
+     */
+    @Transactional(readOnly = true)
+    public PaymentDTO.AdminRefundOperationLookupDTO lookupRefundOperation(Long paymentId, String idempotencyKey) {
+        String trimmedKey = idempotencyKey != null ? idempotencyKey.trim() : "";
+        if (trimmedKey.isEmpty() || trimmedKey.length() > 128) {
+            throw new InvalidRequestException("Valid refund idempotency key is required", "INVALID_IDEMPOTENCY_KEY");
+        }
+        paymentRepository.findById(paymentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment not found with id: " + paymentId, "PAYMENT_NOT_FOUND"));
+
+        PaymentDTO.AdminRefundOperationLookupDTO dto = new PaymentDTO.AdminRefundOperationLookupDTO();
+        dto.setPaymentId(paymentId);
+        dto.setIdempotencyKey(trimmedKey);
+
+        Optional<PaymentRefund> matching = refundRepository.findByPaymentIdAndIdempotencyKey(paymentId, trimmedKey);
+        if (matching.isPresent()) {
+            dto.setFound(true);
+            dto.setUsedOnDifferentPayment(false);
+            dto.setRefund(mapRefundToDTO(matching.get()));
+            return dto;
+        }
+
+        Optional<PaymentRefund> elsewhere = refundRepository.findFirstByIdempotencyKey(trimmedKey);
+        dto.setFound(false);
+        dto.setUsedOnDifferentPayment(elsewhere.isPresent()
+                && elsewhere.get().getPayment() != null
+                && !paymentId.equals(elsewhere.get().getPayment().getId()));
+        dto.setRefund(null);
+        return dto;
     }
 
     @Transactional(readOnly = true)
@@ -858,12 +1044,80 @@ public class PaymentService {
         }
     }
 
+    private BigDecimal validateRefundAmount(BigDecimal rawAmount) {
+        if (rawAmount == null) {
+            return null;
+        }
+        if (rawAmount.stripTrailingZeros().scale() > 2) {
+            throw new InvalidRequestException(
+                    "Refund amount must not exceed 2 decimal places",
+                    "INVALID_REFUND_AMOUNT");
+        }
+        BigDecimal scaled = rawAmount.setScale(2, RoundingMode.UNNECESSARY);
+        if (scaled.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new InvalidRequestException("Refund amount must be positive", "INVALID_REFUND_AMOUNT");
+        }
+        return scaled;
+    }
+
+    private void validateRefundSimulatedOutcome(String simulatedOutcome) {
+        if (simulatedOutcome == null || simulatedOutcome.isBlank()) {
+            return;
+        }
+        String normalized = simulatedOutcome.trim().toUpperCase(Locale.ROOT);
+        switch (normalized) {
+            case "SUCCEED", "SUCCEEDED", "SUCCESS", "FAIL", "FAILED", "FAILURE" -> { }
+            case "TIMEOUT", "UNKNOWN" -> throw new InvalidRequestException(
+                    "TIMEOUT outcome is not supported for refunds",
+                    "INVALID_SIMULATION_OUTCOME");
+            default -> throw new InvalidRequestException(
+                    "Unsupported simulatedOutcome value: " + simulatedOutcome,
+                    "INVALID_SIMULATION_OUTCOME");
+        }
+    }
+
+    private PreparedRefund claimRefundAttemptWithRetry(
+            Long paymentId,
+            BigDecimal requestedAmount,
+            String reason,
+            String idempotencyKey,
+            String requestHash,
+            String precheckOrderStatus) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                return claimRefundAttempt(
+                        paymentId, requestedAmount, reason, idempotencyKey, requestHash, precheckOrderStatus);
+            } catch (ConcurrencyFailureException ex) {
+                if (idempotencyKey != null) {
+                    Optional<PaymentRefund> existing = requiresNewTransactionTemplate.execute(
+                            s -> refundRepository.findByPaymentIdAndIdempotencyKey(paymentId, idempotencyKey));
+                    if (existing != null && existing.isPresent()) {
+                        return resolveExistingRefundReplay(existing.get(), requestHash);
+                    }
+                }
+                if (attempt < 2) {
+                    try {
+                        Thread.sleep(40L * (attempt + 1));
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                    continue;
+                }
+                throw new PaymentStateException(
+                        "Concurrent refund conflict for payment: " + paymentId,
+                        "CONCURRENT_REFUND_CONFLICT");
+            }
+        }
+        throw new PaymentStateException("Concurrent refund conflict for payment: " + paymentId, "CONCURRENT_REFUND_CONFLICT");
+    }
+
     private PreparedRefund claimRefundAttempt(
             Long paymentId,
             BigDecimal requestedAmount,
             String reason,
             String idempotencyKey,
-            String requestHash) {
+            String requestHash,
+            String precheckOrderStatus) {
         try {
             return transactionTemplate.execute(status -> {
                 Payment payment = paymentRepository.findByIdForUpdate(paymentId)
@@ -873,15 +1127,35 @@ public class PaymentService {
                     Optional<PaymentRefund> existing =
                             refundRepository.findByPaymentIdAndIdempotencyKey(paymentId, idempotencyKey);
                     if (existing.isPresent()) {
-                        PaymentRefund found = existing.get();
-                        if (found.getRequestHash() != null && !found.getRequestHash().equals(requestHash)) {
-                            throw new PaymentStateException(
-                                    "Refund idempotency key has already been used for a different refund request",
-                                    "IDEMPOTENCY_CONFLICT");
-                        }
-                        return new PreparedRefund(
-                                null, null, null, null, null, null, null, mapRefundToDTO(found));
+                        return resolveExistingRefundReplay(existing.get(), requestHash);
                     }
+                    Optional<PaymentRefund> usedElsewhere =
+                            refundRepository.findFirstByIdempotencyKey(idempotencyKey);
+                    if (usedElsewhere.isPresent()
+                            && usedElsewhere.get().getPayment() != null
+                            && !paymentId.equals(usedElsewhere.get().getPayment().getId())) {
+                        throw new PaymentStateException(
+                                "Refund idempotency key has already been used for another payment",
+                                "IDEMPOTENCY_CONFLICT");
+                    }
+                }
+
+                if (payment.getFulfillmentFenceToken() != null && !payment.getFulfillmentFenceToken().isBlank()) {
+                    throw new PaymentStateException(
+                            "Order fulfillment transition is unresolved or in progress; reconcile fulfillment before issuing refund",
+                            "CONCURRENT_FULFILLMENT_IN_PROGRESS");
+                }
+
+                if (payment.getCurrency() == null || !defaultCurrency.equalsIgnoreCase(payment.getCurrency().trim())) {
+                    throw new PaymentStateException(
+                            "Unsupported payment currency for refund: " + payment.getCurrency(),
+                            "UNSUPPORTED_CURRENCY");
+                }
+
+                if (refundRepository.existsByPaymentIdAndStatus(paymentId, PaymentRefund.RefundStatus.PENDING)) {
+                    throw new PaymentStateException(
+                            "A refund attempt is already pending for this payment",
+                            "PAYMENT_NOT_REFUNDABLE");
                 }
 
                 if (payment.getStatus() != Payment.PaymentStatus.COMPLETED
@@ -905,6 +1179,17 @@ public class PaymentService {
                     throw new PaymentStateException(
                             "Requested refund amount (" + refundAmount + ") exceeds refundable balance (" + refundable + ")",
                             "REFUND_AMOUNT_EXCEEDS_BALANCE");
+                }
+                boolean precheckFulfilled = precheckOrderStatus != null && isFulfilledOrderStatusName(precheckOrderStatus);
+                if (precheckFulfilled && !payment.isFulfillmentCommitted()) {
+                    payment.setFulfillmentCommitted(true);
+                }
+                boolean isFullRefundResult = refundAmount.compareTo(refundable) >= 0;
+                if (isFullRefundResult && (payment.isFulfillmentCommitted() || precheckFulfilled)) {
+                    throw new PaymentStateException(
+                            "Cannot issue a full refund after order fulfillment has started"
+                                    + (precheckOrderStatus != null ? " (orderStatus=" + precheckOrderStatus + ")" : ""),
+                            "FULFILLMENT_BLOCKS_FULL_REFUND");
                 }
 
                 Payment.PaymentStatus priorStatus = payment.getStatus();
@@ -937,20 +1222,45 @@ public class PaymentService {
             });
         } catch (DataIntegrityViolationException ex) {
             if (idempotencyKey != null) {
-                Optional<PaymentRefund> existing =
-                        refundRepository.findByPaymentIdAndIdempotencyKey(paymentId, idempotencyKey);
-                if (existing.isPresent()) {
-                    PaymentRefund found = existing.get();
-                    if (found.getRequestHash() != null && !found.getRequestHash().equals(requestHash)) {
-                        throw new PaymentStateException(
-                                "Refund idempotency key has already been used for a different refund request",
-                                "IDEMPOTENCY_CONFLICT");
-                    }
-                    return new PreparedRefund(null, null, null, null, null, null, null, mapRefundToDTO(found));
+                Optional<PaymentRefund> existing = requiresNewTransactionTemplate.execute(
+                        s -> refundRepository.findByPaymentIdAndIdempotencyKey(paymentId, idempotencyKey));
+                if (existing != null && existing.isPresent()) {
+                    return resolveExistingRefundReplay(existing.get(), requestHash);
+                }
+                Optional<PaymentRefund> usedElsewhere = requiresNewTransactionTemplate.execute(
+                        s -> refundRepository.findFirstByIdempotencyKey(idempotencyKey));
+                if (usedElsewhere != null
+                        && usedElsewhere.isPresent()
+                        && usedElsewhere.get().getPayment() != null
+                        && !paymentId.equals(usedElsewhere.get().getPayment().getId())) {
+                    throw new PaymentStateException(
+                            "Refund idempotency key has already been used for another payment",
+                            "IDEMPOTENCY_CONFLICT");
                 }
             }
             throw new PaymentStateException("Concurrent refund conflict for payment: " + paymentId, "CONCURRENT_REFUND_CONFLICT");
         }
+    }
+
+    private boolean isFulfilledOrderStatusName(String status) {
+        return "PROCESSING".equals(status)
+                || "SHIPPED".equals(status)
+                || "OUT_FOR_DELIVERY".equals(status)
+                || "DELIVERED".equals(status);
+    }
+
+    private PreparedRefund resolveExistingRefundReplay(PaymentRefund found, String requestHash) {
+        if (found.getRequestHash() != null && !found.getRequestHash().equals(requestHash)) {
+            throw new PaymentStateException(
+                    "Refund idempotency key has already been used for a different refund request",
+                    "IDEMPOTENCY_CONFLICT");
+        }
+        if (found.getStatus() == PaymentRefund.RefundStatus.PENDING) {
+            throw new PaymentStateException(
+                    "A refund attempt with this idempotency key is currently processing",
+                    "REFUND_IN_PROGRESS");
+        }
+        return new PreparedRefund(null, null, null, null, null, null, null, mapRefundToDTO(found));
     }
 
     private RefundFinalizeResult finalizeRefundOutcome(

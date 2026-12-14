@@ -24,11 +24,16 @@ import { Skeleton } from '../../../../shared/ui/skeleton/skeleton';
 import { parseStrictPaymentId } from '../../../payments/data/payment-ledger.utils';
 import { KnownPaymentRecordStatus, PaymentDto } from '../../../payments/data/payment.model';
 import { AdminPaymentDetailPanel } from '../../components/admin-payment-detail-panel/admin-payment-detail-panel';
+import {
+  AdminPaymentRefundDrawer,
+  RefundDrawerSubmitPayload,
+} from '../../components/admin-payment-refund-drawer/admin-payment-refund-drawer';
 import { AdminPaymentTable } from '../../components/admin-payment-table/admin-payment-table';
 import {
   ADMIN_PAYMENT_PAGE_SIZE_OPTIONS,
   AdminPaymentLookupMode,
   AdminPaymentQuery,
+  AdminRefundMode,
 } from '../../data/admin-payment.model';
 import { AdminPaymentStore } from '../../data/admin-payment.store';
 import {
@@ -55,6 +60,7 @@ import {
     Skeleton,
     AdminPaymentTable,
     AdminPaymentDetailPanel,
+    AdminPaymentRefundDrawer,
   ],
   providers: [AdminPaymentStore],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -86,6 +92,9 @@ export class AdminPaymentsPage {
   protected readonly lookupError = signal<string | null>(null);
   protected readonly mobileDrawerOpen = signal(false);
   protected readonly isDesktopSplit = signal(this.checkDesktopSplit());
+  protected readonly refundDrawerOpen = signal(false);
+  protected readonly refundDrawerMode = signal<AdminRefundMode>('partial');
+  protected readonly refundDrawerServerError = signal<string | null>(null);
 
   private lastLoadedQueryKey: string | null = null;
   private lastRoutePaymentParam: string | null = null;
@@ -380,6 +389,39 @@ export class AdminPaymentsPage {
 
   protected retryDetail(paymentId: number): void {
     this.store.inspectPaymentById(paymentId);
+  }
+
+  protected openRefundDrawer(payment: PaymentDto, mode: AdminRefundMode): void {
+    if (this.store.selectedPaymentId() !== payment.id) {
+      return;
+    }
+    this.refundDrawerServerError.set(null);
+    this.refundDrawerMode.set(mode);
+    this.refundDrawerOpen.set(true);
+  }
+
+  protected closeRefundDrawer(): void {
+    if (this.store.isMutating()) {
+      return;
+    }
+    this.refundDrawerOpen.set(false);
+    this.refundDrawerServerError.set(null);
+  }
+
+  protected onSubmitRefund(payload: RefundDrawerSubmitPayload): void {
+    this.refundDrawerServerError.set(null);
+    this.store.submitRefund(payload, (result) => {
+      if (!result.accepted) {
+        this.refundDrawerServerError.set(result.message);
+        return;
+      }
+      if (result.outcome === 'rejected' && result.httpStatus === 400) {
+        this.refundDrawerServerError.set(result.message);
+        return;
+      }
+      this.refundDrawerOpen.set(false);
+      this.refundDrawerServerError.set(null);
+    });
   }
 
   private navigateWithQuery(nextQuery: AdminPaymentQuery, replaceUrl: boolean): void {

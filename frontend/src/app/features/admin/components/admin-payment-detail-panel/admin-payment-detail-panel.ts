@@ -23,10 +23,13 @@ import {
   AdminPaymentAttentionItem,
   AdminPaymentMonetaryView,
   AdminPaymentOrderVerification,
+  AdminRefundEligibility,
+  AdminRefundMutationNotice,
   AdminRefundTotalsBreakdown,
   AdminTransactionLedgerVerification,
 } from '../../data/admin-payment.model';
 import { AdminPaymentDetailStatus } from '../../data/admin-payment.store';
+import { UnresolvedRefundMutationRecord } from '../../data/admin-refund-mutation-registry.service';
 
 @Component({
   selector: 'app-admin-payment-detail-panel',
@@ -58,9 +61,20 @@ export class AdminPaymentDetailPanel {
   readonly refundBreakdown = input<AdminRefundTotalsBreakdown | null>(null);
   readonly orderVerification = input<AdminPaymentOrderVerification | null>(null);
   readonly attentionItems = input<readonly AdminPaymentAttentionItem[]>([]);
+  readonly mutating = input(false);
+  readonly refundNotice = input<AdminRefundMutationNotice | null>(null);
+  readonly refundEligibility = input<AdminRefundEligibility | null>(null);
+  readonly unresolvedRefund = input<UnresolvedRefundMutationRecord | null>(null);
+  readonly registryCorrupted = input(false);
 
   readonly retryPaymentRequested = output<number>();
   readonly retryOrderVerificationRequested = output<void>();
+  readonly partialRefundRequested = output<PaymentDto>();
+  readonly fullRefundRequested = output<PaymentDto>();
+  readonly verifyUnresolvedRefundRequested = output<number>();
+  readonly dismissUnresolvedRefundRequested = output<number>();
+  readonly acknowledgeCorruptedStorageRequested = output<void>();
+  readonly dismissRefundNoticeRequested = output<void>();
 
   protected readonly orderLifecycleBadge = computed(() => {
     const ord = this.orderVerification()?.order;

@@ -4,6 +4,7 @@ import com.ecommerce.payment.config.SecurityConfig;
 import com.ecommerce.payment.dto.PaymentDTO;
 import com.ecommerce.payment.exception.GlobalExceptionHandler;
 import com.ecommerce.payment.security.AuthenticatedUser;
+import com.ecommerce.payment.security.InternalServiceAuthenticationFilter;
 import com.ecommerce.payment.security.JwtAuthenticationFilter;
 import com.ecommerce.payment.security.JwtUtil;
 import com.ecommerce.payment.service.PaymentService;
@@ -36,10 +37,17 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = PaymentController.class)
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class, JwtUtil.class, GlobalExceptionHandler.class})
+@WebMvcTest(controllers = {PaymentController.class, InternalPaymentController.class})
+@Import({
+        SecurityConfig.class,
+        JwtAuthenticationFilter.class,
+        InternalServiceAuthenticationFilter.class,
+        JwtUtil.class,
+        GlobalExceptionHandler.class
+})
 @TestPropertySource(properties = {
-        "jwt.secret=dGhpcy1pcy1hLXRlc3QtMjU2LWJpdC1zZWNyZXQta2V5LWZvci1qd3QtdGVzdGluZy0xMjM0NTY="
+        "jwt.secret=dGhpcy1pcy1hLXRlc3QtMjU2LWJpdC1zZWNyZXQta2V5LWZvci1qd3QtdGVzdGluZy0xMjM0NTY=",
+        "internal.service.secret=test-internal-service-secret-it"
 })
 class PaymentSecurityIntegrationTest {
 
@@ -179,6 +187,53 @@ class PaymentSecurityIntegrationTest {
                         .content("{\"amount\":118.00,\"reason\":\"Customer request\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.refundReference").value("RFND-200"));
+
+        // Internal payment endpoint requires X-Internal-Service-Token (blocks unauth and user/admin JWTs)
+        mockMvc.perform(get("/api/internal/payments/order/100"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/internal/payments/order/100")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isUnauthorized());
+
+        PaymentDTO internalDto = new PaymentDTO();
+        internalDto.setId(50L);
+        internalDto.setOrderId(100L);
+        internalDto.setStatus("REFUNDED");
+        internalDto.setRefundedAmount(new BigDecimal("118.00"));
+        internalDto.setRefundableBalance(BigDecimal.ZERO.setScale(2));
+        when(paymentService.getInternalPaymentSummaryByOrderId(100L)).thenReturn(internalDto);
+
+        mockMvc.perform(get("/api/internal/payments/order/100")
+                        .header("X-Internal-Service-Token", "test-internal-service-secret-it"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REFUNDED"));
+
+        PaymentDTO.AdminRefundOperationLookupDTO lookupDto = new PaymentDTO.AdminRefundOperationLookupDTO();
+        lookupDto.setFound(true);
+        lookupDto.setPaymentId(50L);
+        lookupDto.setIdempotencyKey("idem-sec-50");
+        lookupDto.setRefund(refundDto);
+        when(paymentService.lookupRefundOperation(50L, "idem-sec-50")).thenReturn(lookupDto);
+
+        mockMvc.perform(get("/api/payments/50/refunds/lookup")
+                        .param("idempotencyKey", "idem-sec-50")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.found").value(true))
+                .andExpect(jsonPath("$.data.refund.refundReference").value("RFND-200"));
+
+        String customerToken = createToken(10L, "cust@example.com", "CUSTOMER", 300_000L);
+        mockMvc.perform(get("/api/payments/50/refunds/lookup")
+                        .param("idempotencyKey", "idem-sec-50")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/internal/payments/order/100/fulfillment-authorize")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fenceToken\":\"f-1\"}"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

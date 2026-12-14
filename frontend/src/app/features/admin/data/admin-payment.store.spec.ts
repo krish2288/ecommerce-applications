@@ -9,9 +9,10 @@ import { ApiError } from '../../../core/errors/api-error.model';
 import { OrderApiService } from '../../orders/data/order-api.service';
 import { OrderDto } from '../../orders/data/order.model';
 import { PaymentApiService } from '../../payments/data/payment-api.service';
-import { PaymentDto, PaymentRefundDto, PaymentStatsDto } from '../../payments/data/payment.model';
-import { AdminPaymentStore } from './admin-payment.store';
+import { AdminRefundSubmitOutcome, PaymentDto, PaymentRefundDto, PaymentStatsDto } from '../../payments/data/payment.model';
+import { AdminPaymentStore, RefundExecutionResult } from './admin-payment.store';
 import { createDefaultAdminPaymentQuery } from './admin-payment.utils';
+import { ADMIN_REFUND_UNRESOLVED_STORAGE_KEY } from './admin-refund-mutation-registry.service';
 
 function makePayment(overrides: Partial<PaymentDto> = {}): PaymentDto {
   return {
@@ -103,6 +104,8 @@ describe('AdminPaymentStore', () => {
     const getPaymentById = vi.fn().mockReturnValue(of(makePayment()));
     const lookupPaymentByOrderId = vi.fn();
     const getPaymentRefunds = vi.fn().mockReturnValue(of<PaymentRefundDto[]>([]));
+    const lookupAdminRefundOperation = vi.fn();
+    const refundPayment = vi.fn();
     const getOrderById = vi.fn().mockReturnValue(of(makeOrder()));
 
     TestBed.configureTestingModule({
@@ -127,6 +130,8 @@ describe('AdminPaymentStore', () => {
             getPaymentById,
             lookupPaymentByOrderId,
             getPaymentRefunds,
+            lookupAdminRefundOperation,
+            refundPayment,
           },
         },
         {
@@ -146,6 +151,8 @@ describe('AdminPaymentStore', () => {
       getPaymentById,
       lookupPaymentByOrderId,
       getPaymentRefunds,
+      lookupAdminRefundOperation,
+      refundPayment,
       getOrderById,
     };
   }
@@ -374,5 +381,157 @@ describe('AdminPaymentStore', () => {
     expect(store.detailAttentionItems().some((i) => i.title === 'Refund Verification Unavailable')).toBe(
       true,
     );
+  });
+
+  it('prevents duplicate refund submission, persists write-ahead recovery on interruption, and reconciles on verify without auto-replay', () => {
+    const { store, getPaymentById, getPaymentRefunds, lookupAdminRefundOperation, refundPayment } =
+      setup();
+    store.loadPaymentsAndStats(createDefaultAdminPaymentQuery(), null);
+    store.inspectPaymentById(10);
+
+    const inflight$ = new Subject<AdminRefundSubmitOutcome>();
+    refundPayment.mockReturnValueOnce(inflight$.asObservable());
+
+    let firstResult: RefundExecutionResult | undefined;
+    store.submitRefund(
+      { paymentId: 10, mode: 'partial', amountCents: 4000, reason: 'Partial goodwill credit' },
+      (r) => (firstResult = r),
+    );
+    expect(store.isMutating()).toBe(true);
+    expect(refundPayment).toHaveBeenCalledTimes(1);
+
+    // Concurrent second submit is blocked immediately without touching API
+    let secondResult: RefundExecutionResult | undefined;
+    store.submitRefund(
+      { paymentId: 10, mode: 'partial', amountCents: 4000, reason: 'Duplicate click' },
+      (r) => (secondResult = r),
+    );
+    expect(secondResult?.accepted).toBe(false);
+    expect(refundPayment).toHaveBeenCalledTimes(1);
+
+    // Simulate interrupted HTTP response
+    inflight$.next({
+      kind: 'ambiguous',
+      httpStatus: null,
+      errorCode: null,
+      message: 'Network drop after POST',
+    });
+    inflight$.complete();
+
+    expect(firstResult?.outcome).toBe('ambiguous');
+    expect(store.isMutating()).toBe(false);
+    const unresolvedKey = store.detailUnresolvedRefund()?.idempotencyKey ?? '';
+    expect(unresolvedKey).toBeTruthy();
+    expect(store.detailRefundEligibility().eligible).toBe(false);
+    expect(sessionStorage.getItem(ADMIN_REFUND_UNRESOLVED_STORAGE_KEY)).not.toBeNull();
+
+    // First verify while absent on server -> stays locked even if dismissed
+    getPaymentById.mockReturnValueOnce(of(makePayment({ id: 10 })));
+    lookupAdminRefundOperation.mockReturnValueOnce(
+      of({
+        found: false,
+        usedOnDifferentPayment: false,
+        paymentId: 10,
+        idempotencyKey: unresolvedKey,
+        refund: null,
+      }),
+    );
+    store.verifyUnresolvedRefund(10);
+    expect(store.detailUnresolvedRefund()?.verificationStatus).toBe('verified-absent');
+    store.dismissUnresolvedRefundNotice(10);
+    expect(store.detailUnresolvedRefund()).not.toBeNull();
+    expect(store.detailRefundEligibility().eligible).toBe(false);
+
+    // Server actually committed the exact refund operation; verifyUnresolvedRefund reconciles read-only via GET
+    const committedRefund: PaymentRefundDto = {
+      id: 955,
+      refundReference: 'RFND-955',
+      paymentId: 10,
+      orderId: 50,
+      amount: 40,
+      currency: 'USD',
+      status: 'COMPLETED',
+      reason: 'Partial goodwill credit',
+      gatewayRefundId: 'SIM-RFND-955',
+      simulated: true,
+      failureReason: null,
+      createdAt: '2026-12-14T10:15:00Z',
+    };
+    getPaymentById.mockReturnValueOnce(
+      of(
+        makePayment({
+          id: 10,
+          status: 'PARTIALLY_REFUNDED',
+          refundedAmount: 40,
+          refundableBalance: 100,
+          refunds: [committedRefund],
+        }),
+      ),
+    );
+    getPaymentRefunds.mockReturnValueOnce(of([committedRefund]));
+    lookupAdminRefundOperation.mockReturnValueOnce(
+      of({
+        found: true,
+        usedOnDifferentPayment: false,
+        paymentId: 10,
+        idempotencyKey: unresolvedKey,
+        refund: committedRefund,
+      }),
+    );
+
+    store.verifyUnresolvedRefund(10);
+    expect(refundPayment).toHaveBeenCalledTimes(1);
+    expect(store.detailUnresolvedRefund()).toBeNull();
+    expect(store.detailPayment()?.status).toBe('PARTIALLY_REFUNDED');
+    expect(store.refundNotice()?.kind).toBe('success');
+  });
+
+  it('drops in-flight refund response cleanly if ADMIN switches accounts or sessionEpoch changes', () => {
+    const { store, user, epoch, refundPayment } = setup();
+    store.inspectPaymentById(10);
+
+    const inflight$ = new Subject<AdminRefundSubmitOutcome>();
+    refundPayment.mockReturnValueOnce(inflight$.asObservable());
+
+    let callbackInvoked = false;
+    store.submitRefund(
+      { paymentId: 10, mode: 'full', amountCents: 14000, reason: 'Session switch test' },
+      () => (callbackInvoked = true),
+    );
+
+    epoch.set(2);
+    user.set({
+      userId: 200,
+      email: 'admin2@brevik.test',
+      firstName: 'Ops',
+      lastName: 'Two',
+      role: 'ADMIN',
+    });
+    TestBed.flushEffects();
+
+    inflight$.next({
+      kind: 'completed',
+      httpStatus: 201,
+      message: 'Refund processed',
+      refund: {
+        id: 88,
+        refundReference: 'RFND-88',
+        paymentId: 10,
+        orderId: 50,
+        amount: 140,
+        currency: 'USD',
+        status: 'COMPLETED',
+        reason: 'Session switch test',
+        gatewayRefundId: 'SIM-RFND-88',
+        simulated: true,
+        failureReason: null,
+        createdAt: '2026-12-14T10:20:00Z',
+      },
+    });
+    inflight$.complete();
+
+    expect(callbackInvoked).toBe(false);
+    expect(store.detailPayment()).toBeNull();
+    expect(store.refundNotice()).toBeNull();
   });
 });

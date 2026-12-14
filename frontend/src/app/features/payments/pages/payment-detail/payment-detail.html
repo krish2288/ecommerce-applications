@@ -256,7 +256,13 @@
                     />
                     <span>
                       @if (ctx.confirmationEval.printPermitted) {
-                        Confirmation and printable simulated receipt are available for this order.
+                        @if (pay.status === 'REFUNDED') {
+                          Refund-adjusted simulated receipt is available showing full refund details ($0.00 net settled).
+                        } @else if (pay.status === 'PARTIALLY_REFUNDED') {
+                          Refund-adjusted simulated receipt is available showing verified partial refund totals.
+                        } @else {
+                          Confirmation and printable simulated receipt are available for this order.
+                        }
                       } @else {
                         {{
                           ctx.confirmationEval.blockingReason ??
@@ -280,7 +286,11 @@
                       class="pd-order-card__cta pd-order-card__cta--primary"
                       [routerLink]="['/orders', pay.orderId, 'confirmation']"
                     >
-                      View Confirmation &amp; Receipt
+                      {{
+                        ctx.confirmationEval.kind === 'refund-related'
+                          ? 'View Refund-Adjusted Receipt'
+                          : 'View Confirmation & Receipt'
+                      }}
                     </a>
                   } @else if (ctx.confirmationEval.kind === 'unknown-or-processing') {
                     <a

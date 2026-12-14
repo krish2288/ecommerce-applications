@@ -323,4 +323,184 @@ describe('PaymentApiService', () => {
     await expect(firstValueFrom(service.getPaymentsByCustomerId(0))).rejects.toThrow();
     expect(getMock).toHaveBeenCalledTimes(3);
   });
+
+  it('refundPayment preserves 200/201/403/409/503/malformed outcomes with zero retries and strict idempotency validation', async () => {
+    const validRefund = {
+      id: 700,
+      refundReference: 'RFND-700',
+      paymentId: 50,
+      orderId: 91,
+      amount: 40,
+      currency: 'USD',
+      status: 'COMPLETED',
+      reason: 'Damaged item',
+      gatewayRefundId: 'SIM-RFND-700',
+      simulated: true,
+      failureReason: null,
+      createdAt: '2026-12-14T11:00:00Z',
+    };
+    const postMock = vi
+      .fn()
+      .mockReturnValueOnce(
+        of({ status: 201, body: { success: true, message: 'Refund processed', data: validRefund, timestamp: '' } }),
+      )
+      .mockReturnValueOnce(
+        of({ status: 200, body: { success: true, message: 'Replay', data: validRefund, timestamp: '' } }),
+      )
+      .mockReturnValueOnce(
+        throwError(
+          () =>
+            new ApiError({
+              kind: 'CONFLICT',
+              status: 409,
+              errorCode: 'REFUND_AMOUNT_EXCEEDS_BALANCE',
+              message: 'Exceeds balance',
+              fieldErrors: null,
+              requestId: null,
+              timestamp: null,
+              path: '/api/payments/50/refund',
+              isNetworkError: false,
+            }),
+        ),
+      )
+      .mockReturnValueOnce(
+        throwError(
+          () =>
+            new ApiError({
+              kind: 'SERVER',
+              status: 503,
+              errorCode: 'SERVICE_UNAVAILABLE',
+              message: 'Down',
+              fieldErrors: null,
+              requestId: null,
+              timestamp: null,
+              path: '/api/payments/50/refund',
+              isNetworkError: false,
+            }),
+        ),
+      )
+      .mockReturnValueOnce(
+        of({
+          status: 201,
+          body: {
+            success: true,
+            message: 'Malformed',
+            data: { ...validRefund, orderId: 999 },
+            timestamp: '',
+          },
+        }),
+      );
+
+    const { service } = setup(vi.fn(), postMock);
+
+    const r201 = await firstValueFrom(
+      service.refundPayment(50, { amount: 40, reason: 'Damaged item' }, 'rf-key-1', 91),
+    );
+    expect(r201.kind).toBe('completed');
+    expect(postMock).toHaveBeenNthCalledWith(
+      1,
+      '/payments/50/refund',
+      { reason: 'Damaged item', idempotencyKey: 'rf-key-1', amount: 40 },
+      { idempotencyKey: 'rf-key-1' },
+    );
+
+    const r200 = await firstValueFrom(
+      service.refundPayment(50, { amount: null, reason: 'Remaining' }, 'rf-key-1', 91),
+    );
+    expect(r200.kind).toBe('replayed');
+    expect(postMock).toHaveBeenNthCalledWith(
+      2,
+      '/payments/50/refund',
+      { reason: 'Remaining', idempotencyKey: 'rf-key-1' },
+      { idempotencyKey: 'rf-key-1' },
+    );
+
+    const r409 = await firstValueFrom(
+      service.refundPayment(50, { amount: 900, reason: 'Excess' }, 'rf-key-2', 91),
+    );
+    expect(r409.kind).toBe('rejected');
+
+    const r503 = await firstValueFrom(
+      service.refundPayment(50, { amount: 10, reason: 'Retry' }, 'rf-key-3', 91),
+    );
+    expect(r503.kind).toBe('ambiguous');
+
+    const rMalformedOrder = await firstValueFrom(
+      service.refundPayment(50, { amount: 10, reason: 'Mismatch order' }, 'rf-key-4', 91),
+    );
+    expect(rMalformedOrder.kind).toBe('ambiguous');
+
+    await expect(
+      firstValueFrom(service.refundPayment(50, { amount: 0, reason: 'Zero' }, 'rf-key-5', 91)),
+    ).rejects.toThrow();
+    expect(postMock).toHaveBeenCalledTimes(5);
+  });
+
+  it('validates GET /api/payments/{id}/refunds/lookup exact operation lookup payload', async () => {
+    const getMock = vi
+      .fn()
+      .mockReturnValueOnce(
+        of({
+          success: true,
+          message: 'ok',
+          data: {
+            found: true,
+            usedOnDifferentPayment: false,
+            paymentId: 50,
+            idempotencyKey: 'rf-key-1',
+            refund: {
+              id: 700,
+              refundReference: 'RFND-700',
+              paymentId: 50,
+              orderId: 91,
+              amount: 40,
+              currency: 'USD',
+              status: 'COMPLETED',
+              reason: 'Damaged item',
+              gatewayRefundId: 'SIM-RFND-700',
+              simulated: true,
+              failureReason: null,
+              createdAt: '2026-12-14T10:05:00Z',
+            },
+          },
+          timestamp: '',
+        }),
+      )
+      .mockReturnValueOnce(
+        of({
+          success: true,
+          message: 'ok',
+          data: {
+            found: false,
+            usedOnDifferentPayment: false,
+            paymentId: 50,
+            idempotencyKey: 'rf-key-absent',
+            refund: {
+              id: 701,
+              refundReference: 'RFND-BAD',
+              paymentId: 50,
+              orderId: 91,
+              amount: 10,
+              currency: 'USD',
+              status: 'COMPLETED',
+              reason: 'Contradictory',
+              gatewayRefundId: null,
+              simulated: true,
+              failureReason: null,
+              createdAt: '2026-12-14T10:05:00Z',
+            },
+          },
+          timestamp: '',
+        }),
+      );
+    const { service } = setup(getMock, vi.fn());
+
+    const found = await firstValueFrom(service.lookupAdminRefundOperation(50, 'rf-key-1', 91));
+    expect(found.found).toBe(true);
+    expect(found.refund?.refundReference).toBe('RFND-700');
+
+    await expect(
+      firstValueFrom(service.lookupAdminRefundOperation(50, 'rf-key-absent', 91)),
+    ).rejects.toThrow();
+  });
 });

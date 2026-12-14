@@ -312,4 +312,45 @@ describe('OrderConfirmationPage', () => {
     expect(unavailable.printSpy).not.toHaveBeenCalled();
     unavailable.viewSpy?.mockRestore();
   });
+
+  it('renders clear refund-adjusted amounts and zero net settled banner for verified REFUNDED orders', async () => {
+    const fullRefund: PaymentRefundDto = {
+      id: 41,
+      refundReference: 'RFND-041',
+      paymentId: 50,
+      orderId: 91,
+      amount: 294.98,
+      currency: 'USD',
+      status: 'COMPLETED',
+      reason: 'Pre-fulfillment full refund',
+      gatewayRefundId: 'SIM-RFND-41',
+      simulated: true,
+      failureReason: null,
+      createdAt: '2026-12-14T13:00:00Z',
+    };
+    const fullRefunded = setup({
+      order: makeOrder({ paymentStatus: 'REFUNDED' }),
+      lookupOutcome: {
+        kind: 'found',
+        payment: makePayment({
+          status: 'REFUNDED',
+          refundedAmount: 294.98,
+          refundableBalance: 0,
+          refunds: [fullRefund],
+        }),
+      },
+      refundsResult$: of([fullRefund]),
+    });
+    await fullRefunded.fixture.whenStable();
+
+    const el = fullRefunded.fixture.nativeElement as HTMLElement;
+    const receiptText = el.querySelector('app-payment-receipt')?.textContent ?? '';
+    expect(receiptText).toContain('Fully Refunded Transaction Record');
+    expect(receiptText).toContain('Verified Completed Refunds');
+    expect(receiptText).toContain('Net Settled Amount (After Refunds)');
+    expect(receiptText).toContain('$294.98');
+    expect(receiptText).toContain('$0.00');
+    expect(el.querySelector('.conf-page__receipt-wrap--print-blocked')).toBeNull();
+    fullRefunded.viewSpy?.mockRestore();
+  });
 });

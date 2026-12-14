@@ -42,6 +42,7 @@ import {
   AdminPaymentPageSize,
   AdminPaymentQuery,
   AdminPaymentStatsSummary,
+  AdminRefundEligibility,
   AdminRefundTotalsBreakdown,
   AdminTransactionLedgerVerification,
   DEFAULT_ADMIN_PAYMENT_PAGE_SIZE,
@@ -202,6 +203,29 @@ export function serializeAdminPaymentQueryParams(query: AdminPaymentQuery): Para
   return result;
 }
 
+function parseDecimal2ToCents(
+  repr: string,
+  allowZero: boolean,
+  maxWholeDollars = MAX_SAFE_WHOLE_DOLLARS,
+): number | null {
+  if (!STRICT_DECIMAL_2_PATTERN.test(repr)) {
+    return null;
+  }
+  const [wholePart, fracPart = ''] = repr.split('.');
+  const whole = Number(wholePart);
+  if (!Number.isSafeInteger(whole) || whole > maxWholeDollars) {
+    return null;
+  }
+  const cents = whole * 100 + Number(`${fracPart}00`.slice(0, 2));
+  if (!Number.isSafeInteger(cents)) {
+    return null;
+  }
+  if (!allowZero && cents <= 0) {
+    return null;
+  }
+  return cents;
+}
+
 /**
  * Parses a backend financial number into exact integer USD cents without silent rounding.
  * Rejects non-finite values, negatives, strings, scientific notation, >2 decimals, and overflow.
@@ -217,23 +241,58 @@ export function parseExactBackendCents(
   if (raw === 0) {
     return allowZero ? 0 : null;
   }
-  const repr = raw.toString().trim();
-  if (!STRICT_DECIMAL_2_PATTERN.test(repr)) {
-    return null;
+  return parseDecimal2ToCents(raw.toString().trim(), allowZero);
+}
+
+/**
+ * Parses administrator-entered refund amount strings into exact USD cents without float rounding.
+ */
+export function parseExactRefundAmountInputCents(
+  raw: string,
+): { readonly ok: true; readonly cents: number; readonly amount: number } | { readonly ok: false; readonly message: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, message: 'Enter a refund amount in USD.' };
   }
-  const [wholePart, fracPart = ''] = repr.split('.');
-  const whole = Number(wholePart);
-  if (!Number.isSafeInteger(whole) || whole > MAX_SAFE_WHOLE_DOLLARS) {
-    return null;
+  if (!STRICT_DECIMAL_2_PATTERN.test(trimmed)) {
+    return {
+      ok: false,
+      message: 'Enter a valid positive amount with up to 2 decimal places (e.g. 25.00).',
+    };
   }
-  const cents = whole * 100 + Number(`${fracPart}00`.slice(0, 2));
-  if (!Number.isSafeInteger(cents)) {
-    return null;
+  const cents = parseDecimal2ToCents(trimmed, false, 99_999_999);
+  if (cents === null || cents > 9_999_999_999) {
+    return {
+      ok: false,
+      message: 'Refund amount must be between $0.01 and $99,999,999.99.',
+    };
   }
-  if (!allowZero && cents <= 0) {
-    return null;
+  return {
+    ok: true,
+    cents,
+    amount: Number((cents / 100).toFixed(2)),
+  };
+}
+
+export function validateRefundReasonInput(
+  raw: string,
+): { readonly ok: true; readonly trimmed: string } | { readonly ok: false; readonly message: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, message: 'Enter a clear refund reason for the audit record.' };
   }
-  return cents;
+  if (trimmed.length > 500) {
+    return { ok: false, message: 'Refund reason must not exceed 500 characters.' };
+  }
+  return { ok: true, trimmed };
+}
+
+export function createRefundIdempotencyKey(paymentId: number): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 12)
+      : Math.random().toString(36).slice(2, 14);
+  return `admin-refund-${paymentId}-${Date.now()}-${rand}`;
 }
 
 export function safeAddCents(a: number, b: number): number | null {
@@ -1039,34 +1098,44 @@ export function buildAdminPaymentMonetarySummary(
         detailBalanceDisplay: 'Refund unavailable (outcome unconfirmed)',
         eligibilityDisclosure: 'Gateway outcome unconfirmed; refund availability is unavailable.',
       };
-    case 'COMPLETED':
+    case 'COMPLETED': {
+      const unverified = refundSync === null;
       return {
         base,
         showNumericRefundableBalance: true,
         isSettledPayment: true,
         isMonetaryConsistent,
-        listBalanceLabel: `Remaining bal.: ${balFormatted}`,
-        mobileBalanceLabel: 'Remaining Bal.',
-        mobileBalanceValue: `${balFormatted} (check eligibility)`,
+        listBalanceLabel: unverified
+          ? `Reported bal.: ${balFormatted}`
+          : `Remaining bal.: ${balFormatted}`,
+        mobileBalanceLabel: unverified ? 'Reported Bal.' : 'Remaining Bal.',
+        mobileBalanceValue: unverified
+          ? `${balFormatted} (inspect to verify)`
+          : `${balFormatted} (check eligibility)`,
         detailBalanceLabel: 'Remaining Financial Balance',
         detailBalanceDisplay: `${balFormatted} (subject to eligibility)`,
         eligibilityDisclosure:
           'Calculated remaining financial balance is subject to backend refund eligibility rules.',
       };
-    case 'PARTIALLY_REFUNDED':
+    }
+    case 'PARTIALLY_REFUNDED': {
+      const unverified = refundSync === null;
       return {
         base,
         showNumericRefundableBalance: true,
         isSettledPayment: true,
         isMonetaryConsistent,
-        listBalanceLabel: `Refunded: ${refFormatted} · Bal: ${balFormatted}`,
-        mobileBalanceLabel: 'Refunded / Bal.',
+        listBalanceLabel: unverified
+          ? `Refunded: ${refFormatted} · Reported bal: ${balFormatted}`
+          : `Refunded: ${refFormatted} · Bal: ${balFormatted}`,
+        mobileBalanceLabel: unverified ? 'Refunded / Reported' : 'Refunded / Bal.',
         mobileBalanceValue: `${refFormatted} / ${balFormatted}`,
         detailBalanceLabel: 'Remaining Financial Balance',
         detailBalanceDisplay: `${balFormatted} (remaining financial balance)`,
         eligibilityDisclosure:
           'Remaining financial balance reflects confirmed refunds only and remains subject to eligibility review.',
       };
+    }
     case 'REFUNDED':
       return {
         base,
@@ -1379,6 +1448,136 @@ export function resolveAdminOperationalAttention(
   }
 
   return items;
+}
+
+const REFUNDABLE_PAYMENT_STATUSES = new Set<string>([
+  'COMPLETED',
+  'PARTIALLY_REFUNDED',
+  'REFUND_FAILED',
+]);
+
+/**
+ * Authoritative client-side refund eligibility gate matching PaymentService backend invariants.
+ * Fails closed whenever refund ledger verification is missing/contradictory, a pending refund exists,
+ * monetary totals diverge, order verification reports a mismatch, or an unresolved recovery attempt is active.
+ */
+export function evaluateAdminRefundEligibility(
+  payment: PaymentDto | null,
+  refundSync: PaymentDetailRefundSyncState | null,
+  refundBreakdown: AdminRefundTotalsBreakdown | null,
+  monetaryView: AdminPaymentMonetaryView | null,
+  orderVerification: AdminPaymentOrderVerification | null,
+  options: {
+    readonly mutating?: boolean;
+    readonly unresolvedBlocked?: boolean;
+    readonly registryCorrupted?: boolean;
+  } = {},
+): AdminRefundEligibility {
+  const ineligible = (reason: string): AdminRefundEligibility => ({
+    eligible: false,
+    canPartialRefund: false,
+    canFullRefund: false,
+    remainingBalanceCents: null,
+    originalAmountCents: null,
+    refundedAmountCents: null,
+    hasPriorFailedRefund: false,
+    reason,
+  });
+
+  if (!payment || !monetaryView) {
+    return ineligible('Select and load a payment record to evaluate refund eligibility.');
+  }
+  if (options.registryCorrupted) {
+    return ineligible(
+      'Local refund recovery storage is corrupted. Refresh payments and acknowledge recovery notice before issuing refunds.',
+    );
+  }
+  if (options.unresolvedBlocked) {
+    return ineligible(
+      'An interrupted refund attempt requires verification before initiating another refund for this payment.',
+    );
+  }
+  if (options.mutating) {
+    return ineligible('A refund request is currently in progress.');
+  }
+
+  const currency = typeof payment.currency === 'string' ? payment.currency.trim().toUpperCase() : '';
+  if (currency !== 'USD') {
+    return ineligible(`Unsupported payment currency "${payment.currency}" — only USD refunds are supported.`);
+  }
+
+  if (!monetaryView.isMonetaryConsistent) {
+    return ineligible(
+      'Refund initiation is blocked because payment monetary figures contain inconsistencies.',
+    );
+  }
+
+  if (!refundSync || refundSync.status !== 'verified') {
+    const msg =
+      refundSync?.status === 'contradictory'
+        ? 'Refund initiation is blocked while the refund ledger contains contradictory records.'
+        : 'Refund initiation is disabled until independent refund verification completes.';
+    return ineligible(msg);
+  }
+
+  if (!refundBreakdown || !refundBreakdown.isValid) {
+    return ineligible('Refund ledger breakdown is unverified; inspect records before issuing refunds.');
+  }
+
+  if (refundBreakdown.pendingCount > 0 || payment.status === 'REFUND_PENDING') {
+    return ineligible('A refund attempt is already pending confirmation for this payment.');
+  }
+
+  if (!REFUNDABLE_PAYMENT_STATUSES.has(payment.status)) {
+    switch (payment.status) {
+      case 'REFUNDED':
+        return ineligible('Payment has already been fully refunded ($0.00 remaining).');
+      case 'FAILED':
+        return ineligible('Failed payments were never settled and cannot be refunded.');
+      case 'INITIATED':
+      case 'PENDING':
+      case 'PROCESSING':
+        return ineligible('Payment settlement has not completed yet; refunds are unavailable.');
+      case 'UNKNOWN':
+        return ineligible('Payment gateway outcome is unconfirmed; refunds are disabled.');
+      default:
+        return ineligible(`Payment in status "${payment.status}" is not eligible for refund.`);
+    }
+  }
+
+  if (orderVerification?.status === 'mismatch') {
+    return ineligible(
+      'Associated order verification detected a customer or amount mismatch; resolve mismatch before refunding.',
+    );
+  }
+
+  const originalAmountCents = parseExactBackendCents(payment.amount, { allowZero: false });
+  const refundedAmountCents = parseExactBackendCents(payment.refundedAmount ?? 0, {
+    allowZero: true,
+  });
+  const remainingBalanceCents =
+    payment.refundableBalance === undefined || payment.refundableBalance === null
+      ? originalAmountCents !== null &&
+        refundedAmountCents !== null &&
+        refundedAmountCents <= originalAmountCents
+        ? originalAmountCents - refundedAmountCents
+        : null
+      : parseExactBackendCents(payment.refundableBalance, { allowZero: true });
+  if (remainingBalanceCents === null || remainingBalanceCents <= 0) {
+    return ineligible('No remaining refundable balance is available.');
+  }
+
+  return {
+    eligible: true,
+    canPartialRefund: remainingBalanceCents > 1,
+    canFullRefund: true,
+    remainingBalanceCents,
+    originalAmountCents,
+    refundedAmountCents,
+    hasPriorFailedRefund:
+      payment.status === 'REFUND_FAILED' || refundBreakdown.failedCount > 0,
+    reason: null,
+  };
 }
 
 export const ADMIN_PAYMENT_STATUS_FILTER_OPTIONS = PAYMENT_RECORD_STATUS_VALUES;

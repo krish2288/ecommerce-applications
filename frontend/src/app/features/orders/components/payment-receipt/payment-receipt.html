@@ -139,12 +139,12 @@
     </div>
     @if (hasRefundActivity()) {
       <div class="conf-receipt__total-row">
-        <dt>Amount Refunded</dt>
-        <dd>{{ payment().refundedAmount | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+        <dt>Verified Completed Refunds</dt>
+        <dd>{{ verifiedRefundedAmount() | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
       </div>
-      <div class="conf-receipt__total-row">
-        <dt>Remaining Refundable Balance</dt>
-        <dd>{{ payment().refundableBalance | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
+      <div class="conf-receipt__total-row conf-receipt__total-row--strong">
+        <dt>Net Settled Amount (After Refunds)</dt>
+        <dd>{{ netSettledAmount() | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
       </div>
     }
   </dl>

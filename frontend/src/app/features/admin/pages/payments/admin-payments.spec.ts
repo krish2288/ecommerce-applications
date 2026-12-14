@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
+import { ConfirmDialogService } from '../../../../shared/ui/confirm-dialog/confirm-dialog.service';
 import { PageResponse } from '../../../../core/api/page-response.model';
 import { AuthUser } from '../../../../core/auth/auth.model';
 import { AuthStore } from '../../../../core/auth/auth.store';
@@ -184,6 +185,27 @@ describe('AdminPaymentsPage', () => {
       const found = items.find((i) => i.id === id);
       return of<PaymentRefundDto[]>([...(found?.refunds ?? [])]);
     });
+    const refundPayment = vi.fn().mockReturnValue(
+      of({
+        kind: 'completed' as const,
+        httpStatus: 201 as const,
+        message: 'Refund processed',
+        refund: {
+          id: 901,
+          refundReference: 'RFND-901',
+          paymentId: 11,
+          orderId: 55,
+          amount: 50,
+          currency: 'USD',
+          status: 'COMPLETED',
+          reason: 'Customer requested partial adjustment',
+          gatewayRefundId: 'SIM-RFND-901',
+          simulated: true,
+          failureReason: null,
+          createdAt: '2026-12-14T12:25:00Z',
+        },
+      }),
+    );
     const getOrderById = vi.fn().mockImplementation((orderId: number) =>
       of(makeOrder({ id: orderId, orderNumber: `ORD-${orderId}` })),
     );
@@ -214,6 +236,7 @@ describe('AdminPaymentsPage', () => {
             getPaymentById,
             lookupPaymentByOrderId: vi.fn(),
             getPaymentRefunds,
+            refundPayment,
           },
         },
         {
@@ -253,12 +276,10 @@ describe('AdminPaymentsPage', () => {
     partialInspectBtn.click();
     await fixture.whenStable();
 
-    expect(el.textContent).toContain('Read-only financial inspection (Phase 9.14.1)');
+    expect(el.textContent).toContain('Simulated gateway only — refunds do not move real money');
     expect(el.textContent).toContain('RFND-301');
     expect(el.textContent).toContain('$47.49');
     expect(el.textContent).toContain('$167.84');
-    // Refund mutation controls must NOT be present in Phase 9.14.1
-    expect(el.textContent).not.toContain('Confirm & Issue');
   });
 
   it('validates ID lookup client-side without calling backend on malformed inputs', async () => {
@@ -392,5 +413,67 @@ describe('AdminPaymentsPage', () => {
     expect(el.textContent).toContain('Verification mismatch');
     expect(el.textContent).not.toContain('Refund ledger verified');
     expect(el.textContent).toContain('Refund summary totals withheld');
+    // Selected contradictory row in the list table also suppresses numeric refundable balance
+    const firstRowText = el.querySelector('tbody tr')?.textContent ?? '';
+    expect(firstRowText).toContain('Contradictory totals');
+    expect(firstRowText).not.toContain('Remaining bal.:');
+  });
+
+  it('opens partial refund drawer, confirms through ConfirmDialog with disclosure, and submits single refund', async () => {
+    const { fixture } = await setup([makePayment()]);
+    const paymentApi = TestBed.inject(PaymentApiService) as unknown as {
+      refundPayment: ReturnType<typeof vi.fn>;
+    };
+    const confirmDialog = TestBed.inject(ConfirmDialogService);
+    const confirmSpy = vi.spyOn(confirmDialog, 'confirm').mockReturnValue(of(true));
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('button[aria-label="Inspect payment PAY-ADMIN-11"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+
+    const partialBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Partial Refund'),
+    ) as HTMLButtonElement;
+    expect(partialBtn).toBeTruthy();
+    partialBtn.click();
+    await fixture.whenStable();
+
+    const amountInput = document.querySelector(
+      '.apr-form input',
+    ) as HTMLInputElement;
+    const reasonTextarea = document.querySelector(
+      '.apr-form textarea',
+    ) as HTMLTextAreaElement;
+    expect(amountInput).toBeTruthy();
+    expect(reasonTextarea).toBeTruthy();
+
+    amountInput.value = '50.00';
+    amountInput.dispatchEvent(new Event('input'));
+    amountInput.dispatchEvent(new Event('blur'));
+    reasonTextarea.value = 'Customer requested partial adjustment';
+    reasonTextarea.dispatchEvent(new Event('input'));
+    reasonTextarea.dispatchEvent(new Event('blur'));
+    await fixture.whenStable();
+
+    const reviewBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Review Refund'),
+    ) as HTMLButtonElement;
+    expect(reviewBtn).toBeTruthy();
+    expect(reviewBtn.disabled).toBe(false);
+    reviewBtn.click();
+    await fixture.whenStable();
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    const confirmOpts = confirmSpy.mock.calls[0][0];
+    expect(confirmOpts.message).toContain('$50.00');
+    expect(confirmOpts.message).toContain('NOT automatically restore inventory stock');
+    expect(confirmOpts.confirmLabel).toBe('Issue Refund');
+
+    expect(paymentApi.refundPayment).toHaveBeenCalledTimes(1);
+    expect(paymentApi.refundPayment.mock.calls[0][0]).toBe(11);
+    expect(paymentApi.refundPayment.mock.calls[0][1].amount).toBe(50);
+    expect(paymentApi.refundPayment.mock.calls[0][1].reason).toBe(
+      'Customer requested partial adjustment',
+    );
   });
 });

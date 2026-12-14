@@ -182,6 +182,40 @@ public class PaymentDTO {
         public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
     }
 
+    public static class FulfillmentFenceRequest {
+        @NotBlank(message = "Fulfillment fence token is required")
+        @Size(max = 64, message = "Fulfillment fence token must not exceed 64 characters")
+        private String fenceToken;
+
+        private Boolean committed;
+
+        public String getFenceToken() { return fenceToken; }
+        public void setFenceToken(String fenceToken) { this.fenceToken = fenceToken; }
+        public Boolean getCommitted() { return committed; }
+        public void setCommitted(Boolean committed) { this.committed = committed; }
+    }
+
+    public static class AdminRefundOperationLookupDTO {
+        private boolean found;
+        private boolean usedOnDifferentPayment;
+        private Long paymentId;
+        private String idempotencyKey;
+        private RefundDTO refund;
+
+        public boolean isFound() { return found; }
+        public void setFound(boolean found) { this.found = found; }
+        public boolean isUsedOnDifferentPayment() { return usedOnDifferentPayment; }
+        public void setUsedOnDifferentPayment(boolean usedOnDifferentPayment) {
+            this.usedOnDifferentPayment = usedOnDifferentPayment;
+        }
+        public Long getPaymentId() { return paymentId; }
+        public void setPaymentId(Long paymentId) { this.paymentId = paymentId; }
+        public String getIdempotencyKey() { return idempotencyKey; }
+        public void setIdempotencyKey(String idempotencyKey) { this.idempotencyKey = idempotencyKey; }
+        public RefundDTO getRefund() { return refund; }
+        public void setRefund(RefundDTO refund) { this.refund = refund; }
+    }
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public String getPaymentReference() { return paymentReference; }

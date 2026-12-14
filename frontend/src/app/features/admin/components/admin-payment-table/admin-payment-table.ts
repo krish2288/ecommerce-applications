@@ -2,7 +2,7 @@ import { CurrencyPipe, DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { Button } from '../../../../shared/ui/button/button';
-import { PaymentHistoryBadge } from '../../../payments/data/payment-history.model';
+import { PaymentHistoryBadge, PaymentDetailRefundSyncState } from '../../../payments/data/payment-history.model';
 import {
   describePaymentLedgerStatus,
   describePaymentSyncStatus,
@@ -25,6 +25,8 @@ export class AdminPaymentTable {
   readonly payments = input.required<readonly PaymentDto[]>();
   readonly selectedPaymentId = input<number | null>(null);
   readonly busy = input(false);
+  readonly inspectedPayment = input<PaymentDto | null>(null);
+  readonly inspectedRefundSync = input<PaymentDetailRefundSyncState | null>(null);
 
   readonly inspectRequested = output<PaymentDto>();
 
@@ -33,6 +35,11 @@ export class AdminPaymentTable {
   }
 
   protected monetaryView(payment: PaymentDto): AdminPaymentMonetaryView {
+    const inspected = this.inspectedPayment();
+    const sync = this.inspectedRefundSync();
+    if (inspected && inspected.id === payment.id && sync !== null) {
+      return buildAdminPaymentMonetarySummary(inspected, sync);
+    }
     return buildAdminPaymentMonetarySummary(payment, null);
   }
 

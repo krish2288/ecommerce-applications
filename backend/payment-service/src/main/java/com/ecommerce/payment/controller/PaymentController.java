@@ -111,6 +111,16 @@ public class PaymentController {
         return ResponseEntity.ok(ApiResponse.success("Refunds retrieved", paymentService.getRefundsForPayment(id, currentUser)));
     }
 
+    @GetMapping("/{id}/refunds/lookup")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<PaymentDTO.AdminRefundOperationLookupDTO>> lookupRefundOperation(
+            @PathVariable Long id,
+            @RequestParam String idempotencyKey) {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Refund operation lookup completed",
+                paymentService.lookupRefundOperation(id, idempotencyKey)));
+    }
+
     @GetMapping("/customer/{customerId}")
     public ResponseEntity<ApiResponse<Page<PaymentDTO>>> getPaymentsByCustomerId(
             @PathVariable Long customerId,

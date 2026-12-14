@@ -166,7 +166,8 @@ describe('PaymentDetailPage', () => {
     expect(el.textContent).toContain('RFND-AAA111');
     expect(el.textContent).toContain('$40.00');
     expect(el.textContent).toContain('$78.00');
-    expect(el.querySelector('a[href="/orders/91/confirmation"]')).not.toBeNull();
+    expect(el.textContent).toContain('Refund-adjusted simulated receipt is available showing verified partial refund totals.');
+    expect(el.querySelector('a[href="/orders/91/confirmation"]')?.textContent).toContain('View Refund-Adjusted Receipt');
     expect(el.querySelector('a[href="/account/orders/91"]')).not.toBeNull();
     expect(el.textContent).not.toMatch(/Issue Refund|Retry Payment/i);
   });

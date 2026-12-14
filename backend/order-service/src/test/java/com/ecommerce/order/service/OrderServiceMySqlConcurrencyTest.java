@@ -2,6 +2,8 @@ package com.ecommerce.order.service;
 
 import com.ecommerce.order.client.CatalogClient;
 import com.ecommerce.order.client.InventoryClient;
+import com.ecommerce.order.client.PaymentClient;
+import com.ecommerce.order.dto.InternalPaymentSummaryResponse;
 import com.ecommerce.order.dto.OrderDTO;
 import com.ecommerce.order.entity.Order;
 import com.ecommerce.order.entity.OrderItem;
@@ -35,7 +37,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -81,6 +85,8 @@ class OrderServiceMySqlConcurrencyTest {
     private CatalogClient catalogClient;
     @MockBean
     private InventoryClient inventoryClient;
+    @MockBean
+    private PaymentClient paymentClient;
 
     private final AuthenticatedUser customerUser = new AuthenticatedUser(10L, "qa@brevik.test", "CUSTOMER");
     private final AuthenticatedUser adminUser = new AuthenticatedUser(1L, "admin@brevik.test", "ADMIN");
@@ -89,6 +95,20 @@ class OrderServiceMySqlConcurrencyTest {
     @BeforeEach
     void setUp() {
         kafkaShouldFail.set(false);
+        when(paymentClient.getPaymentSummaryByOrderId(anyLong())).thenAnswer(inv -> {
+            InternalPaymentSummaryResponse summary = new InternalPaymentSummaryResponse();
+            summary.setOrderId(inv.getArgument(0));
+            summary.setStatus("COMPLETED");
+            summary.setRefunds(List.of());
+            return summary;
+        });
+        when(paymentClient.authorizeFulfillment(anyLong(), anyString())).thenAnswer(inv -> {
+            InternalPaymentSummaryResponse summary = new InternalPaymentSummaryResponse();
+            summary.setOrderId(inv.getArgument(0));
+            summary.setStatus("COMPLETED");
+            summary.setRefunds(List.of());
+            return summary;
+        });
         when(kafkaTemplate.send(anyString(), anyString(), anyString())).thenAnswer(inv -> {
             if (kafkaShouldFail.get()) {
                 CompletableFuture<Void> failed = new CompletableFuture<>();
@@ -629,6 +649,44 @@ class OrderServiceMySqlConcurrencyTest {
             } else {
                 assertThat(postRace.getOrderStatus()).isEqualTo(Order.OrderStatus.PROCESSING);
             }
+
+            // Refunded or refund-pending payments block fulfillment even when Order.paymentStatus is COMPLETED
+            Order refundedBehindScenes = persistReservedPendingOrder(10L, "admin-refund-block");
+            refundedBehindScenes.setOrderStatus(Order.OrderStatus.CONFIRMED);
+            refundedBehindScenes.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+            refundedBehindScenes.setPaymentClaimStatus(Order.PaymentClaimStatus.COMPLETED);
+            refundedBehindScenes.setInventoryStatus(Order.InventoryStatus.CONFIRMED);
+            for (OrderItem item : refundedBehindScenes.getItems()) {
+                item.setReservationStatus(OrderItem.ReservationStatus.CONFIRMED);
+            }
+            final Long refundedOrderId = orderRepository.saveAndFlush(refundedBehindScenes).getId();
+
+            InternalPaymentSummaryResponse fullRefundSummary = new InternalPaymentSummaryResponse();
+            fullRefundSummary.setOrderId(refundedOrderId);
+            fullRefundSummary.setStatus("REFUNDED");
+            when(paymentClient.authorizeFulfillment(eq(refundedOrderId), anyString())).thenReturn(fullRefundSummary);
+            assertThatThrownBy(() -> orderService.updateOrderStatus(refundedOrderId, Order.OrderStatus.PROCESSING))
+                    .isInstanceOf(OrderStateException.class)
+                    .hasMessageContaining("refunded");
+            assertThat(orderRepository.findById(refundedOrderId).orElseThrow().getOrderStatus())
+                    .isEqualTo(Order.OrderStatus.CONFIRMED);
+
+            // Fail closed when Payment Service fulfillment authorization is temporarily unavailable
+            when(paymentClient.authorizeFulfillment(eq(refundedOrderId), anyString())).thenThrow(
+                    new com.ecommerce.order.exception.ServiceUnavailableException(
+                            "Payment service unavailable", "PAYMENT_VERIFICATION_UNAVAILABLE"));
+            assertThatThrownBy(() -> orderService.updateOrderStatus(refundedOrderId, Order.OrderStatus.PROCESSING))
+                    .isInstanceOf(com.ecommerce.order.exception.ServiceUnavailableException.class);
+            assertThat(orderRepository.findById(refundedOrderId).orElseThrow().getOrderStatus())
+                    .isEqualTo(Order.OrderStatus.CONFIRMED);
+
+            InternalPaymentSummaryResponse partialRefundSummary = new InternalPaymentSummaryResponse();
+            partialRefundSummary.setOrderId(refundedOrderId);
+            partialRefundSummary.setStatus("PARTIALLY_REFUNDED");
+            partialRefundSummary.setRefunds(List.of());
+            when(paymentClient.authorizeFulfillment(eq(refundedOrderId), anyString())).thenReturn(partialRefundSummary);
+            assertThat(orderService.updateOrderStatus(refundedOrderId, Order.OrderStatus.PROCESSING).getOrderStatus())
+                    .isEqualTo(Order.OrderStatus.PROCESSING);
         } finally {
             pool.shutdownNow();
         }
@@ -748,5 +806,61 @@ class OrderServiceMySqlConcurrencyTest {
         order.addItem(item);
 
         return orderRepository.saveAndFlush(order);
+    }
+
+    @Test
+    void checkB_supersededFulfillmentTokenOrUncertainCommitFailure_blocksStaleCommitAndPreservesFailClosedFence() {
+        Order order = persistReservedPendingOrder(10L, "fence-superseded");
+        order.setOrderStatus(Order.OrderStatus.CONFIRMED);
+        order.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+        order.setPaymentClaimStatus(Order.PaymentClaimStatus.COMPLETED);
+        order.setInventoryStatus(Order.InventoryStatus.CONFIRMED);
+        for (OrderItem item : order.getItems()) {
+            item.setReservationStatus(OrderItem.ReservationStatus.CONFIRMED);
+        }
+        final Long orderId = orderRepository.saveAndFlush(order).getId();
+
+        // Subcase 1: Concurrent replacement coordination supersedes Order's TX1 fence token before TX2 commits ->
+        // original operation MUST reject with ORDER_CONCURRENTLY_MODIFIED and MUST NOT clear replacement token.
+        java.util.concurrent.atomic.AtomicReference<String> originalTokenRef = new java.util.concurrent.atomic.AtomicReference<>();
+        String replacementToken = "newer-fence-" + orderId;
+        when(paymentClient.authorizeFulfillment(eq(orderId), anyString())).thenAnswer(inv -> {
+            originalTokenRef.set(inv.getArgument(1));
+            orderRepository.findById(orderId).ifPresent(o -> {
+                o.setFulfillmentFenceToken(replacementToken);
+                orderRepository.saveAndFlush(o);
+            });
+            InternalPaymentSummaryResponse summary = new InternalPaymentSummaryResponse();
+            summary.setOrderId(orderId);
+            summary.setStatus("COMPLETED");
+            summary.setRefunds(List.of());
+            return summary;
+        });
+
+        assertThatThrownBy(() -> orderService.updateOrderStatus(orderId, Order.OrderStatus.PROCESSING))
+                .isInstanceOf(OrderStateException.class)
+                .satisfies(ex -> assertThat(((OrderStateException) ex).getErrorCode())
+                        .isEqualTo("ORDER_CONCURRENTLY_MODIFIED"));
+        Order afterSuperseded = orderRepository.findById(orderId).orElseThrow();
+        assertThat(afterSuperseded.getOrderStatus()).isEqualTo(Order.OrderStatus.CONFIRMED);
+        assertThat(afterSuperseded.getFulfillmentFenceToken()).isEqualTo(replacementToken);
+        org.mockito.Mockito.verify(paymentClient).releaseFulfillmentSafely(orderId, originalTokenRef.get(), false);
+
+        // Clean recovery commit with committed=true propagation
+        afterSuperseded.setFulfillmentFenceToken(null);
+        orderRepository.saveAndFlush(afterSuperseded);
+        org.mockito.Mockito.reset(paymentClient);
+        when(paymentClient.authorizeFulfillment(eq(orderId), anyString())).thenAnswer(inv -> {
+            originalTokenRef.set(inv.getArgument(1));
+            InternalPaymentSummaryResponse summary = new InternalPaymentSummaryResponse();
+            summary.setOrderId(orderId);
+            summary.setStatus("COMPLETED");
+            summary.setRefunds(List.of());
+            return summary;
+        });
+        assertThat(orderService.updateOrderStatus(orderId, Order.OrderStatus.PROCESSING).getOrderStatus())
+                .isEqualTo(Order.OrderStatus.PROCESSING);
+        org.mockito.Mockito.verify(paymentClient).releaseFulfillmentSafely(orderId, originalTokenRef.get(), true);
+        assertThat(orderRepository.findById(orderId).orElseThrow().getFulfillmentFenceToken()).isNull();
     }
 }

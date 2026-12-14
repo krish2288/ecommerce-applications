@@ -1,6 +1,7 @@
 package com.ecommerce.payment.config;
 
 import com.ecommerce.payment.dto.ApiResponse;
+import com.ecommerce.payment.security.InternalServiceAuthenticationFilter;
 import com.ecommerce.payment.security.JwtAuthenticationFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletResponse;
@@ -28,10 +29,15 @@ import java.io.IOException;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final InternalServiceAuthenticationFilter internalServiceAuthenticationFilter;
     private final ObjectMapper objectMapper;
 
-    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter, ObjectMapper objectMapper) {
+    public SecurityConfig(
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            InternalServiceAuthenticationFilter internalServiceAuthenticationFilter,
+            ObjectMapper objectMapper) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.internalServiceAuthenticationFilter = internalServiceAuthenticationFilter;
         this.objectMapper = objectMapper;
     }
 
@@ -51,13 +57,15 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                 .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
+                .requestMatchers("/api/internal/**").hasRole("INTERNAL_SERVICE")
                 .requestMatchers(HttpMethod.GET, "/api/payments/stats").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/payments").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/payments/*/refund").hasRole("ADMIN")
                 .requestMatchers("/api/payments/**").authenticated()
                 .anyRequest().authenticated()
             )
-            .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+            .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+            .addFilterAfter(internalServiceAuthenticationFilter, JwtAuthenticationFilter.class);
 
         return http.build();
     }

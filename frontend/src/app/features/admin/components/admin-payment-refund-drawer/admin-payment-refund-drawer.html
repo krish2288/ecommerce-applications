@@ -1,0 +1,155 @@
+<app-drawer
+  [open]="open()"
+  placement="right"
+  desktopWidth="460px"
+  [title]="drawerTitle()"
+  [description]="drawerDescription()"
+  [showCloseButton]="!mutating() && !confirming()"
+  [closeOnBackdrop]="!isDirty() && !mutating() && !confirming()"
+  [closeOnEscape]="!isDirty() && !mutating() && !confirming()"
+  closeLabel="Close refund drawer"
+  (closed)="onDrawerClosed($event)"
+>
+  @if (payment(); as current) {
+    <div class="apr-body">
+      <section class="apr-summary surface-card" aria-label="Verified payment balance">
+        <div class="apr-summary__head">
+          <strong class="tabular-nums">{{ current.paymentReference }}</strong>
+          <app-badge [variant]="mode() === 'full' ? 'warning' : 'info'">
+            {{ mode() === 'full' ? 'Full Remaining Refund' : 'Partial Refund' }}
+          </app-badge>
+        </div>
+
+        <dl class="apr-kv tabular-nums">
+          <div>
+            <dt>Original Settled Amount</dt>
+            <dd>{{ current.amount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+          </div>
+          <div>
+            <dt>Prior Completed Refunds</dt>
+            <dd>{{ (current.refundedAmount ?? 0) | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+          </div>
+          <div class="apr-kv__total">
+            <dt>Remaining Refundable Balance</dt>
+            <dd>
+              @if (remainingCents(); as rem) {
+                {{ rem / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}
+              } @else {
+                Unavailable
+              }
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      @if (eligibility()?.hasPriorFailedRefund) {
+        <div class="apr-alert apr-alert--warn" role="note">
+          <app-icon name="alert" size="sm" />
+          <p>
+            A previous refund attempt failed on this payment. Verify your refund reason and confirm only if a fresh attempt is intended.
+          </p>
+        </div>
+      }
+
+      @if (serverError(); as srvErr) {
+        <div class="apr-alert apr-alert--err" role="alert">
+          <app-icon name="alert" size="sm" />
+          <p>{{ srvErr }}</p>
+        </div>
+      }
+
+      <form class="apr-form" (submit)="$event.preventDefault(); onReviewRefund()">
+        @if (mode() === 'partial') {
+          <app-input
+            label="Refund Amount (USD)"
+            type="text"
+            inputMode="decimal"
+            placeholder="e.g. 25.00"
+            [required]="true"
+            [disabled]="mutating()"
+            [value]="amountInput()"
+            [error]="amountError()"
+            [hint]="
+              remainingCents() !== null
+                ? 'Enter between $0.01 and $' + (remainingCents()! / 100).toFixed(2)
+                : 'Enter a positive USD amount'
+            "
+            (valueChange)="amountInput.set($event)"
+            (blurred)="amountTouched.set(true)"
+          />
+        } @else {
+          <div class="apr-locked tabular-nums">
+            <span class="apr-locked__label">Authoritative Remaining Refund Amount</span>
+            <strong class="apr-locked__val">
+              @if (remainingCents(); as rem) {
+                {{ rem / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}
+              } @else {
+                Unavailable
+              }
+            </strong>
+            <span class="apr-locked__sub">
+              Backend computes exact remaining balance under transactional row lock.
+            </span>
+          </div>
+        }
+
+        <app-textarea
+          label="Refund Reason (Audit Trail)"
+          placeholder="Explain the customer or operational reason for this refund..."
+          [rows]="3"
+          [maxLength]="500"
+          [showCount]="true"
+          [required]="true"
+          [disabled]="mutating()"
+          [value]="reasonInput()"
+          [error]="reasonError()"
+          (valueChange)="reasonInput.set($event)"
+          (blurred)="reasonTouched.set(true)"
+        />
+      </form>
+
+      @if (postRefundPreview(); as preview) {
+        <section class="apr-preview tabular-nums" aria-label="Projected refund consequences">
+          <strong class="apr-preview__title">Projected Outcome After Refund</strong>
+          <div class="apr-preview__row">
+            <span>Remaining balance after refund</span>
+            <strong>{{ preview.afterRefundCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+          </div>
+          <div class="apr-preview__row">
+            <span>Expected payment status</span>
+            <strong>{{ preview.resultingStatus }}</strong>
+          </div>
+        </section>
+      }
+
+      <div class="apr-alert apr-alert--info" role="note">
+        <app-icon name="shield" size="sm" />
+        <p>
+          Simulated gateway only. Refunds do not transfer real money, replenish inventory stock automatically, or create physical return workflows.
+        </p>
+      </div>
+    </div>
+  }
+
+  <div drawer-footer class="apr-actions">
+    <app-button
+      variant="outline"
+      size="md"
+      type="button"
+      [disabled]="mutating() || confirming()"
+      (pressed)="onRequestClose()"
+    >
+      Cancel
+    </app-button>
+    <app-button
+      variant="primary"
+      size="md"
+      type="button"
+      [loading]="mutating()"
+      [disabled]="!canReview()"
+      (pressed)="onReviewRefund()"
+    >
+      Review Refund
+    </app-button>
+  </div>
+</app-drawer>

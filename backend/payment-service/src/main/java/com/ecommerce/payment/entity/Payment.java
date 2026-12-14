@@ -77,6 +77,18 @@ public class Payment {
     @Column(name = "claim_acquired", nullable = false)
     private boolean claimAcquired = false;
 
+    @Column(name = "fulfillment_fence_token", length = 64)
+    private String fulfillmentFenceToken;
+
+    @Column(name = "fulfillment_fence_expires_at")
+    private LocalDateTime fulfillmentFenceExpiresAt;
+
+    @Column(name = "fulfillment_committed", nullable = false)
+    private boolean fulfillmentCommitted = false;
+
+    @Column(name = "fulfillment_version", nullable = false)
+    private long fulfillmentVersion = 0L;
+
     @Column(nullable = false)
     private boolean simulated = true;
 
@@ -193,6 +205,26 @@ public class Payment {
 
     public boolean isClaimAcquired() { return claimAcquired; }
     public void setClaimAcquired(boolean claimAcquired) { this.claimAcquired = claimAcquired; }
+
+    public String getFulfillmentFenceToken() { return fulfillmentFenceToken; }
+    public void setFulfillmentFenceToken(String fulfillmentFenceToken) {
+        this.fulfillmentFenceToken = fulfillmentFenceToken;
+    }
+
+    public LocalDateTime getFulfillmentFenceExpiresAt() { return fulfillmentFenceExpiresAt; }
+    public void setFulfillmentFenceExpiresAt(LocalDateTime fulfillmentFenceExpiresAt) {
+        this.fulfillmentFenceExpiresAt = fulfillmentFenceExpiresAt;
+    }
+
+    public boolean isFulfillmentCommitted() { return fulfillmentCommitted; }
+    public void setFulfillmentCommitted(boolean fulfillmentCommitted) {
+        this.fulfillmentCommitted = fulfillmentCommitted;
+    }
+
+    public long getFulfillmentVersion() { return fulfillmentVersion; }
+    public void setFulfillmentVersion(long fulfillmentVersion) {
+        this.fulfillmentVersion = fulfillmentVersion;
+    }
 
     public boolean isSimulated() { return simulated; }
     public void setSimulated(boolean simulated) { this.simulated = simulated; }

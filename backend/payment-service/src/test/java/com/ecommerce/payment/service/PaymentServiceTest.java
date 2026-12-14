@@ -89,6 +89,13 @@ class PaymentServiceTest {
                 transactionManager,
                 "USD");
 
+        lenient().when(orderClient.getOrderSummaryInternal(anyLong())).thenAnswer(inv -> {
+            OrderSummaryResponse confirmed = eligibleOrder(inv.getArgument(0), 10L, "100.00");
+            confirmed.setOrderStatus("CONFIRMED");
+            confirmed.setPaymentStatus("COMPLETED");
+            return confirmed;
+        });
+
         storedPayment = null;
 
         lenient().when(paymentRepository.saveAndFlush(any(Payment.class))).thenAnswer(inv -> {
@@ -455,6 +462,79 @@ class PaymentServiceTest {
     }
 
     @Test
+    void refundPayment_invalidOutcomeOrExcessScale_failsBeforeClaimWithoutCorruptingCompletedPayment() {
+        storedPayment = new Payment();
+        storedPayment.setId(50L);
+        storedPayment.setOrderId(100L);
+        storedPayment.setCustomerId(10L);
+        storedPayment.setPaymentReference("PAY-50");
+        storedPayment.setGatewayTransactionId("SIM-GW-50");
+        storedPayment.setAmount(new BigDecimal("100.00"));
+        storedPayment.setRefundedAmount(new BigDecimal("0.00"));
+        storedPayment.setCurrency("USD");
+        storedPayment.setPaymentMethod(Payment.PaymentMethod.CARD);
+        storedPayment.setStatus(Payment.PaymentStatus.COMPLETED);
+
+        PaymentDTO.RefundRequest timeoutReq = new PaymentDTO.RefundRequest();
+        timeoutReq.setAmount(new BigDecimal("25.00"));
+        timeoutReq.setReason("Simulated timeout outcome attempt");
+        timeoutReq.setSimulatedOutcome("TIMEOUT");
+
+        assertThatThrownBy(() -> paymentService.refundPayment(50L, timeoutReq, "rf-timeout"))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("TIMEOUT");
+        assertThat(storedPayment.getStatus()).isEqualTo(Payment.PaymentStatus.COMPLETED);
+        verify(refundRepository, never()).saveAndFlush(any(PaymentRefund.class));
+
+        PaymentDTO.RefundRequest precisionReq = new PaymentDTO.RefundRequest();
+        precisionReq.setAmount(new BigDecimal("10.123"));
+        precisionReq.setReason("Too many decimals");
+
+        assertThatThrownBy(() -> paymentService.refundPayment(50L, precisionReq, "rf-scale"))
+                .isInstanceOf(InvalidRequestException.class);
+        assertThat(storedPayment.getStatus()).isEqualTo(Payment.PaymentStatus.COMPLETED);
+        verify(refundRepository, never()).saveAndFlush(any(PaymentRefund.class));
+
+        // Cross-payment idempotency key reuse is rejected with IDEMPOTENCY_CONFLICT
+        Payment otherPayment = new Payment();
+        otherPayment.setId(99L);
+        PaymentRefund usedOnOther = new PaymentRefund();
+        usedOnOther.setId(501L);
+        usedOnOther.setPayment(otherPayment);
+        when(refundRepository.findFirstByIdempotencyKey("rf-shared")).thenReturn(Optional.of(usedOnOther));
+
+        PaymentDTO.RefundRequest crossPaymentReq = new PaymentDTO.RefundRequest();
+        crossPaymentReq.setAmount(new BigDecimal("10.00"));
+        crossPaymentReq.setReason("Shared key test");
+        assertThatThrownBy(() -> paymentService.refundPayment(50L, crossPaymentReq, "rf-shared"))
+                .isInstanceOf(PaymentStateException.class)
+                .hasMessageContaining("another payment");
+
+        // Pre-existing PENDING refund row blocks additional refunds
+        when(refundRepository.existsByPaymentIdAndStatus(50L, PaymentRefund.RefundStatus.PENDING)).thenReturn(true);
+        PaymentDTO.RefundRequest blockedReq = new PaymentDTO.RefundRequest();
+        blockedReq.setAmount(new BigDecimal("10.00"));
+        blockedReq.setReason("Concurrent pending test");
+        assertThatThrownBy(() -> paymentService.refundPayment(50L, blockedReq, "rf-pending"))
+                .isInstanceOf(PaymentStateException.class)
+                .hasMessageContaining("already pending");
+
+        // Same-key replay while previous refund is still PENDING returns REFUND_IN_PROGRESS conflict (409)
+        PaymentRefund inflightPending = new PaymentRefund();
+        inflightPending.setId(502L);
+        inflightPending.setPayment(storedPayment);
+        inflightPending.setStatus(PaymentRefund.RefundStatus.PENDING);
+        inflightPending.setAmount(new BigDecimal("10.00"));
+        inflightPending.setCurrency("USD");
+        inflightPending.setReason("Concurrent pending test");
+        when(refundRepository.findByPaymentIdAndIdempotencyKey(50L, "rf-pending-same"))
+                .thenReturn(Optional.of(inflightPending));
+        assertThatThrownBy(() -> paymentService.refundPayment(50L, blockedReq, "rf-pending-same"))
+                .isInstanceOf(PaymentStateException.class)
+                .hasMessageContaining("currently processing");
+    }
+
+    @Test
     void queriesAndOwnershipChecks_enforceCrossCustomerProtectionAndPagination() {
         storedPayment = new Payment();
         storedPayment.setId(50L);
@@ -630,6 +710,112 @@ class PaymentServiceTest {
         assertThat(result.getContent()).isEmpty();
         assertThat(result.getTotalElements()).isEqualTo(11L);
         assertThat(result.getTotalPages()).isEqualTo(2);
+    }
+
+    @Test
+    void refundPayment_gatewayInterruptionAfterTx1_preservesRefundPendingInsteadOfMarkingFailed() {
+        Payment settled = new Payment();
+        settled.setId(55L);
+        settled.setOrderId(550L);
+        settled.setCustomerId(10L);
+        settled.setAmount(new BigDecimal("100.00"));
+        settled.setCurrency("USD");
+        settled.setRefundedAmount(BigDecimal.ZERO);
+        settled.setPaymentMethod(Payment.PaymentMethod.CARD);
+        settled.setStatus(Payment.PaymentStatus.COMPLETED);
+        settled.setPaymentReference("PAY-INT-55");
+        settled.setGatewayTransactionId("SIM-GW-55");
+        settled.setSimulated(true);
+        storedPayment = settled;
+
+        PaymentGateway failingGateway = org.mockito.Mockito.mock(PaymentGateway.class);
+        when(failingGateway.refund(any())).thenThrow(
+                new ServiceUnavailableException("Simulated network drop after gateway transmission", "GATEWAY_TIMEOUT"));
+        when(paymentRepository.findById(55L)).thenReturn(Optional.of(settled));
+        when(paymentRepository.findByIdForUpdate(55L)).thenReturn(Optional.of(settled));
+        when(refundRepository.findByPaymentIdAndIdempotencyKey(eq(55L), anyString())).thenReturn(Optional.empty());
+        when(refundRepository.findFirstByIdempotencyKey(anyString())).thenReturn(Optional.empty());
+        when(refundRepository.existsByPaymentIdAndStatus(55L, PaymentRefund.RefundStatus.PENDING)).thenReturn(false);
+
+        PaymentRefund persistedRefund = new PaymentRefund();
+        persistedRefund.setId(777L);
+        persistedRefund.setRefundReference("RFND-INT-777");
+        persistedRefund.setPayment(settled);
+        persistedRefund.setOrderId(550L);
+        persistedRefund.setCustomerId(10L);
+        persistedRefund.setAmount(new BigDecimal("40.00"));
+        persistedRefund.setCurrency("USD");
+        persistedRefund.setStatus(PaymentRefund.RefundStatus.PENDING);
+        when(refundRepository.saveAndFlush(any(PaymentRefund.class))).thenReturn(persistedRefund);
+        lenient().when(refundRepository.findById(777L)).thenReturn(Optional.of(persistedRefund));
+
+        OrderSummaryResponse confirmedOrder = eligibleOrder(550L, 10L, "100.00");
+        confirmedOrder.setOrderStatus("CONFIRMED");
+        confirmedOrder.setPaymentStatus("COMPLETED");
+        lenient().when(orderClient.getOrderById(eq(550L), anyString())).thenReturn(confirmedOrder);
+
+        PaymentService interruptedRefundService = new PaymentService(
+                paymentRepository, transactionRepository, refundRepository, orderClient,
+                failingGateway, eventProducer, transactionManager, "USD");
+
+        PaymentDTO.RefundRequest req = new PaymentDTO.RefundRequest();
+        req.setAmount(new BigDecimal("40.00"));
+        req.setReason("Interrupted network drop");
+
+        assertThatThrownBy(() -> interruptedRefundService.refundPayment(55L, req, "idem-int-55"))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .satisfies(ex -> assertThat(((ServiceUnavailableException) ex).getErrorCode())
+                        .isEqualTo("REFUND_OUTCOME_UNCERTAIN"));
+        assertThat(settled.getStatus()).isEqualTo(Payment.PaymentStatus.REFUND_PENDING);
+        assertThat(persistedRefund.getStatus()).isEqualTo(PaymentRefund.RefundStatus.PENDING);
+    }
+
+    @Test
+    void lookupRefundOperation_distinguishesExactMatchAbsentAndDifferentPaymentUsage() {
+        Payment p1 = new Payment();
+        p1.setId(55L);
+        Payment p2 = new Payment();
+        p2.setId(66L);
+        PaymentRefund r2 = new PaymentRefund();
+        r2.setId(88L);
+        r2.setPayment(p2);
+        r2.setOrderId(660L);
+        r2.setRefundReference("RFND-66");
+        r2.setAmount(new BigDecimal("20.00"));
+        r2.setCurrency("USD");
+        r2.setStatus(PaymentRefund.RefundStatus.COMPLETED);
+        r2.setReason("Other refund");
+
+        when(paymentRepository.findById(55L)).thenReturn(Optional.of(p1));
+        when(refundRepository.findByPaymentIdAndIdempotencyKey(55L, "key-on-66")).thenReturn(Optional.empty());
+        when(refundRepository.findFirstByIdempotencyKey("key-on-66")).thenReturn(Optional.of(r2));
+
+        PaymentDTO.AdminRefundOperationLookupDTO cross = paymentService.lookupRefundOperation(55L, "key-on-66");
+        assertThat(cross.isFound()).isFalse();
+        assertThat(cross.isUsedOnDifferentPayment()).isTrue();
+        assertThat(cross.getRefund()).isNull();
+    }
+
+    @Test
+    void releaseFulfillment_committedTrueLatchesMonotonicFulfillmentAndIgnoresMismatchedToken() {
+        Payment payment = new Payment();
+        payment.setId(55L);
+        payment.setOrderId(550L);
+        payment.setFulfillmentFenceToken("token-active");
+        payment.setFulfillmentVersion(2L);
+        when(paymentRepository.findByOrderIdForUpdate(550L)).thenReturn(Optional.of(payment));
+
+        // Delayed old token release does not clear active fence or mutate version
+        paymentService.releaseFulfillment(550L, "token-stale", true);
+        assertThat(payment.getFulfillmentFenceToken()).isEqualTo("token-active");
+        assertThat(payment.isFulfillmentCommitted()).isFalse();
+        assertThat(payment.getFulfillmentVersion()).isEqualTo(2L);
+
+        // Matching token committed=true latches monotonic fulfillmentCommitted and clears fence
+        paymentService.releaseFulfillment(550L, "token-active", true);
+        assertThat(payment.getFulfillmentFenceToken()).isNull();
+        assertThat(payment.isFulfillmentCommitted()).isTrue();
+        assertThat(payment.getFulfillmentVersion()).isEqualTo(3L);
     }
 
     private OrderSummaryResponse eligibleOrder(Long orderId, Long customerId, String finalAmount) {

@@ -24,7 +24,7 @@
         } @else if (store.isLoading()) {
           Loading payment records…
         } @else {
-          Read-only financial monitoring, transaction attempt ledgers, and refund verification
+          Financial monitoring, transaction ledgers, refund verification, and administrator refunds
         }
       </p>
     </div>
@@ -46,7 +46,7 @@
   <div class="apay-notice" role="note">
     <app-icon name="info" size="sm" />
     <p>
-      Review payment records by status, payment ID, order ID, or customer ID. Payment records show the latest available financial information; some payment and refund outcomes may require further verification. Search by payment reference, payment method filter, and date range is not available here.
+      Review payment records by status, payment ID, order ID, or customer ID, and execute verified refunds on eligible settled payments. Some payment and refund outcomes may require further verification. Search by payment reference, payment method filter, and date range is not available here.
     </p>
   </div>
 
@@ -241,7 +241,9 @@
         <app-admin-payment-table
           [payments]="store.payments()"
           [selectedPaymentId]="store.selectedPaymentId()"
-          [busy]="store.isLoading()"
+          [inspectedPayment]="store.detailPayment()"
+          [inspectedRefundSync]="store.refundSync()"
+          [busy]="store.isLoading() || store.isMutating()"
           (inspectRequested)="onInspectPayment($event)"
         />
 
@@ -277,8 +279,19 @@
           [refundBreakdown]="store.detailRefundBreakdown()"
           [orderVerification]="store.orderVerification()"
           [attentionItems]="store.detailAttentionItems()"
+          [mutating]="store.isMutating()"
+          [refundNotice]="store.refundNotice()"
+          [refundEligibility]="store.detailRefundEligibility()"
+          [unresolvedRefund]="store.detailUnresolvedRefund()"
+          [registryCorrupted]="store.refundRegistryCorrupted()"
           (retryPaymentRequested)="retryDetail($event)"
           (retryOrderVerificationRequested)="store.retryOrderVerification()"
+          (partialRefundRequested)="openRefundDrawer($event, 'partial')"
+          (fullRefundRequested)="openRefundDrawer($event, 'full')"
+          (verifyUnresolvedRefundRequested)="store.verifyUnresolvedRefund($event)"
+          (dismissUnresolvedRefundRequested)="store.dismissUnresolvedRefundNotice($event)"
+          (acknowledgeCorruptedStorageRequested)="store.acknowledgeCorruptedRefundStorage()"
+          (dismissRefundNoticeRequested)="store.dismissRefundNotice()"
         />
       </aside>
     }
@@ -311,9 +324,31 @@
         [refundBreakdown]="store.detailRefundBreakdown()"
         [orderVerification]="store.orderVerification()"
         [attentionItems]="store.detailAttentionItems()"
+        [mutating]="store.isMutating()"
+        [refundNotice]="store.refundNotice()"
+        [refundEligibility]="store.detailRefundEligibility()"
+        [unresolvedRefund]="store.detailUnresolvedRefund()"
+        [registryCorrupted]="store.refundRegistryCorrupted()"
         (retryPaymentRequested)="retryDetail($event)"
         (retryOrderVerificationRequested)="store.retryOrderVerification()"
+        (partialRefundRequested)="openRefundDrawer($event, 'partial')"
+        (fullRefundRequested)="openRefundDrawer($event, 'full')"
+        (verifyUnresolvedRefundRequested)="store.verifyUnresolvedRefund($event)"
+        (dismissUnresolvedRefundRequested)="store.dismissUnresolvedRefundNotice($event)"
+        (acknowledgeCorruptedStorageRequested)="store.acknowledgeCorruptedRefundStorage()"
+        (dismissRefundNoticeRequested)="store.dismissRefundNotice()"
       />
     </app-drawer>
   }
+
+  <app-admin-payment-refund-drawer
+    [open]="refundDrawerOpen()"
+    [mode]="refundDrawerMode()"
+    [payment]="store.detailPayment()"
+    [eligibility]="store.detailRefundEligibility()"
+    [mutating]="store.isMutating()"
+    [serverError]="refundDrawerServerError()"
+    (closed)="closeRefundDrawer()"
+    (submitRequested)="onSubmitRefund($event)"
+  />
 </section>

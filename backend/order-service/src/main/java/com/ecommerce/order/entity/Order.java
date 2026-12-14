@@ -82,6 +82,9 @@ public class Order {
     @Column(name = "reconciliation_status", nullable = false, length = 64)
     private ReconciliationStatus reconciliationStatus = ReconciliationStatus.NONE;
 
+    @Column(name = "fulfillment_fence_token", length = 64)
+    private String fulfillmentFenceToken;
+
     @Column(name = "shipping_address", nullable = false, length = 500)
     private String shippingAddress;
 
@@ -196,6 +199,9 @@ public class Order {
 
     public ReconciliationStatus getReconciliationStatus() { return reconciliationStatus; }
     public void setReconciliationStatus(ReconciliationStatus reconciliationStatus) { this.reconciliationStatus = reconciliationStatus; }
+
+    public String getFulfillmentFenceToken() { return fulfillmentFenceToken; }
+    public void setFulfillmentFenceToken(String fulfillmentFenceToken) { this.fulfillmentFenceToken = fulfillmentFenceToken; }
 
     public String getShippingAddress() { return shippingAddress; }
     public void setShippingAddress(String shippingAddress) { this.shippingAddress = shippingAddress; }

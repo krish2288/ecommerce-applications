@@ -2,8 +2,10 @@ package com.ecommerce.order.service;
 
 import com.ecommerce.order.client.CatalogClient;
 import com.ecommerce.order.client.InventoryClient;
+import com.ecommerce.order.client.PaymentClient;
 import com.ecommerce.order.dto.CartDTO;
 import com.ecommerce.order.dto.CatalogProductResponse;
+import com.ecommerce.order.dto.InternalPaymentSummaryResponse;
 import com.ecommerce.order.dto.OrderDTO;
 import com.ecommerce.order.entity.Cart;
 import com.ecommerce.order.entity.CartItem;
@@ -22,6 +24,7 @@ import com.ecommerce.order.repository.OrderRepository;
 import com.ecommerce.order.security.AuthenticatedUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -39,6 +42,7 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -95,10 +99,12 @@ public class OrderService {
     private final CartRepository cartRepository;
     private final CatalogClient catalogClient;
     private final InventoryClient inventoryClient;
+    private final PaymentClient paymentClient;
     private final OrderEventProducer orderEventProducer;
     private final OrderOutboxService orderOutboxService;
     private final TransactionTemplate transactionTemplate;
     private final TransactionTemplate requiresNewTransactionTemplate;
+    private final Clock clock;
 
     public OrderService(
             OrderRepository orderRepository,
@@ -109,7 +115,35 @@ public class OrderService {
             OrderEventProducer orderEventProducer,
             PlatformTransactionManager transactionManager) {
         this(orderRepository, orderItemRepository, cartRepository, catalogClient,
-                inventoryClient, orderEventProducer, null, transactionManager);
+                inventoryClient, orderEventProducer, null, null, transactionManager, Clock.systemDefaultZone());
+    }
+
+    public OrderService(
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            CartRepository cartRepository,
+            CatalogClient catalogClient,
+            InventoryClient inventoryClient,
+            OrderEventProducer orderEventProducer,
+            OrderOutboxService orderOutboxService,
+            PlatformTransactionManager transactionManager) {
+        this(orderRepository, orderItemRepository, cartRepository, catalogClient,
+                inventoryClient, orderEventProducer, orderOutboxService, null, transactionManager, Clock.systemDefaultZone());
+    }
+
+    public OrderService(
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            CartRepository cartRepository,
+            CatalogClient catalogClient,
+            InventoryClient inventoryClient,
+            OrderEventProducer orderEventProducer,
+            OrderOutboxService orderOutboxService,
+            PaymentClient paymentClient,
+            PlatformTransactionManager transactionManager) {
+        this(orderRepository, orderItemRepository, cartRepository, catalogClient,
+                inventoryClient, orderEventProducer, orderOutboxService, paymentClient, transactionManager,
+                Clock.systemDefaultZone());
     }
 
     @Autowired
@@ -121,7 +155,25 @@ public class OrderService {
             InventoryClient inventoryClient,
             OrderEventProducer orderEventProducer,
             OrderOutboxService orderOutboxService,
-            PlatformTransactionManager transactionManager) {
+            PaymentClient paymentClient,
+            PlatformTransactionManager transactionManager,
+            ObjectProvider<Clock> clockProvider) {
+        this(orderRepository, orderItemRepository, cartRepository, catalogClient,
+                inventoryClient, orderEventProducer, orderOutboxService, paymentClient, transactionManager,
+                clockProvider.getIfAvailable(Clock::systemDefaultZone));
+    }
+
+    public OrderService(
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            CartRepository cartRepository,
+            CatalogClient catalogClient,
+            InventoryClient inventoryClient,
+            OrderEventProducer orderEventProducer,
+            OrderOutboxService orderOutboxService,
+            PaymentClient paymentClient,
+            PlatformTransactionManager transactionManager,
+            Clock clock) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.cartRepository = cartRepository;
@@ -129,9 +181,11 @@ public class OrderService {
         this.inventoryClient = inventoryClient;
         this.orderEventProducer = orderEventProducer;
         this.orderOutboxService = orderOutboxService;
+        this.paymentClient = paymentClient;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewTransactionTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewTransactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.clock = clock != null ? clock : Clock.systemDefaultZone();
     }
 
     // ===================== Cart Operations =====================
@@ -637,18 +691,161 @@ public class OrderService {
         return mapOrderToDTO(saved);
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
+    public OrderDTO getInternalOrderSummary(Long orderId) {
+        Order order = orderRepository.findWithItemsById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId, "ORDER_NOT_FOUND"));
+        return mapOrderToDTO(order);
+    }
+
     public OrderDTO updateOrderStatus(Long orderId, Order.OrderStatus newStatus) {
         if (newStatus == null) {
             throw new InvalidRequestException("Order status is required", "INVALID_STATUS");
         }
-        Order order = orderRepository.findByIdForUpdate(orderId)
-                .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId, "ORDER_NOT_FOUND"));
 
-        if (newStatus == Order.OrderStatus.CANCELLED || newStatus == Order.OrderStatus.FAILED) {
-            assertEligibleForUnpaidCancellation(order);
+        if (!isFulfillmentStatus(newStatus) || paymentClient == null) {
+            return transactionTemplate.execute(status -> {
+                Order order = orderRepository.findByIdForUpdate(orderId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId, "ORDER_NOT_FOUND"));
+
+                if (newStatus == Order.OrderStatus.CANCELLED || newStatus == Order.OrderStatus.FAILED) {
+                    assertEligibleForUnpaidCancellation(order);
+                }
+
+                assertAllowedTransition(order, newStatus);
+                if (isFulfillmentStatus(newStatus)) {
+                    assertLocalFulfillmentPreconditions(order, newStatus);
+                }
+
+                order.setOrderStatus(newStatus);
+                List<OrderOutboxEvent> outboxEvents = new ArrayList<>();
+                outboxEvents.addAll(enqueueOrderStatusEvent(order, "ORDER_" + newStatus.name(), null));
+                if (newStatus == Order.OrderStatus.CANCELLED || newStatus == Order.OrderStatus.FAILED) {
+                    outboxEvents.addAll(releaseOrderInventoryViaOutbox(order));
+                }
+
+                Order saved = orderRepository.save(order);
+                dispatchOutboxAfterCommit(outboxEvents);
+                logger.info("Order status updated: orderNumber={}, newStatus={}", saved.getOrderNumber(), newStatus);
+                return mapOrderToDTO(saved);
+            });
         }
 
+        // Coordinated fulfillment path: never hold orders row lock across HTTP calls to Payment Service.
+        String fenceToken = UUID.randomUUID().toString();
+        Order.OrderStatus expectedFromStatus = transactionTemplate.execute(status -> {
+            Order order = orderRepository.findByIdForUpdate(orderId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId, "ORDER_NOT_FOUND"));
+            if (order.getFulfillmentFenceToken() != null && !order.getFulfillmentFenceToken().isBlank()) {
+                throw new OrderStateException(
+                        "Another fulfillment transition is unresolved or in progress for this order",
+                        "CONCURRENT_FULFILLMENT_IN_PROGRESS");
+            }
+            assertAllowedTransition(order, newStatus);
+            assertLocalFulfillmentPreconditions(order, newStatus);
+            order.setFulfillmentFenceToken(fenceToken);
+            orderRepository.saveAndFlush(order);
+            return order.getOrderStatus();
+        });
+
+        long fenceAcquiredAtMs = clock.millis();
+        InternalPaymentSummaryResponse summary;
+        try {
+            summary = paymentClient.authorizeFulfillment(orderId, fenceToken);
+        } catch (RuntimeException ex) {
+            clearOrderFulfillmentFenceSafely(orderId, fenceToken);
+            throw ex;
+        }
+
+        try {
+            assertPaymentSummaryAllowsFulfillment(summary);
+        } catch (RuntimeException ex) {
+            clearOrderFulfillmentFenceSafely(orderId, fenceToken);
+            paymentClient.releaseFulfillmentSafely(orderId, fenceToken, false);
+            throw ex;
+        }
+
+        if ((clock.millis() - fenceAcquiredAtMs) > 15_000L) {
+            clearOrderFulfillmentFenceSafely(orderId, fenceToken);
+            paymentClient.releaseFulfillmentSafely(orderId, fenceToken, false);
+            throw new ServiceUnavailableException(
+                    "Payment fulfillment authorization fence expired before commit; retry status transition",
+                    "PAYMENT_VERIFICATION_UNAVAILABLE");
+        }
+
+        java.util.concurrent.atomic.AtomicBoolean definitivelyAbortedBeforeCommit = new java.util.concurrent.atomic.AtomicBoolean(false);
+        OrderDTO result;
+        try {
+            result = transactionTemplate.execute(status -> {
+                Order order = orderRepository.findByIdForUpdate(orderId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId, "ORDER_NOT_FOUND"));
+                if (!fenceToken.equals(order.getFulfillmentFenceToken())) {
+                    definitivelyAbortedBeforeCommit.set(true);
+                    throw new OrderStateException(
+                            "Order fulfillment authorization was superseded or cleared before commit",
+                            "ORDER_CONCURRENTLY_MODIFIED");
+                }
+                if (order.getOrderStatus() != expectedFromStatus) {
+                    definitivelyAbortedBeforeCommit.set(true);
+                    throw new OrderStateException(
+                            "Order status changed concurrently while coordinating payment fulfillment check",
+                            "ORDER_CONCURRENTLY_MODIFIED");
+                }
+                if ((clock.millis() - fenceAcquiredAtMs) > 15_000L) {
+                    definitivelyAbortedBeforeCommit.set(true);
+                    throw new ServiceUnavailableException(
+                            "Payment fulfillment authorization fence expired while awaiting order commit; retry status transition",
+                            "PAYMENT_VERIFICATION_UNAVAILABLE");
+                }
+                try {
+                    assertAllowedTransition(order, newStatus);
+                    assertLocalFulfillmentPreconditions(order, newStatus);
+                } catch (RuntimeException ex) {
+                    definitivelyAbortedBeforeCommit.set(true);
+                    throw ex;
+                }
+
+                order.setFulfillmentFenceToken(null);
+                order.setOrderStatus(newStatus);
+                List<OrderOutboxEvent> outboxEvents = new ArrayList<>();
+                outboxEvents.addAll(enqueueOrderStatusEvent(order, "ORDER_" + newStatus.name(), null));
+
+                Order saved = orderRepository.saveAndFlush(order);
+                dispatchOutboxAfterCommit(outboxEvents);
+                logger.info("Order status updated: orderNumber={}, newStatus={}", saved.getOrderNumber(), newStatus);
+                return mapOrderToDTO(saved);
+            });
+        } catch (RuntimeException ex) {
+            if (definitivelyAbortedBeforeCommit.get()) {
+                clearOrderFulfillmentFenceSafely(orderId, fenceToken);
+                paymentClient.releaseFulfillmentSafely(orderId, fenceToken, false);
+            }
+            // Uncertain commit outcome: retain fail-closed fences on both Order & Payment until reconciliation.
+            throw ex;
+        }
+
+        paymentClient.releaseFulfillmentSafely(orderId, fenceToken, true);
+        return result;
+    }
+
+    private void clearOrderFulfillmentFenceSafely(Long orderId, String fenceToken) {
+        if (orderId == null || fenceToken == null || fenceToken.isBlank()) {
+            return;
+        }
+        try {
+            requiresNewTransactionTemplate.executeWithoutResult(status ->
+                    orderRepository.findByIdForUpdate(orderId).ifPresent(order -> {
+                        if (fenceToken.equals(order.getFulfillmentFenceToken())) {
+                            order.setFulfillmentFenceToken(null);
+                            orderRepository.save(order);
+                        }
+                    }));
+        } catch (Exception ex) {
+            logger.debug("Best-effort order fulfillment fence cleanup failed for orderId={}: {}", orderId, ex.getMessage());
+        }
+    }
+
+    private void assertAllowedTransition(Order order, Order.OrderStatus newStatus) {
         Set<Order.OrderStatus> allowed = ALLOWED_TRANSITIONS.getOrDefault(order.getOrderStatus(), Set.of());
         if (!allowed.contains(newStatus)) {
             if (newStatus == Order.OrderStatus.CANCELLED
@@ -662,23 +859,6 @@ public class OrderService {
                     String.format("Invalid order status transition from %s to %s", order.getOrderStatus(), newStatus),
                     "INVALID_STATE_TRANSITION");
         }
-
-        if (isFulfillmentStatus(newStatus)) {
-            assertFulfillmentPreconditions(order, newStatus);
-        }
-
-        order.setOrderStatus(newStatus);
-        List<OrderOutboxEvent> outboxEvents = new ArrayList<>();
-        outboxEvents.addAll(enqueueOrderStatusEvent(order, "ORDER_" + newStatus.name(), null));
-        if (newStatus == Order.OrderStatus.CANCELLED || newStatus == Order.OrderStatus.FAILED) {
-            outboxEvents.addAll(releaseOrderInventoryViaOutbox(order));
-        }
-
-        Order saved = orderRepository.save(order);
-        dispatchOutboxAfterCommit(outboxEvents);
-
-        logger.info("Order status updated: orderNumber={}, newStatus={}", saved.getOrderNumber(), newStatus);
-        return mapOrderToDTO(saved);
     }
 
     // ===================== Kafka Event Reconciliation =====================
@@ -1207,7 +1387,7 @@ public class OrderService {
                 || status == Order.OrderStatus.DELIVERED;
     }
 
-    private void assertFulfillmentPreconditions(Order order, Order.OrderStatus newStatus) {
+    private void assertLocalFulfillmentPreconditions(Order order, Order.OrderStatus newStatus) {
         if (order.getReconciliationStatus() == Order.ReconciliationStatus.INVENTORY_RECONCILIATION_REQUIRED) {
             throw new OrderStateException(
                     "Order requires inventory reconciliation before fulfillment progression",
@@ -1244,6 +1424,25 @@ public class OrderService {
                     "Waiting for inventory confirmation before advancing fulfillment (inventoryStatus="
                             + order.getInventoryStatus() + ")",
                     "ORDER_PRECONDITION_NOT_MET");
+        }
+    }
+
+    private void assertPaymentSummaryAllowsFulfillment(InternalPaymentSummaryResponse summary) {
+        if (summary == null || summary.getStatus() == null || summary.getStatus().isBlank()) {
+            throw new ServiceUnavailableException(
+                    "Payment service returned an incomplete payment summary",
+                    "PAYMENT_VERIFICATION_UNAVAILABLE");
+        }
+        String authoritativeStatus = summary.getStatus().trim().toUpperCase(java.util.Locale.ROOT);
+        if ("REFUNDED".equals(authoritativeStatus)) {
+            throw new OrderStateException(
+                    "Cannot advance fulfillment after payment has been refunded",
+                    "PAYMENT_REFUND_BLOCKS_FULFILLMENT");
+        }
+        if ("REFUND_PENDING".equals(authoritativeStatus) || summary.hasPendingRefund()) {
+            throw new OrderStateException(
+                    "Cannot advance fulfillment while a payment refund is pending",
+                    "PAYMENT_REFUND_BLOCKS_FULFILLMENT");
         }
     }
 

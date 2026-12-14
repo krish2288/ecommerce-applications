@@ -111,6 +111,46 @@ export interface ProcessPaymentRequestDto {
   readonly paymentMethod: SupportedPaymentMethod;
 }
 
+export interface RefundPaymentRequestDto {
+  readonly amount: number | null;
+  readonly reason: string;
+  readonly idempotencyKey?: string;
+}
+
+export interface AdminRefundOperationLookupDto {
+  readonly found: boolean;
+  readonly usedOnDifferentPayment: boolean;
+  readonly paymentId: number;
+  readonly idempotencyKey: string;
+  readonly refund: PaymentRefundDto | null;
+}
+
+export type AdminRefundSubmitOutcome =
+  | {
+      readonly kind: 'completed' | 'replayed';
+      readonly httpStatus: 200 | 201;
+      readonly message: string;
+      readonly refund: PaymentRefundDto;
+    }
+  | {
+      readonly kind: 'rejected';
+      readonly httpStatus: 400 | 404 | 409 | 422;
+      readonly errorCode: string | null;
+      readonly message: string;
+    }
+  | {
+      readonly kind: 'auth-error';
+      readonly httpStatus: 401 | 403;
+      readonly errorCode: string | null;
+      readonly message: string;
+    }
+  | {
+      readonly kind: 'ambiguous';
+      readonly httpStatus: number | null;
+      readonly errorCode: string | null;
+      readonly message: string;
+    };
+
 export type PaymentProcessOutcome =
   | {
       readonly kind: 'settled';

@@ -22,6 +22,8 @@ public interface PaymentOutboxEventRepository extends JpaRepository<PaymentOutbo
 
     Optional<PaymentOutboxEvent> findByEventId(String eventId);
 
+    List<PaymentOutboxEvent> findByAggregateIdAndEventType(Long aggregateId, String eventType);
+
     List<PaymentOutboxEvent> findTop50ByStatusInAndNextRetryAtLessThanEqualOrderByIdAsc(
             Collection<PaymentOutboxEvent.OutboxStatus> statuses,
             LocalDateTime now);

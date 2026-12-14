@@ -94,6 +94,37 @@ public class OrderClient {
     }
 
     /**
+     * Fetches authoritative order summary via internal service authentication (no user JWT required).
+     */
+    public OrderSummaryResponse getOrderSummaryInternal(Long orderId) {
+        String token = requireInternalSecret();
+        try {
+            ApiResponse<OrderSummaryResponse> response = restClient.get()
+                    .uri("/api/internal/orders/{orderId}", orderId)
+                    .header(INTERNAL_TOKEN_HEADER, token)
+                    .retrieve()
+                    .body(ORDER_RESPONSE_TYPE);
+
+            if (response == null || !response.isSuccess() || response.getData() == null) {
+                throw new ServiceUnavailableException(
+                        "Order service returned an invalid internal order payload",
+                        "ORDER_SERVICE_UNAVAILABLE");
+            }
+            return response.getData();
+        } catch (HttpClientErrorException.NotFound ex) {
+            throw new ResourceNotFoundException("Order not found with id: " + orderId, "ORDER_NOT_FOUND");
+        } catch (HttpClientErrorException.Forbidden | HttpClientErrorException.Unauthorized ex) {
+            throw translateAuthFailure(ex);
+        } catch (RestClientException ex) {
+            logger.warn("Internal order lookup failed for orderId={}: {}", orderId, ex.getMessage());
+            throw new ServiceUnavailableException(
+                    "Order service is currently unavailable",
+                    "ORDER_SERVICE_UNAVAILABLE",
+                    ex);
+        }
+    }
+
+    /**
      * Acquires or idempotently re-verifies the authoritative Order payment claim before gateway execution.
      */
     public OrderSummaryResponse acquirePaymentClaim(

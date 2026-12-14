@@ -2,8 +2,10 @@ package com.ecommerce.order.service;
 
 import com.ecommerce.order.client.CatalogClient;
 import com.ecommerce.order.client.InventoryClient;
+import com.ecommerce.order.client.PaymentClient;
 import com.ecommerce.order.dto.CartDTO;
 import com.ecommerce.order.dto.CatalogProductResponse;
+import com.ecommerce.order.dto.InternalPaymentSummaryResponse;
 import com.ecommerce.order.dto.OrderDTO;
 import com.ecommerce.order.entity.Cart;
 import com.ecommerce.order.entity.CartItem;
@@ -32,9 +34,13 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -497,6 +503,57 @@ class OrderServiceTest {
     }
 
     @Test
+    void updateOrderStatus_withPaymentClient_blocksRefundedAndPendingRefundWhileAllowingPartialRefund() {
+        PaymentClient mockPaymentClient = org.mockito.Mockito.mock(PaymentClient.class);
+        OrderService guardedOrderService = new OrderService(
+                orderRepository, orderItemRepository, cartRepository,
+                catalogClient, inventoryClient, orderEventProducer,
+                null, mockPaymentClient, transactionManager);
+
+        Order paidOrder = sampleOrder(110L, 10L, Order.OrderStatus.CONFIRMED, Order.InventoryStatus.CONFIRMED);
+        paidOrder.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+        paidOrder.setPaymentClaimStatus(Order.PaymentClaimStatus.COMPLETED);
+        when(orderRepository.findByIdForUpdate(110L)).thenReturn(Optional.of(paidOrder));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        InternalPaymentSummaryResponse refunded = new InternalPaymentSummaryResponse();
+        refunded.setOrderId(110L);
+        refunded.setStatus("REFUNDED");
+        when(mockPaymentClient.authorizeFulfillment(eq(110L), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(refunded);
+        assertThatThrownBy(() -> guardedOrderService.updateOrderStatus(110L, Order.OrderStatus.PROCESSING))
+                .isInstanceOf(OrderStateException.class)
+                .hasMessageContaining("refunded");
+
+        InternalPaymentSummaryResponse pendingRefund = new InternalPaymentSummaryResponse();
+        pendingRefund.setOrderId(110L);
+        pendingRefund.setStatus("REFUND_PENDING");
+        when(mockPaymentClient.authorizeFulfillment(eq(110L), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(pendingRefund);
+        assertThatThrownBy(() -> guardedOrderService.updateOrderStatus(110L, Order.OrderStatus.PROCESSING))
+                .isInstanceOf(OrderStateException.class)
+                .hasMessageContaining("pending");
+
+        org.mockito.Mockito.doThrow(new ServiceUnavailableException("Down", "PAYMENT_VERIFICATION_UNAVAILABLE"))
+                .when(mockPaymentClient).authorizeFulfillment(eq(110L), org.mockito.ArgumentMatchers.anyString());
+        assertThatThrownBy(() -> guardedOrderService.updateOrderStatus(110L, Order.OrderStatus.PROCESSING))
+                .isInstanceOf(ServiceUnavailableException.class);
+
+        InternalPaymentSummaryResponse partiallyRefunded = new InternalPaymentSummaryResponse();
+        partiallyRefunded.setOrderId(110L);
+        partiallyRefunded.setStatus("PARTIALLY_REFUNDED");
+        partiallyRefunded.setRefunds(List.of());
+        org.mockito.Mockito.doReturn(partiallyRefunded)
+                .when(mockPaymentClient).authorizeFulfillment(eq(110L), org.mockito.ArgumentMatchers.anyString());
+        OrderDTO allowed = guardedOrderService.updateOrderStatus(110L, Order.OrderStatus.PROCESSING);
+        assertThat(allowed.getOrderStatus()).isEqualTo(Order.OrderStatus.PROCESSING);
+        verify(mockPaymentClient, org.mockito.Mockito.times(2))
+                .releaseFulfillmentSafely(eq(110L), org.mockito.ArgumentMatchers.anyString(), eq(false));
+        verify(mockPaymentClient, org.mockito.Mockito.times(1))
+                .releaseFulfillmentSafely(eq(110L), org.mockito.ArgumentMatchers.anyString(), eq(true));
+    }
+
+    @Test
     void getCustomerOrders_validatesPaginationAndBatchLoadsItems() {
         assertThatThrownBy(() -> orderService.getCustomerOrders(10L, -1, 10, customerUser))
                 .isInstanceOf(InvalidRequestException.class);
@@ -562,6 +619,134 @@ class OrderServiceTest {
         verify(orderEventProducer, times(1)).publishOrderStatusEvent(multiOrder, "ORDER_CANCELLED");
         verify(orderEventProducer, times(1)).publishOrderCancelled(305L, "ORD-305", 10L, 1L, 2);
         verify(orderEventProducer, times(1)).publishOrderCancelled(305L, "ORD-305", 10L, 2L, 3);
+    }
+
+    @Test
+    void updateOrderStatus_withConcurrentFulfillmentFence_usesAuthorizeBeforeAdvancing() {
+        Order paidConfirmed = sampleOrder(410L, 10L, Order.OrderStatus.CONFIRMED, Order.InventoryStatus.CONFIRMED);
+        paidConfirmed.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+        paidConfirmed.setPaymentClaimStatus(Order.PaymentClaimStatus.COMPLETED);
+        when(orderRepository.findByIdForUpdate(410L)).thenReturn(Optional.of(paidConfirmed));
+
+        PaymentClient mockPaymentClient = org.mockito.Mockito.mock(PaymentClient.class);
+        when(mockPaymentClient.authorizeFulfillment(eq(410L), org.mockito.ArgumentMatchers.anyString())).thenThrow(
+                new OrderStateException("Cannot advance fulfillment while a payment refund is pending",
+                        "PAYMENT_REFUND_BLOCKS_FULFILLMENT"));
+
+        OrderService coordinatedService = new OrderService(
+                orderRepository, orderItemRepository, cartRepository, catalogClient,
+                inventoryClient, orderEventProducer, null, mockPaymentClient, transactionManager);
+
+        assertThatThrownBy(() -> coordinatedService.updateOrderStatus(410L, Order.OrderStatus.PROCESSING))
+                .isInstanceOf(OrderStateException.class)
+                .satisfies(ex -> assertThat(((OrderStateException) ex).getErrorCode())
+                        .isEqualTo("PAYMENT_REFUND_BLOCKS_FULFILLMENT"));
+        assertThat(paidConfirmed.getOrderStatus()).isEqualTo(Order.OrderStatus.CONFIRMED);
+        verify(mockPaymentClient, never()).releaseFulfillmentSafely(anyLong(), org.mockito.ArgumentMatchers.anyString());
+    }
+
+    @Test
+    void checkB_expiredAuthorizationBeforeAndDuringTx2Commit_abortsOrderAndCleansFenceSafely() {
+        Order paidConfirmed = sampleOrder(420L, 10L, Order.OrderStatus.CONFIRMED, Order.InventoryStatus.CONFIRMED);
+        paidConfirmed.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+        paidConfirmed.setPaymentClaimStatus(Order.PaymentClaimStatus.COMPLETED);
+        paidConfirmed.getItems().get(0).setReservationStatus(OrderItem.ReservationStatus.CONFIRMED);
+
+        AtomicLong nowMs = new AtomicLong(1_000_000L);
+        Clock testClock = new Clock() {
+            @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return Instant.ofEpochMilli(nowMs.get()); }
+        };
+
+        PaymentClient mockPaymentClient = org.mockito.Mockito.mock(PaymentClient.class);
+        when(orderRepository.findByIdForUpdate(420L)).thenReturn(Optional.of(paidConfirmed));
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(mockPaymentClient.authorizeFulfillment(eq(420L), org.mockito.ArgumentMatchers.anyString())).thenAnswer(inv -> {
+            // Case 1: Clock expires (>15s) right after authorizeFulfillment before TX2 enters
+            nowMs.addAndGet(16_000L);
+            InternalPaymentSummaryResponse ok = new InternalPaymentSummaryResponse();
+            ok.setOrderId(420L);
+            ok.setStatus("COMPLETED");
+            ok.setRefunds(List.of());
+            return ok;
+        });
+
+        OrderService timedService = new OrderService(
+                orderRepository, orderItemRepository, cartRepository, catalogClient,
+                inventoryClient, orderEventProducer, null, mockPaymentClient, transactionManager, testClock);
+
+        assertThatThrownBy(() -> timedService.updateOrderStatus(420L, Order.OrderStatus.PROCESSING))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .satisfies(ex -> assertThat(((ServiceUnavailableException) ex).getErrorCode())
+                        .isEqualTo("PAYMENT_VERIFICATION_UNAVAILABLE"));
+        assertThat(paidConfirmed.getOrderStatus()).isEqualTo(Order.OrderStatus.CONFIRMED);
+        assertThat(paidConfirmed.getFulfillmentFenceToken()).isNull();
+        verify(mockPaymentClient).releaseFulfillmentSafely(eq(420L), org.mockito.ArgumentMatchers.anyString(), eq(false));
+
+        // Case 2: Lock wait inside TX2 causes expiration after pre-TX2 check passed
+        nowMs.set(2_000_000L);
+        org.mockito.Mockito.reset(mockPaymentClient);
+        when(mockPaymentClient.authorizeFulfillment(eq(420L), org.mockito.ArgumentMatchers.anyString())).thenAnswer(inv -> {
+            InternalPaymentSummaryResponse ok = new InternalPaymentSummaryResponse();
+            ok.setOrderId(420L);
+            ok.setStatus("COMPLETED");
+            ok.setRefunds(List.of());
+            return ok;
+        });
+        AtomicLong forUpdateCalls = new AtomicLong(0);
+        when(orderRepository.findByIdForUpdate(420L)).thenAnswer(inv -> {
+            long c = forUpdateCalls.incrementAndGet();
+            if (c == 2L) {
+                // TX2 lock acquisition took >15s
+                nowMs.addAndGet(16_000L);
+            }
+            return Optional.of(paidConfirmed);
+        });
+
+        assertThatThrownBy(() -> timedService.updateOrderStatus(420L, Order.OrderStatus.PROCESSING))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .satisfies(ex -> assertThat(((ServiceUnavailableException) ex).getErrorCode())
+                        .isEqualTo("PAYMENT_VERIFICATION_UNAVAILABLE"));
+        assertThat(paidConfirmed.getOrderStatus()).isEqualTo(Order.OrderStatus.CONFIRMED);
+        assertThat(paidConfirmed.getFulfillmentFenceToken()).isNull();
+        verify(mockPaymentClient).releaseFulfillmentSafely(eq(420L), org.mockito.ArgumentMatchers.anyString(), eq(false));
+    }
+
+    @Test
+    void checkB_uncertainTx2CommitFailure_retainsFailClosedFenceWithoutReleasingPayment() {
+        Order paidConfirmed = sampleOrder(421L, 10L, Order.OrderStatus.CONFIRMED, Order.InventoryStatus.CONFIRMED);
+        paidConfirmed.setPaymentStatus(Order.PaymentStatus.COMPLETED);
+        paidConfirmed.setPaymentClaimStatus(Order.PaymentClaimStatus.COMPLETED);
+        paidConfirmed.getItems().get(0).setReservationStatus(OrderItem.ReservationStatus.CONFIRMED);
+
+        PaymentClient mockPaymentClient = org.mockito.Mockito.mock(PaymentClient.class);
+        when(orderRepository.findByIdForUpdate(421L)).thenReturn(Optional.of(paidConfirmed));
+        AtomicLong saves = new AtomicLong(0);
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(inv -> {
+            if (saves.incrementAndGet() == 2L) {
+                throw new RuntimeException("Simulated DB commit ambiguity");
+            }
+            return inv.getArgument(0);
+        });
+        InternalPaymentSummaryResponse ok = new InternalPaymentSummaryResponse();
+        ok.setOrderId(421L);
+        ok.setStatus("COMPLETED");
+        ok.setRefunds(List.of());
+        when(mockPaymentClient.authorizeFulfillment(eq(421L), org.mockito.ArgumentMatchers.anyString())).thenReturn(ok);
+
+        OrderService svc = new OrderService(
+                orderRepository, orderItemRepository, cartRepository, catalogClient,
+                inventoryClient, orderEventProducer, null, mockPaymentClient, transactionManager);
+
+        assertThatThrownBy(() -> svc.updateOrderStatus(421L, Order.OrderStatus.PROCESSING))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Simulated DB commit ambiguity");
+        verify(orderRepository, org.mockito.Mockito.times(2)).findByIdForUpdate(421L);
+        verify(mockPaymentClient, never()).releaseFulfillmentSafely(
+                anyLong(), org.mockito.ArgumentMatchers.anyString(), eq(false));
+        verify(mockPaymentClient, never()).releaseFulfillmentSafely(
+                anyLong(), org.mockito.ArgumentMatchers.anyString(), eq(true));
     }
 
     private CatalogProductResponse activeProduct(Long id, String sku, String name, String finalPrice) {

@@ -46,6 +46,16 @@ export class PaymentReceipt {
     return (p.refundedAmount ?? 0) > 0 || (p.refunds?.length ?? 0) > 0;
   });
 
+  protected readonly verifiedRefundedAmount = computed(
+    () => this.evaluation().monetary.refundedAmount,
+  );
+
+  protected readonly netSettledAmount = computed(() => {
+    const m = this.evaluation().monetary;
+    const paid = m.recordedPaymentAmount ?? this.payment().amount;
+    return Math.max(0, Math.round((paid - m.refundedAmount) * 100) / 100);
+  });
+
   protected readonly receiptStatusBanner = computed(() => {
     switch (this.evaluation().kind) {
       case 'sync-pending':
@@ -54,9 +64,12 @@ export class PaymentReceipt {
         return 'Historical Transaction Record — Paid order migrated from earlier ledger metadata.';
       case 'refund-related': {
         const evalState = this.evaluation();
-        return evalState.printPermitted
-          ? `Refund-Adjusted Transaction Record — Payment status: ${this.statusLabel()}.`
-          : `Refund-Adjusted Transaction Record (Printing Disabled) — ${evalState.blockingReason ?? 'Refund ledger verification required.'}`;
+        if (!evalState.printPermitted) {
+          return `Refund-Adjusted Transaction Record (Printing Disabled) — ${evalState.blockingReason ?? 'Refund ledger verification required.'}`;
+        }
+        return this.payment().status === 'REFUNDED'
+          ? 'Fully Refunded Transaction Record — Not an Active Paid Receipt ($0.00 Net Settled).'
+          : `Refund-Adjusted Transaction Record — Payment status: ${this.statusLabel()}.`;
       }
       default:
         return null;
