@@ -42,6 +42,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -820,6 +821,54 @@ class OrderServiceTest {
                 anyLong(), org.mockito.ArgumentMatchers.anyString(), eq(false));
         verify(mockPaymentClient, never()).releaseFulfillmentSafely(
                 anyLong(), org.mockito.ArgumentMatchers.anyString(), eq(true));
+    }
+
+    @Test
+    void getDashboardStats_aggregatesGroupedCountsWithZeroDefaultsAndEmptyDatabase() {
+        when(orderRepository.countGroupedByOrderStatus()).thenReturn(List.of(
+                orderStatusCount(Order.OrderStatus.PENDING, 3L),
+                orderStatusCount(Order.OrderStatus.CONFIRMED, 4L),
+                orderStatusCount(Order.OrderStatus.OUT_FOR_DELIVERY, 2L),
+                orderStatusCount(Order.OrderStatus.CANCELLED, 1L)
+        ));
+
+        Map<String, Object> stats = orderService.getDashboardStats();
+        assertThat(stats).containsEntry("totalOrders", 10L)
+                .containsEntry("pendingOrders", 3L)
+                .containsEntry("confirmedOrders", 4L)
+                .containsEntry("processingOrders", 0L)
+                .containsEntry("shippedOrders", 0L)
+                .containsEntry("deliveredOrders", 0L)
+                .containsEntry("cancelledOrders", 1L)
+                .containsEntry("failedOrders", 0L);
+
+        when(orderRepository.countGroupedByOrderStatus()).thenReturn(List.of());
+        Map<String, Object> emptyStats = orderService.getDashboardStats();
+        assertThat(emptyStats).containsEntry("totalOrders", 0L)
+                .containsEntry("pendingOrders", 0L)
+                .containsEntry("confirmedOrders", 0L)
+                .containsEntry("processingOrders", 0L)
+                .containsEntry("shippedOrders", 0L)
+                .containsEntry("deliveredOrders", 0L)
+                .containsEntry("cancelledOrders", 0L)
+                .containsEntry("failedOrders", 0L);
+
+        verify(orderRepository, times(2)).countGroupedByOrderStatus();
+        verify(orderRepository, never()).count();
+    }
+
+    private static OrderRepository.OrderStatusCount orderStatusCount(Order.OrderStatus status, long count) {
+        return new OrderRepository.OrderStatusCount() {
+            @Override
+            public Order.OrderStatus getStatus() {
+                return status;
+            }
+
+            @Override
+            public long getCount() {
+                return count;
+            }
+        };
     }
 
     private CatalogProductResponse activeProduct(Long id, String sku, String name, String finalPrice) {

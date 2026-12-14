@@ -564,14 +564,63 @@ class PaymentServiceTest {
         assertThatThrownBy(() -> paymentService.getAllPayments(-1, 10, null))
                 .isInstanceOf(InvalidRequestException.class);
 
-        when(paymentRepository.count()).thenReturn(4L);
-        lenient().when(paymentRepository.countByStatus(Payment.PaymentStatus.COMPLETED)).thenReturn(2L);
-        lenient().when(paymentRepository.countByStatus(Payment.PaymentStatus.FAILED)).thenReturn(1L);
-        lenient().when(paymentRepository.countByStatus(Payment.PaymentStatus.REFUNDED)).thenReturn(1L);
+        when(paymentRepository.countGroupedByStatus()).thenReturn(List.of(
+                paymentStatusCount(Payment.PaymentStatus.COMPLETED, 2L),
+                paymentStatusCount(Payment.PaymentStatus.FAILED, 1L),
+                paymentStatusCount(Payment.PaymentStatus.REFUNDED, 1L)
+        ));
         Map<String, Object> stats = paymentService.getPaymentStats();
         assertThat(stats.get("totalPayments")).isEqualTo(4L);
         assertThat(stats.get("successfulPayments")).isEqualTo(2L);
         assertThat(stats.get("refundedPayments")).isEqualTo(1L);
+    }
+
+    @Test
+    void getPaymentStats_aggregatesGroupedBucketsAndEmptyDatabaseInSingleQuery() {
+        when(paymentRepository.countGroupedByStatus()).thenReturn(List.of(
+                paymentStatusCount(Payment.PaymentStatus.COMPLETED, 5L),
+                paymentStatusCount(Payment.PaymentStatus.FAILED, 2L),
+                paymentStatusCount(Payment.PaymentStatus.PENDING, 3L),
+                paymentStatusCount(Payment.PaymentStatus.INITIATED, 4L),
+                paymentStatusCount(Payment.PaymentStatus.PROCESSING, 1L),
+                paymentStatusCount(Payment.PaymentStatus.REFUNDED, 2L),
+                paymentStatusCount(Payment.PaymentStatus.PARTIALLY_REFUNDED, 3L),
+                paymentStatusCount(Payment.PaymentStatus.UNKNOWN, 1L)
+        ));
+
+        Map<String, Object> stats = paymentService.getPaymentStats();
+        assertThat(stats).containsEntry("totalPayments", 21L)
+                .containsEntry("successfulPayments", 5L)
+                .containsEntry("failedPayments", 2L)
+                .containsEntry("pendingPayments", 8L)
+                .containsEntry("refundedPayments", 5L);
+
+        when(paymentRepository.countGroupedByStatus()).thenReturn(List.of());
+        Map<String, Object> emptyStats = paymentService.getPaymentStats();
+        assertThat(emptyStats).containsEntry("totalPayments", 0L)
+                .containsEntry("successfulPayments", 0L)
+                .containsEntry("failedPayments", 0L)
+                .containsEntry("pendingPayments", 0L)
+                .containsEntry("refundedPayments", 0L);
+
+        org.mockito.Mockito.verify(paymentRepository, org.mockito.Mockito.times(2)).countGroupedByStatus();
+        org.mockito.Mockito.verify(paymentRepository, never()).count();
+    }
+
+    private static PaymentRepository.PaymentStatusCount paymentStatusCount(
+            Payment.PaymentStatus status,
+            long count) {
+        return new PaymentRepository.PaymentStatusCount() {
+            @Override
+            public Payment.PaymentStatus getStatus() {
+                return status;
+            }
+
+            @Override
+            public long getCount() {
+                return count;
+            }
+        };
     }
 
     @Test

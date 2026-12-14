@@ -46,5 +46,11 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     List<Order> findByOrderStatus(Order.OrderStatus status);
 
-    long countByOrderStatus(Order.OrderStatus status);
+    interface OrderStatusCount {
+        Order.OrderStatus getStatus();
+        long getCount();
+    }
+
+    @Query("SELECT o.orderStatus AS status, COUNT(o) AS count FROM Order o GROUP BY o.orderStatus")
+    List<OrderStatusCount> countGroupedByOrderStatus();
 }

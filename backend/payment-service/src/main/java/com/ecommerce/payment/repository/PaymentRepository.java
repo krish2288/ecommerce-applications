@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -37,5 +38,11 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     Optional<Payment> findByPaymentReference(String paymentReference);
 
-    long countByStatus(Payment.PaymentStatus status);
+    interface PaymentStatusCount {
+        Payment.PaymentStatus getStatus();
+        long getCount();
+    }
+
+    @Query("SELECT p.status AS status, COUNT(p) AS count FROM Payment p GROUP BY p.status")
+    List<PaymentStatusCount> countGroupedByStatus();
 }

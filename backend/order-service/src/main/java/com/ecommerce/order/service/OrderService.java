@@ -559,15 +559,24 @@ public class OrderService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> getDashboardStats() {
+        Map<Order.OrderStatus, Long> countsByStatus = new EnumMap<>(Order.OrderStatus.class);
+        long totalOrders = 0L;
+        for (OrderRepository.OrderStatusCount row : orderRepository.countGroupedByOrderStatus()) {
+            long count = row.getCount();
+            totalOrders += count;
+            if (row.getStatus() != null) {
+                countsByStatus.put(row.getStatus(), count);
+            }
+        }
         Map<String, Object> stats = new LinkedHashMap<>();
-        stats.put("totalOrders", orderRepository.count());
-        stats.put("pendingOrders", orderRepository.countByOrderStatus(Order.OrderStatus.PENDING));
-        stats.put("confirmedOrders", orderRepository.countByOrderStatus(Order.OrderStatus.CONFIRMED));
-        stats.put("processingOrders", orderRepository.countByOrderStatus(Order.OrderStatus.PROCESSING));
-        stats.put("shippedOrders", orderRepository.countByOrderStatus(Order.OrderStatus.SHIPPED));
-        stats.put("deliveredOrders", orderRepository.countByOrderStatus(Order.OrderStatus.DELIVERED));
-        stats.put("cancelledOrders", orderRepository.countByOrderStatus(Order.OrderStatus.CANCELLED));
-        stats.put("failedOrders", orderRepository.countByOrderStatus(Order.OrderStatus.FAILED));
+        stats.put("totalOrders", totalOrders);
+        stats.put("pendingOrders", countsByStatus.getOrDefault(Order.OrderStatus.PENDING, 0L));
+        stats.put("confirmedOrders", countsByStatus.getOrDefault(Order.OrderStatus.CONFIRMED, 0L));
+        stats.put("processingOrders", countsByStatus.getOrDefault(Order.OrderStatus.PROCESSING, 0L));
+        stats.put("shippedOrders", countsByStatus.getOrDefault(Order.OrderStatus.SHIPPED, 0L));
+        stats.put("deliveredOrders", countsByStatus.getOrDefault(Order.OrderStatus.DELIVERED, 0L));
+        stats.put("cancelledOrders", countsByStatus.getOrDefault(Order.OrderStatus.CANCELLED, 0L));
+        stats.put("failedOrders", countsByStatus.getOrDefault(Order.OrderStatus.FAILED, 0L));
         return stats;
     }
 

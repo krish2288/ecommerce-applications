@@ -13,6 +13,9 @@ import com.ecommerce.payment.repository.PaymentRefundRepository;
 import com.ecommerce.payment.repository.PaymentRepository;
 import com.ecommerce.payment.repository.PaymentTransactionRepository;
 import com.ecommerce.payment.security.AuthenticatedUser;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -880,5 +883,42 @@ class PaymentServiceMySqlConcurrencyTest {
                 .isInstanceOf(PaymentStateException.class)
                 .satisfies(ex -> assertThat(((PaymentStateException) ex).getErrorCode())
                         .isEqualTo("CONCURRENT_FULFILLMENT_IN_PROGRESS"));
+    }
+
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
+
+    @Test
+    void f04_getPaymentStats_executesSingleGroupedQueryOnMySql() {
+        long pendingOrderId = ORDER_ID_SEQ.incrementAndGet();
+        Payment pending = new Payment();
+        pending.setPaymentReference("PAY-F04-" + pendingOrderId);
+        pending.setOrderId(pendingOrderId);
+        pending.setCustomerId(10L);
+        pending.setAmount(new BigDecimal("49.99"));
+        pending.setPaymentMethod(Payment.PaymentMethod.CARD);
+        pending.setStatus(Payment.PaymentStatus.PENDING);
+        paymentRepository.saveAndFlush(pending);
+
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+
+        java.util.Map<String, Object> stats = paymentService.getPaymentStats();
+
+        assertThat(statistics.getPrepareStatementCount()).isEqualTo(1L);
+        List<Payment> allPayments = paymentRepository.findAll();
+        assertThat(stats.get("totalPayments")).isEqualTo((long) allPayments.size());
+        assertThat(stats.get("successfulPayments"))
+                .isEqualTo(allPayments.stream().filter(p -> p.getStatus() == Payment.PaymentStatus.COMPLETED).count());
+        assertThat(stats.get("pendingPayments"))
+                .isEqualTo(allPayments.stream().filter(p ->
+                        p.getStatus() == Payment.PaymentStatus.PENDING
+                                || p.getStatus() == Payment.PaymentStatus.INITIATED
+                                || p.getStatus() == Payment.PaymentStatus.PROCESSING).count());
+        assertThat(stats.get("refundedPayments"))
+                .isEqualTo(allPayments.stream().filter(p ->
+                        p.getStatus() == Payment.PaymentStatus.REFUNDED
+                                || p.getStatus() == Payment.PaymentStatus.PARTIALLY_REFUNDED).count());
     }
 }

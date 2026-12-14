@@ -43,6 +43,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.EnumMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -590,15 +591,26 @@ public class PaymentService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> getPaymentStats() {
+        Map<Payment.PaymentStatus, Long> countsByStatus = new EnumMap<>(Payment.PaymentStatus.class);
+        long totalPayments = 0L;
+        for (PaymentRepository.PaymentStatusCount row : paymentRepository.countGroupedByStatus()) {
+            long count = row.getCount();
+            totalPayments += count;
+            if (row.getStatus() != null) {
+                countsByStatus.put(row.getStatus(), count);
+            }
+        }
         Map<String, Object> stats = new LinkedHashMap<>();
-        stats.put("totalPayments", paymentRepository.count());
-        stats.put("successfulPayments", paymentRepository.countByStatus(Payment.PaymentStatus.COMPLETED));
-        stats.put("failedPayments", paymentRepository.countByStatus(Payment.PaymentStatus.FAILED));
-        stats.put("pendingPayments", paymentRepository.countByStatus(Payment.PaymentStatus.PENDING)
-                + paymentRepository.countByStatus(Payment.PaymentStatus.INITIATED)
-                + paymentRepository.countByStatus(Payment.PaymentStatus.PROCESSING));
-        stats.put("refundedPayments", paymentRepository.countByStatus(Payment.PaymentStatus.REFUNDED)
-                + paymentRepository.countByStatus(Payment.PaymentStatus.PARTIALLY_REFUNDED));
+        stats.put("totalPayments", totalPayments);
+        stats.put("successfulPayments", countsByStatus.getOrDefault(Payment.PaymentStatus.COMPLETED, 0L));
+        stats.put("failedPayments", countsByStatus.getOrDefault(Payment.PaymentStatus.FAILED, 0L));
+        stats.put("pendingPayments",
+                countsByStatus.getOrDefault(Payment.PaymentStatus.PENDING, 0L)
+                + countsByStatus.getOrDefault(Payment.PaymentStatus.INITIATED, 0L)
+                + countsByStatus.getOrDefault(Payment.PaymentStatus.PROCESSING, 0L));
+        stats.put("refundedPayments",
+                countsByStatus.getOrDefault(Payment.PaymentStatus.REFUNDED, 0L)
+                + countsByStatus.getOrDefault(Payment.PaymentStatus.PARTIALLY_REFUNDED, 0L));
         return stats;
     }
 
@@ -781,7 +793,17 @@ public class PaymentService {
                         }
                     }
 
-                    Payment payment = paymentRepository.findByOrderIdForUpdate(orderId).orElseGet(() -> {
+                    Optional<Payment> lockedPayment = paymentRepository.findByOrderIdForUpdate(orderId);
+                    if (lockedPayment.isPresent() && idempotencyKey != null) {
+                        Optional<PaymentTransaction> committedTx = requiresNewTransactionTemplate.execute(
+                                s -> transactionRepository.findByCustomerIdAndIdempotencyKey(customerId, idempotencyKey));
+                        if (committedTx != null && committedTx.isPresent()) {
+                            return new PreparedCharge(
+                                    orderId, null, null, trustedAmount, null, null, committedTx.get());
+                        }
+                    }
+
+                    Payment payment = lockedPayment.orElseGet(() -> {
                         Payment created = new Payment();
                         created.setPaymentReference(generatePaymentReference());
                         created.setOrderId(orderId);

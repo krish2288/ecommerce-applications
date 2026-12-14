@@ -400,13 +400,7 @@ public class ProductService {
     }
 
     private Pageable buildSortedPageable(int page, int size, String sortBy, String sortDir) {
-        if (page < 0) {
-            throw new InvalidRequestException("Page index must not be negative", "INVALID_PAGINATION");
-        }
-        if (size < 1 || size > MAX_PAGE_SIZE) {
-            throw new InvalidRequestException(
-                    "Page size must be between 1 and " + MAX_PAGE_SIZE, "INVALID_PAGINATION");
-        }
+        Pageable base = buildPageable(page, size);
         if (sortBy == null || !ALLOWED_SORT_FIELDS.contains(sortBy)) {
             throw new InvalidRequestException("Unsupported sort field: " + sortBy, "INVALID_SORT_FIELD");
         }
@@ -418,7 +412,7 @@ public class ProductService {
         } else {
             throw new InvalidRequestException("Sort direction must be 'asc' or 'desc'", "INVALID_SORT_DIRECTION");
         }
-        return PageRequest.of(page, size, Sort.by(direction, sortBy));
+        return PageRequest.of(base.getPageNumber(), base.getPageSize(), Sort.by(direction, sortBy));
     }
 
     private void validatePriceRange(BigDecimal minPrice, BigDecimal maxPrice) {

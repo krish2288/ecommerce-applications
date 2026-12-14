@@ -405,4 +405,36 @@ class ProductServiceTest {
         assertThrows(ResourceNotFoundException.class,
                 () -> productService.deleteCategory(99L));
     }
+
+    @Test
+    @DisplayName("Pagination & Sorting - Reuses Bounds Validation and Preserves Error Codes")
+    void paginationAndSortingValidation_preservesBoundsAndSortErrorCodes() {
+        InvalidRequestException negPage = assertThrows(InvalidRequestException.class,
+                () -> productService.getAllProducts(-1, 10, "price", "asc"));
+        assertEquals("INVALID_PAGINATION", negPage.getErrorCode());
+
+        InvalidRequestException oversized = assertThrows(InvalidRequestException.class,
+                () -> productService.getAllProducts(0, 101, "price", "asc"));
+        assertEquals("INVALID_PAGINATION", oversized.getErrorCode());
+
+        InvalidRequestException badField = assertThrows(InvalidRequestException.class,
+                () -> productService.getAllProducts(0, 10, "unknownField", "asc"));
+        assertEquals("INVALID_SORT_FIELD", badField.getErrorCode());
+
+        InvalidRequestException badDir = assertThrows(InvalidRequestException.class,
+                () -> productService.getAllProducts(0, 10, "price", "sideways"));
+        assertEquals("INVALID_SORT_DIRECTION", badDir.getErrorCode());
+
+        when(productRepository.findByStatus(eq(Product.ProductStatus.ACTIVE), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(testProduct)));
+        when(categoryRepository.findAllById(Set.of(1L))).thenReturn(List.of(testCategory));
+
+        Page<ProductDTO> sorted = productService.getAllProducts(1, 5, "price", "desc");
+        assertEquals(1, sorted.getContent().size());
+        verify(productRepository).findByStatus(eq(Product.ProductStatus.ACTIVE), argThat(pageable ->
+                pageable.getPageNumber() == 1
+                        && pageable.getPageSize() == 5
+                        && pageable.getSort().getOrderFor("price") != null
+                        && pageable.getSort().getOrderFor("price").isDescending()));
+    }
 }

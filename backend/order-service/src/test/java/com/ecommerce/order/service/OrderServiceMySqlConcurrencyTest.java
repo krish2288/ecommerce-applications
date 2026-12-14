@@ -19,6 +19,9 @@ import com.ecommerce.order.repository.OrderOutboxEventRepository;
 import com.ecommerce.order.repository.OrderRepository;
 import com.ecommerce.order.security.AuthenticatedUser;
 import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -78,6 +81,9 @@ class OrderServiceMySqlConcurrencyTest {
     private OrderRepository orderRepository;
     @Autowired
     private CartRepository cartRepository;
+
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
     @Autowired
     private OrderOutboxEventRepository outboxRepository;
     @Autowired
@@ -920,6 +926,27 @@ class OrderServiceMySqlConcurrencyTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void f04_getDashboardStats_executesSingleGroupedQueryOnMySql() {
+        Order outForDelivery = persistReservedPendingOrder(10L, "f04-ofd");
+        outForDelivery.setOrderStatus(Order.OrderStatus.OUT_FOR_DELIVERY);
+        orderRepository.saveAndFlush(outForDelivery);
+
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+
+        java.util.Map<String, Object> stats = orderService.getDashboardStats();
+
+        assertThat(statistics.getPrepareStatementCount()).isEqualTo(1L);
+        List<Order> allOrders = orderRepository.findAll();
+        assertThat(stats.get("totalOrders")).isEqualTo((long) allOrders.size());
+        assertThat(stats.get("pendingOrders"))
+                .isEqualTo(allOrders.stream().filter(o -> o.getOrderStatus() == Order.OrderStatus.PENDING).count());
+        assertThat(stats.get("cancelledOrders"))
+                .isEqualTo(allOrders.stream().filter(o -> o.getOrderStatus() == Order.OrderStatus.CANCELLED).count());
     }
 
     private void stubCatalogAndStock(Long productId, String name, String sku, BigDecimal price) {
