@@ -103,18 +103,11 @@ export const routes: Routes = [
       },
       {
         path: 'products',
-        loadComponent: loadRouteStatus,
-        title: 'Products — BREVIK Admin',
-        data: {
-          kind: 'upcoming',
-          eyebrow: 'COMMERCE MANAGEMENT',
-          title: 'Product Catalog Administration',
-          description:
-            'Product creation, status updates, and soft deactivation will be activated in Phase 9.12.2.',
-          scheduledPhase: 'Phase 9.12.2',
-          primaryActionLabel: 'Return to Operational Overview',
-          primaryActionRoute: '/admin/overview',
-        } satisfies RouteStatusData,
+        loadComponent: () =>
+          import('./features/admin/pages/products/admin-products').then(
+            (m) => m.AdminProductsPage,
+          ),
+        title: 'Active Products — BREVIK Admin',
       },
       {
         path: 'categories',
@@ -125,8 +118,8 @@ export const routes: Routes = [
           eyebrow: 'COMMERCE MANAGEMENT',
           title: 'Category Administration',
           description:
-            'Category management with in-use conflict protection will be activated in Phase 9.12.2.',
-          scheduledPhase: 'Phase 9.12.2',
+            'Category management with in-use conflict protection will be activated in Phase 9.12.3.',
+          scheduledPhase: 'Phase 9.12.3',
           primaryActionLabel: 'Return to Operational Overview',
           primaryActionRoute: '/admin/overview',
         } satisfies RouteStatusData,

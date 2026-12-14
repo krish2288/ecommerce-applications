@@ -1,0 +1,285 @@
+<section class="ap-page" aria-labelledby="ap-heading">
+  <header class="ap-header">
+    <div class="ap-header__titles">
+      <div class="ap-header__heading-row">
+        <h1 id="ap-heading" class="ap-header__title">Active Products</h1>
+        @if (store.listStatus() === 'loaded') {
+          <app-badge [variant]="hasActiveFilters() ? 'info' : 'neutral'">
+            {{
+              hasActiveFilters()
+                ? store.totalElements() + ' matching results'
+                : store.totalElements() + ' total active'
+            }}
+          </app-badge>
+        }
+      </div>
+      <p class="ap-header__sub text-secondary">
+        @if (store.lastListSyncAt(); as syncedAt) {
+          Last verified catalog sync: {{ syncedAt | date: 'medium' }}
+          @if (hasActiveFilters()) {
+            · Filtered/search subset count shown (clear filters for global active total)
+          }
+        } @else if (store.isLoading()) {
+          Querying live Catalog Service…
+        } @else {
+          Gateway-verified ACTIVE catalog records
+        }
+      </p>
+    </div>
+
+    <div class="ap-header__actions">
+      <app-button
+        variant="outline"
+        size="md"
+        leadingIcon="refresh"
+        [loading]="store.isLoading()"
+        [disabled]="store.isLoading() || store.isMutating()"
+        (pressed)="store.refreshCurrentList()"
+      >
+        Refresh
+      </app-button>
+      <app-button
+        variant="primary"
+        size="md"
+        leadingIcon="plus"
+        [disabled]="store.isMutating()"
+        (pressed)="onOpenCreate()"
+      >
+        Add Product
+      </app-button>
+    </div>
+  </header>
+
+  <div class="ap-notice" role="note">
+    <app-icon name="info" size="sm" />
+    <p>
+      <strong>Active Catalog Scope:</strong> Backend list, filter, and search endpoints return
+      ACTIVE products only. Creating a product does <strong>not</strong> provision Inventory Service
+      stock (customers see <em>Availability Unconfirmed</em> until stock is added in Phase 9.13).
+      Soft deactivation sets status to INACTIVE while preserving historical orders; product
+      reactivation is unsupported.
+    </p>
+  </div>
+
+  @if (pageAmbiguousOutcome(); as ambiguous) {
+    <div class="ap-alert ap-alert--warn" role="alert">
+      <app-icon name="alert" size="sm" />
+      <div class="ap-alert__body">
+        <strong>Unconfirmed Catalog Operation</strong>
+        <p>{{ ambiguous.message }}</p>
+        @if (ambiguous.resolutionNote) {
+          <p>{{ ambiguous.resolutionNote }}</p>
+        }
+        <div class="ap-alert__actions">
+          @if (!ambiguous.reconciled) {
+            <app-button
+              variant="outline"
+              size="sm"
+              [loading]="store.reconciling()"
+              [disabled]="store.reconciling()"
+              (pressed)="store.reconcileAmbiguousOutcome()"
+            >
+              Verify Status in Catalog
+            </app-button>
+          }
+          <app-button variant="ghost" size="sm" (pressed)="store.dismissAmbiguousOutcome()">
+            Dismiss
+          </app-button>
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (store.mutationError() && store.drawerMode() === 'closed' && !pageAmbiguousOutcome()) {
+    <div class="ap-alert ap-alert--err" role="alert">
+      <app-icon name="alert" size="sm" />
+      <p>{{ store.mutationError() }}</p>
+    </div>
+  }
+
+  <div class="ap-toolbar surface-card">
+    <form class="ap-search-row" (submit)="onSearchSubmit($event)">
+      <div class="ap-search-row__input">
+        <app-input
+          label="Keyword Search"
+          type="search"
+          name="keyword"
+          leadingIcon="search"
+          placeholder="Search active names, descriptions, or brands (excludes SKU)…"
+          hint="Matches product name, description, and brand only (does not match SKU)."
+          [value]="draftKeyword()"
+          (valueChange)="draftKeyword.set($event)"
+        />
+      </div>
+      <div class="ap-search-row__btns">
+        <app-button variant="secondary" size="md" type="submit" [disabled]="store.isLoading()">
+          Search
+        </app-button>
+        @if (store.isSearchActive()) {
+          <app-button variant="outline" size="md" type="button" (pressed)="onClearSearch()">
+            Clear Search
+          </app-button>
+        }
+      </div>
+    </form>
+
+    @if (store.isSearchActive()) {
+      <p class="ap-search-limit" role="note">
+        Keyword search queries active product <strong>names, descriptions, and brands</strong> via
+        <code>/api/products/search</code> (does <strong>not</strong> match SKU, and cannot combine
+        with category, brand, price range, or sort parameters). Clear search to filter or sort.
+      </p>
+    }
+
+    <form class="ap-filters-grid" (submit)="onApplyFilters($event)">
+      <app-select
+        label="Category"
+        name="categoryId"
+        [options]="categoryOptions()"
+        [value]="draftCategoryId()"
+        [disabled]="store.isSearchActive()"
+        (valueChange)="draftCategoryId.set($event ?? '')"
+      />
+
+      <app-input
+        label="Brand (Exact)"
+        name="brand"
+        placeholder="e.g. SoundMax"
+        [value]="draftBrand()"
+        [disabled]="store.isSearchActive()"
+        (valueChange)="draftBrand.set($event)"
+      />
+
+      <app-input
+        label="Min Price"
+        name="minPrice"
+        inputMode="decimal"
+        placeholder="0.00"
+        [value]="draftMinPrice()"
+        [disabled]="store.isSearchActive()"
+        (valueChange)="draftMinPrice.set($event)"
+      />
+
+      <app-input
+        label="Max Price"
+        name="maxPrice"
+        inputMode="decimal"
+        placeholder="999.99"
+        [value]="draftMaxPrice()"
+        [disabled]="store.isSearchActive()"
+        (valueChange)="draftMaxPrice.set($event)"
+      />
+
+      <app-select
+        label="Sort By"
+        name="sortKey"
+        [options]="sortOptions"
+        [value]="draftSortKey()"
+        [disabled]="store.isSearchActive()"
+        (valueChange)="onSortChange($event)"
+      />
+
+      <app-select
+        label="Per Page"
+        name="pageSize"
+        [options]="pageSizeOptions"
+        [value]="store.query().size"
+        (valueChange)="onPageSizeChange($event)"
+      />
+
+      <div class="ap-filters-grid__actions">
+        <app-button
+          variant="outline"
+          size="md"
+          type="submit"
+          leadingIcon="filter"
+          [disabled]="store.isSearchActive() || store.isLoading()"
+        >
+          Apply Filters
+        </app-button>
+        @if (hasActiveFilters()) {
+          <app-button variant="ghost" size="md" type="button" (pressed)="onResetAllFilters()">
+            Reset
+          </app-button>
+        }
+      </div>
+    </form>
+
+    @if (filterValidationError(); as filterErr) {
+      <p class="ap-filter-err" role="alert">{{ filterErr }}</p>
+    }
+  </div>
+
+  @if (store.listStatus() === 'loading' || store.listStatus() === 'idle') {
+    <div class="ap-skel surface-card" aria-live="polite" aria-label="Loading active products">
+      <app-skeleton width="100%" height="44px" />
+      <app-skeleton width="100%" height="56px" />
+      <app-skeleton width="100%" height="56px" />
+      <app-skeleton width="100%" height="56px" />
+    </div>
+  } @else if (
+    store.listStatus() === 'error' ||
+    store.listStatus() === 'malformed' ||
+    store.listStatus() === 'unauthorized'
+  ) {
+    <app-error-state
+      [title]="
+        store.listStatus() === 'unauthorized'
+          ? 'Administrator Authorization Required'
+          : 'Unable to Load Products'
+      "
+      [message]="store.listError() ?? 'Catalog Service did not return valid product data.'"
+      [retryLabel]="store.listStatus() === 'unauthorized' ? null : 'Retry'"
+      (retry)="store.refreshCurrentList()"
+    />
+  } @else if (isEmptyResults()) {
+    <div class="surface-card">
+      <app-empty-state
+        icon="package"
+        [title]="hasActiveFilters() ? 'No active products match your criteria' : 'No active products found'"
+        [description]="
+          hasActiveFilters()
+            ? 'Adjust or clear your active search and filter controls.'
+            : 'Create your first ACTIVE catalog product using Add Product.'
+        "
+        [actionLabel]="hasActiveFilters() ? 'Reset Filters' : 'Add Product'"
+        (actionClick)="hasActiveFilters() ? onResetAllFilters() : onOpenCreate()"
+      />
+    </div>
+  } @else {
+    <app-admin-product-table
+      [products]="store.items()"
+      [busy]="store.isMutating()"
+      (editRequested)="onEditRequested($event)"
+      (deactivateRequested)="onDeactivateRequested($event)"
+    />
+
+    <app-pagination
+      [pageIndex]="store.query().page"
+      [totalPages]="store.totalPages()"
+      [totalElements]="store.totalElements()"
+      [pageSize]="store.query().size"
+      ariaLabel="Active products pagination"
+      (pageChange)="onPageChange($event)"
+    />
+  }
+
+  <app-admin-product-form-drawer
+    [mode]="store.drawerMode()"
+    [loadingTarget]="store.loadingEditTarget()"
+    [product]="store.editingProduct()"
+    [categories]="store.categories()"
+    [mutating]="store.isMutating()"
+    [reconciling]="store.reconciling()"
+    [serverError]="store.mutationError()"
+    [fieldErrors]="store.fieldErrors()"
+    [conflictState]="store.conflictState()"
+    [ambiguousState]="store.ambiguousOutcome()"
+    (createSubmitted)="onCreateSubmitted($event)"
+    (updateSubmitted)="onUpdateSubmitted($event)"
+    (reconcileRequested)="store.reconcileAmbiguousOutcome()"
+    (ambiguousDismissRequested)="store.dismissAmbiguousOutcome()"
+    (conflictReloadRequested)="store.adoptConflictLatestProduct($event)"
+    (closeRequested)="store.closeDrawer()"
+  />
+</section>

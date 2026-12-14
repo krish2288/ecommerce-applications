@@ -30,7 +30,9 @@ export type IconName =
   | 'layers'
   | 'refresh'
   | 'external-link'
-  | 'shield';
+  | 'shield'
+  | 'edit'
+  | 'trash';
 
 export type IconSize = 'xs' | 'sm' | 'md' | 'lg' | number;
 
@@ -193,6 +195,21 @@ const ICON_DEFINITIONS: Readonly<Record<IconName, SvgIconDefinition>> = {
   shield: {
     paths: [
       'M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6L12 3Z',
+    ],
+  },
+  edit: {
+    paths: [
+      'M12 20h9',
+      'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z',
+    ],
+  },
+  trash: {
+    paths: [
+      'M3 6h18',
+      'M8 6V4h8v2',
+      'M6 6l1 14h10l1-14',
+      'M10 11v5',
+      'M14 11v5',
     ],
   },
 };

@@ -1,0 +1,142 @@
+<!-- Desktop table presentation (>= 900px) -->
+<div class="apt-table-wrap surface-card">
+  <table class="apt-table">
+    <thead>
+      <tr>
+        <th scope="col">Product</th>
+        <th scope="col">SKU</th>
+        <th scope="col">Category</th>
+        <th scope="col">Pricing</th>
+        <th scope="col">Status</th>
+        <th scope="col" class="apt-table__actions-col">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (product of products(); track product.id) {
+        <tr>
+          <td>
+            <div class="apt-product">
+              <div class="apt-product__thumb">
+                <app-product-image
+                  [src]="mediaSrc(product)"
+                  [alt]="product.name"
+                  aspectRatio="1 / 1"
+                />
+              </div>
+              <div class="apt-product__meta">
+                <strong class="apt-product__name">{{ product.name }}</strong>
+                <span class="apt-product__brand">{{ product.brand || 'Unbranded' }}</span>
+              </div>
+            </div>
+          </td>
+          <td class="apt-sku tabular-nums">{{ product.sku }}</td>
+          <td>{{ categoryLabel(product) }}</td>
+          <td class="apt-price tabular-nums">
+            <span class="apt-price__final">{{ product.finalPrice | currency: 'USD' : 'symbol' : '1.2-2' }}</span>
+            @if (product.discountPercentage > 0) {
+              <span class="apt-price__base">
+                <s>{{ product.price | currency: 'USD' : 'symbol' : '1.2-2' }}</s>
+                <span class="apt-price__disc">-{{ product.discountPercentage }}%</span>
+              </span>
+            }
+          </td>
+          <td>
+            <app-badge [variant]="product.status === 'ACTIVE' ? 'success' : 'neutral'">
+              {{ product.status }}
+            </app-badge>
+          </td>
+          <td class="apt-actions">
+            <app-button
+              variant="outline"
+              size="md"
+              leadingIcon="edit"
+              [disabled]="busy()"
+              (pressed)="editRequested.emit(product)"
+            >
+              Edit
+            </app-button>
+            <app-button
+              variant="danger"
+              size="md"
+              leadingIcon="trash"
+              [disabled]="busy()"
+              (pressed)="deactivateRequested.emit(product)"
+            >
+              Deactivate
+            </app-button>
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</div>
+
+<!-- Responsive card presentation (< 900px) -->
+<ul class="apt-cards" role="list" aria-label="Active products list">
+  @for (product of products(); track product.id) {
+    <li class="apt-card surface-card">
+      <div class="apt-card__head">
+        <div class="apt-product">
+          <div class="apt-product__thumb">
+            <app-product-image
+              [src]="mediaSrc(product)"
+              [alt]="product.name"
+              aspectRatio="1 / 1"
+            />
+          </div>
+          <div class="apt-product__meta">
+            <strong class="apt-product__name">{{ product.name }}</strong>
+            <span class="apt-product__brand tabular-nums">
+              {{ product.sku }} · {{ product.brand || 'Unbranded' }}
+            </span>
+          </div>
+        </div>
+        <app-badge [variant]="product.status === 'ACTIVE' ? 'success' : 'neutral'">
+          {{ product.status }}
+        </app-badge>
+      </div>
+
+      <dl class="apt-card__details tabular-nums">
+        <div>
+          <dt>Category</dt>
+          <dd>{{ categoryLabel(product) }}</dd>
+        </div>
+        <div>
+          <dt>Base Price</dt>
+          <dd>{{ product.price | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+        </div>
+        <div>
+          <dt>Discount</dt>
+          <dd>{{ product.discountPercentage }}%</dd>
+        </div>
+        <div>
+          <dt>Final Price</dt>
+          <dd class="apt-price__final">{{ product.finalPrice | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+        </div>
+      </dl>
+
+      <div class="apt-card__actions">
+        <app-button
+          variant="outline"
+          size="md"
+          leadingIcon="edit"
+          [fullWidth]="true"
+          [disabled]="busy()"
+          (pressed)="editRequested.emit(product)"
+        >
+          Edit Product
+        </app-button>
+        <app-button
+          variant="danger"
+          size="md"
+          leadingIcon="trash"
+          [fullWidth]="true"
+          [disabled]="busy()"
+          (pressed)="deactivateRequested.emit(product)"
+        >
+          Deactivate
+        </app-button>
+      </div>
+    </li>
+  }
+</ul>

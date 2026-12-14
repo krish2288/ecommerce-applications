@@ -24,6 +24,28 @@ export interface ProductFilterQuery extends ProductListQuery {
   readonly maxPrice?: number | null;
 }
 
+export interface CreateProductRequest {
+  readonly sku: string;
+  readonly name: string;
+  readonly description?: string | null;
+  readonly categoryId: number;
+  readonly brand?: string | null;
+  readonly price: number;
+  readonly discountPercentage: number;
+  readonly imageUrl?: string | null;
+}
+
+export interface UpdateProductRequest {
+  readonly name?: string;
+  readonly description?: string | null;
+  readonly categoryId?: number;
+  readonly brand?: string | null;
+  readonly price?: number;
+  readonly discountPercentage?: number;
+  readonly imageUrl?: string | null;
+  readonly status?: string;
+}
+
 const EMPTY_PAGE: PageResponse<ProductDto> = {
   content: [],
   totalElements: 0,
@@ -147,6 +169,41 @@ export class CatalogApiService {
   /** Raw uncoerced category list (`GET /api/categories`). */
   getCategories(): Observable<readonly CategoryDto[] | null> {
     return this.api.get<readonly CategoryDto[]>('/categories').pipe(map((res) => res.data ?? null));
+  }
+
+  /** Creates a new catalog product (`POST /api/products`, `ROLE_ADMIN` only, zero auto-retry). */
+  createProduct(request: CreateProductRequest): Observable<ProductDto> {
+    return this.api.post<ProductDto>('/products', request).pipe(
+      map((res) => {
+        if (!res.data || typeof res.data.id !== 'number') {
+          throw new Error('Catalog response did not contain created product data.');
+        }
+        return res.data;
+      }),
+    );
+  }
+
+  /** Updates an existing catalog product (`PUT /api/products/{id}`, `ROLE_ADMIN` only, SKU immutable). */
+  updateProduct(id: number, request: UpdateProductRequest): Observable<ProductDto> {
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return throwError(() => new Error('Invalid product identifier.'));
+    }
+    return this.api.put<ProductDto>(`/products/${id}`, request).pipe(
+      map((res) => {
+        if (!res.data || typeof res.data.id !== 'number') {
+          throw new Error('Catalog response did not contain updated product data.');
+        }
+        return res.data;
+      }),
+    );
+  }
+
+  /** Soft-deactivates a catalog product (`DELETE /api/products/{id}`, sets status INACTIVE). */
+  deactivateProduct(id: number): Observable<void> {
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return throwError(() => new Error('Invalid product identifier.'));
+    }
+    return this.api.delete<void>(`/products/${id}`).pipe(map(() => undefined));
   }
 
   private normalizePage(page: PageResponse<ProductDto> | null | undefined): PageResponse<ProductDto> {

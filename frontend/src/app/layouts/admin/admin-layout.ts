@@ -27,7 +27,6 @@ export const ADMIN_NAVIGATION_ITEMS: readonly AdminNavItem[] = [
     route: '/admin/products',
     icon: 'package',
     section: 'COMMERCE MANAGEMENT',
-    scheduledPhase: '9.12.2',
   },
   {
     id: 'categories',
@@ -35,7 +34,7 @@ export const ADMIN_NAVIGATION_ITEMS: readonly AdminNavItem[] = [
     route: '/admin/categories',
     icon: 'tag',
     section: 'COMMERCE MANAGEMENT',
-    scheduledPhase: '9.12.2',
+    scheduledPhase: '9.12.3',
   },
   {
     id: 'inventory',
@@ -119,7 +118,10 @@ export class AdminLayout {
 
   protected readonly sectionTitle = computed(() => {
     const item = this.activeNavItem();
-    return item.id === 'overview' ? 'Operations Console' : `${item.label} (Scheduled)`;
+    if (item.id === 'overview') {
+      return 'Operations Console';
+    }
+    return item.scheduledPhase ? `${item.label} (Scheduled)` : item.label;
   });
 
   protected readonly breadcrumbs = computed<readonly BreadcrumbItem[]>(() => {

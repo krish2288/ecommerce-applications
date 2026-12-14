@@ -1,0 +1,260 @@
+<app-drawer
+  [open]="mode() !== 'closed'"
+  placement="right"
+  desktopWidth="540px"
+  [title]="drawerTitle()"
+  [description]="drawerDescription()"
+  [showCloseButton]="!isDirty() && !mutating()"
+  [closeOnBackdrop]="!isDirty() && !mutating()"
+  [closeOnEscape]="!isDirty() && !mutating()"
+  closeLabel="Close product form"
+  (closed)="onDrawerClosed($event)"
+>
+  <div class="apf-body" (keydown.escape)="onEscapePressed($event)">
+    @if (loadingTarget()) {
+      <div class="apf-skel" aria-live="polite" aria-label="Loading authoritative product details">
+        <app-skeleton width="60%" height="20px" />
+        <app-skeleton width="100%" height="44px" />
+        <app-skeleton width="100%" height="44px" />
+        <app-skeleton width="100%" height="96px" />
+      </div>
+    } @else {
+      @if (conflictState(); as conflict) {
+        <div class="apf-alert apf-alert--warn" role="alert">
+          <app-icon name="alert" size="sm" />
+          <div class="apf-alert__content">
+            <strong>Conflicting Server Update Detected</strong>
+            <p>{{ conflict.message }}</p>
+            <p class="apf-alert__meta tabular-nums">
+              Server record: {{ conflict.latestProduct.name }} · Final
+              {{ conflict.latestProduct.finalPrice | currency: 'USD' : 'symbol' : '1.2-2' }} ({{ conflict.latestProduct.status }})
+            </p>
+            @if (conflict.latestProduct.status === 'ACTIVE') {
+              <app-button
+                variant="outline"
+                size="sm"
+                type="button"
+                (pressed)="conflictReloadRequested.emit(conflict.latestProduct)"
+              >
+                Load Latest Server Values
+              </app-button>
+            }
+          </div>
+        </div>
+      }
+
+      @if (ambiguousState(); as ambiguous) {
+        <div class="apf-alert apf-alert--warn" role="alert">
+          <app-icon name="alert" size="sm" />
+          <div class="apf-alert__content">
+            <strong>Uncertain Mutation Outcome</strong>
+            <p>{{ ambiguous.message }}</p>
+            @if (ambiguous.resolutionNote) {
+              <p class="apf-alert__meta">{{ ambiguous.resolutionNote }}</p>
+            }
+            <div class="apf-alert__actions">
+              @if (!ambiguous.reconciled) {
+                <app-button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  [loading]="reconciling()"
+                  [disabled]="reconciling()"
+                  (pressed)="reconcileRequested.emit()"
+                >
+                  Verify Status in Catalog
+                </app-button>
+              }
+              @if (ambiguous.resolutionNote || ambiguous.resolutionStatus === 'unresolved') {
+                <app-button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  [disabled]="reconciling() || mutating()"
+                  (pressed)="ambiguousDismissRequested.emit()"
+                >
+                  Dismiss Warning
+                </app-button>
+              }
+            </div>
+          </div>
+        </div>
+      }
+
+      @if (serverError(); as errMsg) {
+        <div class="apf-alert apf-alert--err" role="alert">
+          <app-icon name="alert" size="sm" />
+          <p>{{ errMsg }}</p>
+        </div>
+      }
+
+      @if (mode() === 'create') {
+        <div class="apf-alert apf-alert--info" role="note">
+          <app-icon name="info" size="sm" />
+          <p>
+            Creates a catalog record only — new products do <strong>not</strong> provision Inventory
+            Service stock. Shoppers see <em>Availability Unconfirmed</em> until stock is added
+            (Phase 9.13).
+          </p>
+        </div>
+      }
+
+      <form id="apf-product-form" class="apf-form" [formGroup]="form" (ngSubmit)="onSubmit()" novalidate>
+        <div class="apf-sku-row">
+          @if (mode() === 'edit' && product(); as target) {
+            <div class="apf-immutable">
+              <div class="apf-immutable__head">
+                <span class="apf-immutable__label">SKU (Immutable)</span>
+                <app-badge variant="neutral">{{ target.status }}</app-badge>
+              </div>
+              <p class="apf-immutable__value tabular-nums">{{ target.sku }}</p>
+            </div>
+          } @else {
+            <app-input
+              label="SKU"
+              name="sku"
+              placeholder="e.g. BRV-DESK-001"
+              [hint]="'Required, unique, max ' + skuLimit + ' characters. Cannot be changed later.'"
+              [required]="true"
+              [error]="fieldError('sku')"
+              formControlName="sku"
+            />
+          }
+        </div>
+
+        <app-input
+          label="Product Name"
+          name="name"
+          placeholder="Minimalist Oak Standing Desk"
+          [hint]="'Required, max ' + nameLimit + ' characters.'"
+          [required]="true"
+          [error]="fieldError('name')"
+          formControlName="name"
+        />
+
+        <div class="apf-two-col">
+          <app-select
+            label="Category"
+            name="categoryId"
+            placeholder="Select active category"
+            [options]="categoryOptions()"
+            [required]="true"
+            [error]="fieldError('categoryId')"
+            formControlName="categoryId"
+          />
+
+          <app-input
+            label="Brand"
+            name="brand"
+            placeholder="Optional brand name"
+            hint="Max 100 characters"
+            [error]="fieldError('brand')"
+            formControlName="brand"
+          />
+        </div>
+
+        <div class="apf-two-col">
+          <app-input
+            label="Base Price (USD)"
+            name="price"
+            inputMode="decimal"
+            placeholder="149.99"
+            hint="0.01 – 99,999,999.99"
+            [required]="true"
+            [error]="fieldError('price')"
+            formControlName="price"
+          />
+
+          <app-input
+            label="Discount %"
+            name="discountPercentage"
+            inputMode="decimal"
+            placeholder="0.00"
+            hint="0.00 – 100.00"
+            [error]="fieldError('discountPercentage')"
+            formControlName="discountPercentage"
+          />
+        </div>
+
+        <div class="apf-price-preview tabular-nums" aria-live="polite">
+          <span class="apf-price-preview__label">Estimated Final Price Preview</span>
+          @if (pricePreview().valid && pricePreview().finalPrice !== null) {
+            <strong class="apf-price-preview__val">
+              {{ pricePreview().finalPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+            </strong>
+          } @else {
+            <span class="apf-price-preview__muted">Enter valid price and discount</span>
+          }
+          <span class="apf-price-preview__note">
+            Preview mirrors HALF_UP calculation; backend response confirms the authoritative saved price.
+          </span>
+          @if (isZeroFinalPrice()) {
+            <p class="apf-price-preview__warn" role="note">
+              100% discount results in a $0.00 catalog price. Checkout pricing and Payment Service
+              require a positive payable amount (&gt; $0.00) and reject $0.00 orders with
+              <code>INVALID_ORDER_TOTAL</code>.
+            </p>
+          }
+        </div>
+
+        <app-input
+          label="Image URL"
+          name="imageUrl"
+          type="url"
+          placeholder="https://... or /images/products/..."
+          [hint]="'Optional, max ' + imageUrlLimit + ' chars. External prototype CDNs rejected.'"
+          [error]="fieldError('imageUrl')"
+          formControlName="imageUrl"
+        />
+
+        <div class="apf-media-preview">
+          <div class="apf-media-preview__thumb">
+            <app-product-image
+              [src]="imagePreviewState().src"
+              [alt]="form.controls.name.value || 'Product preview'"
+              aspectRatio="1 / 1"
+            />
+          </div>
+          <div class="apf-media-preview__meta">
+            <strong>{{ imagePreviewState().label }}</strong>
+            <span>{{ imagePreviewState().note }}</span>
+          </div>
+        </div>
+
+        <app-textarea
+          label="Description"
+          name="description"
+          placeholder="Optional product overview and specifications"
+          [rows]="3"
+          formControlName="description"
+        />
+      </form>
+    }
+  </div>
+
+  @if (!loadingTarget()) {
+    <div drawer-footer class="apf-actions">
+      <app-button
+        variant="outline"
+        size="md"
+        type="button"
+        [disabled]="mutating()"
+        (pressed)="onCancelRequested()"
+      >
+        Cancel
+      </app-button>
+
+      <app-button
+        variant="primary"
+        size="md"
+        type="button"
+        [loading]="mutating()"
+        [disabled]="mutating()"
+        loadingLabel="Saving product"
+        (pressed)="onSubmit()"
+      >
+        {{ mode() === 'edit' ? 'Save Product Changes' : 'Create Product' }}
+      </app-button>
+    </div>
+  }
+</app-drawer>

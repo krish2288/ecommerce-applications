@@ -178,4 +178,39 @@ describe('CatalogApiService & product media resolution', () => {
     expect(resolveCategoryImage('Automotive')).toBe('/images/categories/automotive.webp');
     expect(resolveCategoryImage('Unlisted')).toBeNull();
   });
+
+  it('dispatches create, update, and soft-deactivate product contracts while blocking invalid IDs', () => {
+    const postSpy = vi.fn().mockReturnValue(of({ success: true, message: 'OK', data: sampleProduct, timestamp: '' }));
+    const putSpy = vi.fn().mockReturnValue(of({ success: true, message: 'OK', data: sampleProduct, timestamp: '' }));
+    const deleteSpy = vi.fn().mockReturnValue(of({ success: true, message: 'OK', data: null, timestamp: '' }));
+
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: ApiClient, useValue: { post: postSpy, put: putSpy, delete: deleteSpy } },
+      ],
+    });
+
+    const service = TestBed.inject(CatalogApiService);
+    const createPayload = {
+      sku: 'BRV-999',
+      name: 'Studio Lamp',
+      categoryId: 1,
+      price: 129,
+      discountPercentage: 10,
+    };
+    service.createProduct(createPayload).subscribe();
+    expect(postSpy).toHaveBeenCalledWith('/products', createPayload);
+
+    service.updateProduct(5, { name: 'Updated Lamp', price: 139 }).subscribe();
+    expect(putSpy).toHaveBeenCalledWith('/products/5', { name: 'Updated Lamp', price: 139 });
+
+    service.deactivateProduct(5).subscribe();
+    expect(deleteSpy).toHaveBeenCalledWith('/products/5');
+
+    let invalidErr = '';
+    service.updateProduct(0, { name: 'Bad' }).subscribe({ error: (e) => (invalidErr = e.message) });
+    expect(invalidErr).toContain('Invalid product identifier');
+    expect(putSpy).toHaveBeenCalledTimes(1);
+  });
 });

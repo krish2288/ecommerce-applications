@@ -1,0 +1,70 @@
+@use '../../../../../styles/abstracts/mixins' as mx;
+
+.ap-page,
+.ap-header__titles,
+.ap-alert__body,
+.ap-toolbar,
+.ap-skel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.ap-header__titles { gap: var(--sp-1); }
+.ap-page h1, .ap-page p { margin: 0; }
+
+.ap-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.ap-header__heading-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.ap-header__title { font-family: var(--font-display); font-size: clamp(1.25rem, 2vw, 1.5rem); font-weight: var(--fw-semibold); }
+.ap-header__sub, .ap-search-limit { font-size: var(--fs-xs); color: var(--text-secondary); line-height: 1.5; }
+.ap-header__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+.ap-notice, .ap-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.ap-notice { border: 1px solid var(--status-info-border); background: var(--status-info-bg); color: var(--status-info); }
+.ap-alert--warn { border: 1px solid var(--status-warning-border); background: var(--status-warning-bg); color: var(--status-warning); }
+.ap-alert--err { border: 1px solid var(--status-error-border); background: var(--status-error-bg); color: var(--status-error); }
+.ap-alert__body { gap: var(--sp-2); align-items: flex-start; }
+.ap-alert__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+.ap-toolbar { padding: var(--sp-4); gap: var(--sp-3); }
+
+.ap-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-2);
+}
+
+.ap-search-row__input { flex: 1 1 260px; min-width: 0; }
+.ap-search-row__btns { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+.ap-filters-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-3);
+  align-items: end;
+
+  @include mx.respond-above('nav') { grid-template-columns: repeat(2, 1fr); }
+  @include mx.respond-above('lg') { grid-template-columns: repeat(3, 1fr); }
+}
+
+.ap-filters-grid__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.ap-filter-err { font-size: var(--fs-xs); color: var(--status-error); font-weight: var(--fw-medium); }
+.ap-skel { padding: var(--sp-4); gap: var(--sp-3); }
