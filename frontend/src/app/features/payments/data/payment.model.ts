@@ -164,6 +164,14 @@ export type PaymentLookupOutcome =
   | { readonly kind: 'forbidden'; readonly message: string }
   | { readonly kind: 'unavailable'; readonly message: string; readonly status: number | null };
 
+export interface PaymentStatsDto {
+  readonly totalPayments: number;
+  readonly successfulPayments: number;
+  readonly failedPayments: number;
+  readonly pendingPayments: number;
+  readonly refundedPayments: number;
+}
+
 export function isKnownPaymentRecordStatus(
   value: string,
 ): value is KnownPaymentRecordStatus {

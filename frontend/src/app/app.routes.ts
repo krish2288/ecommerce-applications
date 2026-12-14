@@ -85,18 +85,113 @@ export const routes: Routes = [
   {
     path: 'admin',
     canActivate: [authGuard, adminRoleGuard],
-    loadComponent: loadRouteStatus,
-    title: 'Admin Workspace — BREVIK',
-    data: {
-      kind: 'upcoming',
-      eyebrow: 'OPERATIONS WORKSPACE',
-      title: 'BREVIK Admin Console',
-      description:
-        'Catalog administration, inventory adjustments, and order operations are scheduled for Phase 9.9.',
-      scheduledPhase: 'Phase 9.9',
-      primaryActionLabel: 'Return to Storefront Home',
-      primaryActionRoute: '/',
-    } satisfies RouteStatusData,
+    loadComponent: () =>
+      import('./layouts/admin/admin-layout').then((m) => m.AdminLayout),
+    children: [
+      {
+        path: '',
+        pathMatch: 'full',
+        redirectTo: 'overview',
+      },
+      {
+        path: 'overview',
+        loadComponent: () =>
+          import('./features/admin/pages/overview/admin-overview').then(
+            (m) => m.AdminOverviewPage,
+          ),
+        title: 'Operational Overview — BREVIK Admin',
+      },
+      {
+        path: 'products',
+        loadComponent: loadRouteStatus,
+        title: 'Products — BREVIK Admin',
+        data: {
+          kind: 'upcoming',
+          eyebrow: 'COMMERCE MANAGEMENT',
+          title: 'Product Catalog Administration',
+          description:
+            'Product creation, status updates, and soft deactivation will be activated in Phase 9.12.2.',
+          scheduledPhase: 'Phase 9.12.2',
+          primaryActionLabel: 'Return to Operational Overview',
+          primaryActionRoute: '/admin/overview',
+        } satisfies RouteStatusData,
+      },
+      {
+        path: 'categories',
+        loadComponent: loadRouteStatus,
+        title: 'Categories — BREVIK Admin',
+        data: {
+          kind: 'upcoming',
+          eyebrow: 'COMMERCE MANAGEMENT',
+          title: 'Category Administration',
+          description:
+            'Category management with in-use conflict protection will be activated in Phase 9.12.2.',
+          scheduledPhase: 'Phase 9.12.2',
+          primaryActionLabel: 'Return to Operational Overview',
+          primaryActionRoute: '/admin/overview',
+        } satisfies RouteStatusData,
+      },
+      {
+        path: 'inventory',
+        loadComponent: loadRouteStatus,
+        title: 'Inventory — BREVIK Admin',
+        data: {
+          kind: 'upcoming',
+          eyebrow: 'COMMERCE MANAGEMENT',
+          title: 'Warehouse Inventory Operations',
+          description:
+            'Low-stock queue, stock additions, and threshold controls will be activated in Phase 9.13.',
+          scheduledPhase: 'Phase 9.13',
+          primaryActionLabel: 'Return to Operational Overview',
+          primaryActionRoute: '/admin/overview',
+        } satisfies RouteStatusData,
+      },
+      {
+        path: 'orders',
+        loadComponent: loadRouteStatus,
+        title: 'Orders — BREVIK Admin',
+        data: {
+          kind: 'upcoming',
+          eyebrow: 'COMMERCE MANAGEMENT',
+          title: 'Order Operations',
+          description:
+            'Order inspection and strict lifecycle status transitions will be activated in Phase 9.13.',
+          scheduledPhase: 'Phase 9.13',
+          primaryActionLabel: 'Return to Operational Overview',
+          primaryActionRoute: '/admin/overview',
+        } satisfies RouteStatusData,
+      },
+      {
+        path: 'payments',
+        loadComponent: loadRouteStatus,
+        title: 'Payments — BREVIK Admin',
+        data: {
+          kind: 'upcoming',
+          eyebrow: 'FINANCIAL & DELIVERY',
+          title: 'Payments & Refund Operations',
+          description:
+            'Payment settlement inspection, event retries, and idempotent refunds will be activated in Phase 9.14.',
+          scheduledPhase: 'Phase 9.14',
+          primaryActionLabel: 'Return to Operational Overview',
+          primaryActionRoute: '/admin/overview',
+        } satisfies RouteStatusData,
+      },
+      {
+        path: 'notifications',
+        loadComponent: loadRouteStatus,
+        title: 'Notifications — BREVIK Admin',
+        data: {
+          kind: 'upcoming',
+          eyebrow: 'FINANCIAL & DELIVERY',
+          title: 'Notification Delivery Operations',
+          description:
+            'Delivery failure inspection and bounded simulation retries will be activated in Phase 9.14.',
+          scheduledPhase: 'Phase 9.14',
+          primaryActionLabel: 'Return to Operational Overview',
+          primaryActionRoute: '/admin/overview',
+        } satisfies RouteStatusData,
+      },
+    ],
   },
   {
     path: '',

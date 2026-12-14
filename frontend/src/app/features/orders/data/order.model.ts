@@ -105,6 +105,17 @@ export interface OrderDto {
   readonly createdAt: string | null;
 }
 
+export interface OrderDashboardStatsDto {
+  readonly totalOrders: number;
+  readonly pendingOrders: number;
+  readonly confirmedOrders: number;
+  readonly processingOrders: number;
+  readonly shippedOrders: number;
+  readonly deliveredOrders: number;
+  readonly cancelledOrders: number;
+  readonly failedOrders: number;
+}
+
 export function isKnownOrderStatus(value: string): value is KnownOrderStatus {
   return (ORDER_STATUS_VALUES as readonly string[]).includes(value);
 }

@@ -3,9 +3,11 @@ import { map, Observable } from 'rxjs';
 import { ApiClient, ApiQueryParamValue } from '../../../core/api/api-client';
 import { PageResponse } from '../../../core/api/page-response.model';
 import {
+  NotificationDeliveryStatus,
   NotificationDto,
   NotificationMarkAllReadDto,
   NotificationPageQuery,
+  NotificationType,
   NotificationUnreadCountDto,
 } from './notification.model';
 import { parseStrictPositiveNotificationId } from './notification.utils';
@@ -62,5 +64,32 @@ export class NotificationApiService {
     return this.api
       .put<NotificationMarkAllReadDto>('/notifications/read-all', {})
       .pipe(map((res) => res.data));
+  }
+
+  /** Admin delivery queue lookup (`GET /api/notifications/admin`, ADMIN role). */
+  getAdminNotifications(query: {
+    readonly page?: number;
+    readonly size?: number;
+    readonly type?: NotificationType | null;
+    readonly deliveryStatus?: NotificationDeliveryStatus | null;
+  } = {}): Observable<PageResponse<NotificationDto> | null> {
+    const safePage = Number.isSafeInteger(query.page) && (query.page ?? 0) >= 0 ? (query.page as number) : 0;
+    const safeSize =
+      Number.isSafeInteger(query.size) && (query.size ?? 20) >= 1 && (query.size ?? 20) <= 100
+        ? (query.size as number)
+        : 20;
+    const params: Record<string, ApiQueryParamValue> = {
+      page: safePage,
+      size: safeSize,
+    };
+    if (query.type) {
+      params['type'] = query.type;
+    }
+    if (query.deliveryStatus) {
+      params['deliveryStatus'] = query.deliveryStatus;
+    }
+    return this.api
+      .get<PageResponse<NotificationDto>>('/notifications/admin', { params })
+      .pipe(map((res) => res.data ?? null));
   }
 }

@@ -353,4 +353,87 @@ describe('App', () => {
     expect(router.url).toBe('/catalog/search?q=keyboard');
     expect(compiled.querySelector('app-search-page')).toBeTruthy();
   });
+
+  it('guards /admin routes for guest/CUSTOMER and loads AdminLayout & AdminOverviewPage for ADMIN', async () => {
+    const fixture = TestBed.createComponent(App);
+    const router = TestBed.inject(Router);
+    const authStore = TestBed.inject(AuthStore);
+    const apiClient = TestBed.inject(ApiClient) as unknown as { get: ReturnType<typeof vi.fn> };
+    const compiled = fixture.nativeElement as HTMLElement;
+
+    // Guest redirected to login with safe returnUrl
+    await router.navigateByUrl('/admin/overview');
+    await fixture.whenStable();
+    expect(router.url).toBe('/auth/login?returnUrl=%2Fadmin%2Foverview');
+
+    // Configure admin mock endpoints cleanly for ADMIN navigation
+    apiClient.get.mockImplementation((endpoint: string) => {
+      if (endpoint === '/products') {
+        return of({
+          success: true,
+          message: 'OK',
+          data: { content: [], number: 0, size: 1, totalElements: 31, totalPages: 31, first: true, last: false, empty: false },
+          timestamp: '',
+        });
+      }
+      if (endpoint === '/categories') {
+        return of({
+          success: true,
+          message: 'OK',
+          data: [{ id: 1, name: 'Electronics', description: null, status: 'ACTIVE', createdAt: '' }],
+          timestamp: '',
+        });
+      }
+      if (endpoint === '/orders/stats') {
+        return of({
+          success: true,
+          message: 'OK',
+          data: { totalOrders: 10, pendingOrders: 2, confirmedOrders: 8, processingOrders: 0, shippedOrders: 0, deliveredOrders: 0, cancelledOrders: 0, failedOrders: 0 },
+          timestamp: '',
+        });
+      }
+      if (endpoint === '/inventory/low-stock') {
+        return of({ success: true, message: 'OK', data: [], timestamp: '' });
+      }
+      if (endpoint === '/payments/stats') {
+        return of({
+          success: true,
+          message: 'OK',
+          data: { totalPayments: 8, successfulPayments: 7, failedPayments: 1, pendingPayments: 0, refundedPayments: 0 },
+          timestamp: '',
+        });
+      }
+      if (endpoint === '/notifications/admin') {
+        return of({
+          success: true,
+          message: 'OK',
+          data: { content: [], number: 0, size: 1, totalElements: 0, totalPages: 0, first: true, last: true, empty: true },
+          timestamp: '',
+        });
+      }
+      return of({ success: true, message: 'OK', data: [], timestamp: '' });
+    });
+
+    const adminToken = createUnsignedJwt('1', 'admin@brevik.test', 'ADMIN');
+    authStore.setAuthenticatedSession({
+      token: adminToken,
+      type: 'Bearer',
+      userId: 1,
+      email: 'admin@brevik.test',
+      firstName: 'Ops',
+      lastName: 'Admin',
+      role: 'ADMIN',
+    });
+
+    await router.navigateByUrl('/admin');
+    await fixture.whenStable();
+    expect(router.url).toBe('/admin/overview');
+    expect(compiled.querySelector('app-admin-layout')).toBeTruthy();
+    expect(compiled.querySelector('app-admin-overview-page')).toBeTruthy();
+
+    await router.navigateByUrl('/admin/products');
+    await fixture.whenStable();
+    expect(router.url).toBe('/admin/products');
+    expect(compiled.querySelector('app-route-status')).toBeTruthy();
+  });
 });

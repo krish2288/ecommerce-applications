@@ -25,8 +25,8 @@ function normalizeStockStatus(
 }
 
 /**
- * Read-only public Gateway inventory API adapter for Product Details stock verification.
- * Excludes all admin mutations and internal reservation/deduction endpoints by design.
+ * Gateway inventory API adapter for public PDP stock verification and admin low-stock reads.
+ * Excludes all internal reservation/deduction endpoints and overview mutations by design.
  */
 @Injectable({ providedIn: 'root' })
 export class InventoryApiService {
@@ -75,5 +75,12 @@ export class InventoryApiService {
         params: { quantity },
       })
       .pipe(map((res) => res.data === true));
+  }
+
+  /** Raw low-stock inventory items (`GET /api/inventory/low-stock`, ADMIN role). */
+  getLowStockItems(): Observable<readonly InventoryDto[] | null> {
+    return this.api
+      .get<readonly InventoryDto[]>('/inventory/low-stock')
+      .pipe(map((res) => res.data ?? null));
   }
 }

@@ -23,7 +23,14 @@ export type IconName =
   | 'logout'
   | 'credit-card'
   | 'smartphone'
-  | 'landmark';
+  | 'landmark'
+  | 'grid'
+  | 'package'
+  | 'tag'
+  | 'layers'
+  | 'refresh'
+  | 'external-link'
+  | 'shield';
 
 export type IconSize = 'xs' | 'sm' | 'md' | 'lg' | number;
 
@@ -141,6 +148,51 @@ const ICON_DEFINITIONS: Readonly<Record<IconName, SvgIconDefinition>> = {
       'M14 10v8',
       'M18 10v8',
       'M3 20h18',
+    ],
+  },
+  grid: {
+    rects: [
+      { x: 3.5, y: 3.5, width: 7, height: 7, rx: 1.2 },
+      { x: 13.5, y: 3.5, width: 7, height: 7, rx: 1.2 },
+      { x: 3.5, y: 13.5, width: 7, height: 7, rx: 1.2 },
+      { x: 13.5, y: 13.5, width: 7, height: 7, rx: 1.2 },
+    ],
+    paths: [],
+  },
+  package: {
+    paths: [
+      'M12 3L4 7.5v9L12 21l8-4.5v-9L12 3Z',
+      'M4 7.5L12 12l8-4.5',
+      'M12 12v9',
+    ],
+  },
+  tag: {
+    circles: [{ cx: 7.5, cy: 7.5, r: 1.25 }],
+    paths: ['M3.5 3.5h7.2l9.3 9.3a1.5 1.5 0 0 1 0 2.1l-5.1 5.1a1.5 1.5 0 0 1-2.1 0L3.5 10.7V3.5Z'],
+  },
+  layers: {
+    paths: [
+      'M12 3L3 8l9 5 9-5-9-5Z',
+      'M3 13l9 5 9-5',
+      'M3 17.5l9 5 9-5',
+    ],
+  },
+  refresh: {
+    paths: [
+      'M20 5v5h-5',
+      'M19.4 10A8 8 0 1 0 20 14',
+    ],
+  },
+  'external-link': {
+    paths: [
+      'M14 4h6v6',
+      'M10 14L20 4',
+      'M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5',
+    ],
+  },
+  shield: {
+    paths: [
+      'M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6L12 3Z',
     ],
   },
 };

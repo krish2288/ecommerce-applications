@@ -1,0 +1,55 @@
+<div class="admin-nav" [class.admin-nav--dark]="theme() === 'dark'" [class.admin-nav--light]="theme() === 'light'">
+  <nav class="admin-nav__groups" aria-label="Admin sections">
+    @for (group of groups(); track group.heading) {
+      <div>
+        <p class="admin-nav__eyebrow">{{ group.heading }}</p>
+        <ul class="admin-nav__list" role="list">
+          @for (item of group.items; track item.id) {
+            <li>
+              <a
+                class="admin-nav__link"
+                [routerLink]="item.route"
+                routerLinkActive="admin-nav__link--active"
+                (click)="navigated.emit()"
+              >
+                <span class="admin-nav__link-main">
+                  <app-icon [name]="item.icon" size="sm" />
+                  <span>{{ item.label }}</span>
+                </span>
+                @if (item.scheduledPhase; as phase) {
+                  <span class="admin-nav__phase" [attr.aria-label]="'Scheduled for Phase ' + phase">
+                    {{ phase }}
+                  </span>
+                }
+              </a>
+            </li>
+          }
+        </ul>
+      </div>
+    }
+  </nav>
+
+  <div class="admin-nav__footer">
+    <div class="admin-nav__identity">
+      <span class="admin-nav__avatar" aria-hidden="true">{{ identity().initials }}</span>
+      <div class="admin-nav__identity-text">
+        <strong class="admin-nav__identity-name">{{ identity().name }}</strong>
+        <span class="admin-nav__identity-meta">ROLE_ADMIN · {{ identity().email }}</span>
+      </div>
+    </div>
+
+    <a class="admin-nav__utility" routerLink="/" (click)="navigated.emit()">
+      <app-icon name="external-link" size="sm" />
+      <span>View Storefront</span>
+    </a>
+
+    <button
+      type="button"
+      class="admin-nav__utility admin-sidebar__signout-btn"
+      (click)="signOutRequested.emit()"
+    >
+      <app-icon name="logout" size="sm" />
+      <span>Sign Out</span>
+    </button>
+  </div>
+</div>

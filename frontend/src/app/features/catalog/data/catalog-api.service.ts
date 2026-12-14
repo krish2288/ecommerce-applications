@@ -3,10 +3,11 @@ import { map, Observable, throwError } from 'rxjs';
 import { ApiClient } from '../../../core/api/api-client';
 import { PageResponse } from '../../../core/api/page-response.model';
 import {
-  CatalogSortField,
   DEFAULT_CATALOG_PAGE_SIZE,
+  CatalogSortField,
   SortDirection,
 } from './catalog-query.model';
+import { CategoryDto } from './category.model';
 import { ProductDto } from './product.model';
 
 export interface ProductListQuery {
@@ -131,6 +132,21 @@ export class CatalogApiService {
         return res.data;
       }),
     );
+  }
+
+  /** Raw uncoerced page summary (`GET /api/products`) so callers can distinguish malformed envelopes from verified zero. */
+  getProductSummaryPage(size = 1): Observable<PageResponse<ProductDto> | null> {
+    const safeSize = Number.isSafeInteger(size) && size >= 1 && size <= 100 ? size : 1;
+    return this.api
+      .get<PageResponse<ProductDto>>('/products', {
+        params: { page: 0, size: safeSize, sortBy: 'createdAt', sortDir: 'desc' },
+      })
+      .pipe(map((res) => res.data ?? null));
+  }
+
+  /** Raw uncoerced category list (`GET /api/categories`). */
+  getCategories(): Observable<readonly CategoryDto[] | null> {
+    return this.api.get<readonly CategoryDto[]>('/categories').pipe(map((res) => res.data ?? null));
   }
 
   private normalizePage(page: PageResponse<ProductDto> | null | undefined): PageResponse<ProductDto> {

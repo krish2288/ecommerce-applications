@@ -10,6 +10,7 @@ import {
   PaymentLookupOutcome,
   PaymentProcessOutcome,
   PaymentRefundDto,
+  PaymentStatsDto,
   ProcessPaymentRequestDto,
 } from './payment.model';
 
@@ -237,5 +238,12 @@ export class PaymentApiService {
     return this.api
       .get<readonly PaymentRefundDto[]>(`/payments/${paymentId}/refunds`)
       .pipe(map(requireData));
+  }
+
+  /** Raw payment stats (`GET /api/payments/stats`, ADMIN role). */
+  getPaymentStats(): Observable<PaymentStatsDto | null> {
+    return this.api
+      .get<PaymentStatsDto>('/payments/stats')
+      .pipe(map((res) => res.data ?? null));
   }
 }

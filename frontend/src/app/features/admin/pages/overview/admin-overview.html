@@ -1,0 +1,543 @@
+<section class="ao-page" aria-labelledby="admin-overview-heading">
+  <header class="ao-header">
+    <div class="ao-header__titles">
+      <h1 id="admin-overview-heading" class="ao-header__title">Operational Overview</h1>
+      <p class="ao-header__timestamp tabular-nums text-secondary">
+        @if (store.isRefreshing()) {
+          Querying live Gateway endpoints…
+        } @else if (store.allDomainsVerified() && store.lastFullRefreshAt(); as fullAt) {
+          All 6 domains verified: {{ fullAt | date: 'medium' }}
+        } @else if (store.hasPartialDegradation() && store.lastRefreshAttemptAt(); as attemptAt) {
+          Partial refresh at {{ attemptAt | date: 'medium' }} · {{ store.loadedDomainCount() }}/6 domains verified
+          @if (store.lastFullRefreshAt(); as fullAt) {
+            (last full sync: {{ fullAt | date: 'medium' }})
+          }
+        } @else if (store.hasTotalOutage() && store.lastRefreshAttemptAt(); as attemptAt) {
+          Refresh failed at {{ attemptAt | date: 'medium' }} · 0/6 domains verified
+        } @else {
+          Awaiting verified endpoint response
+        }
+      </p>
+    </div>
+
+    <div class="ao-header__actions">
+      <app-button
+        variant="outline"
+        size="md"
+        type="button"
+        [loading]="store.isRefreshing()"
+        [disabled]="store.isRefreshing()"
+        (pressed)="onRefresh()"
+      >
+        <app-icon name="refresh" size="sm" />
+        <span>{{ store.isRefreshing() ? 'Refreshing…' : 'Refresh Metrics' }}</span>
+      </app-button>
+    </div>
+  </header>
+
+  <div class="ao-scope-banner" role="note">
+    <app-icon name="info" size="sm" />
+    <p>
+      <strong>Verified Data Scope:</strong> Metrics reflect live Gateway responses only. Unverified
+      revenue analytics, customer directory totals, synthetic trends, and write actions are omitted;
+      Email/SMS notification deliveries remain simulated in development.
+    </p>
+  </div>
+
+  @if (store.hasPartialDegradation() || store.hasTotalOutage()) {
+    <div class="ao-degraded-alert" role="alert">
+      <app-icon name="alert" size="sm" />
+      <p>
+        <strong>Partial service degradation: </strong>
+        @for (item of store.degradedDomains(); track item.key; let last = $last) {
+          <span>{{ item.label }} ({{ slotStateLabel(item.status) }})@if (!last) {, } @else {.}</span>
+        }
+        Healthy sections remain independently readable; failed metrics are never fabricated as zero.
+      </p>
+    </div>
+  }
+
+  <div class="ao-kpi-grid" role="region" aria-label="Verified operational KPI metrics">
+    <!-- KPI 1: Active Products -->
+    @let prod = store.products();
+    <article class="ao-kpi surface-card" [class.ao-kpi--stale]="prod.status === 'stale'">
+      <div class="ao-kpi__top">
+        <span class="ao-kpi__label">Active Products</span>
+        @if (prod.status === 'stale' || isErrorStatus(prod.status)) {
+          <app-badge [variant]="slotBadgeVariant(prod.status)">{{ slotStateLabel(prod.status) }}</app-badge>
+        }
+      </div>
+      @if (prod.status === 'loading' || prod.status === 'idle') {
+        <app-skeleton width="72px" height="32px" />
+        <app-skeleton width="85%" height="14px" />
+      } @else if (prod.data; as pData) {
+        <p class="ao-kpi__value tabular-nums">{{ pData.activeProductsCount }}</p>
+        <p class="ao-kpi__meta">
+          <span>
+            @if (pData.activeProductsCount === 0) {
+              Verified 0 ACTIVE products
+            } @else {
+              ACTIVE catalog only
+            }
+          </span>
+          <a routerLink="/admin/products">Open Products</a>
+        </p>
+      } @else {
+        <p class="ao-kpi__fallback">--</p>
+        <p class="ao-kpi__err">{{ prod.errorMessage ?? 'Catalog products unavailable.' }}</p>
+      }
+      @if (prod.status === 'stale' && prod.errorMessage) {
+        <p class="ao-kpi__stale-note">{{ prod.errorMessage }}</p>
+      }
+    </article>
+
+    <!-- KPI 2: Active Categories -->
+    @let cat = store.categories();
+    <article class="ao-kpi surface-card" [class.ao-kpi--stale]="cat.status === 'stale'">
+      <div class="ao-kpi__top">
+        <span class="ao-kpi__label">Active Categories</span>
+        @if (cat.status === 'stale' || isErrorStatus(cat.status)) {
+          <app-badge [variant]="slotBadgeVariant(cat.status)">{{ slotStateLabel(cat.status) }}</app-badge>
+        }
+      </div>
+      @if (cat.status === 'loading' || cat.status === 'idle') {
+        <app-skeleton width="72px" height="32px" />
+        <app-skeleton width="85%" height="14px" />
+      } @else if (cat.data; as cData) {
+        <p class="ao-kpi__value tabular-nums">{{ cData.activeCategoriesCount }}</p>
+        <p class="ao-kpi__meta">
+          <span>
+            @if (cData.activeCategoriesCount === 0) {
+              Verified 0 ACTIVE categories
+            } @else {
+              ACTIVE catalog taxonomy
+            }
+          </span>
+          <a routerLink="/admin/categories">Open Categories</a>
+        </p>
+      } @else {
+        <p class="ao-kpi__fallback">--</p>
+        <p class="ao-kpi__err">{{ cat.errorMessage ?? 'Categories unavailable.' }}</p>
+      }
+      @if (cat.status === 'stale' && cat.errorMessage) {
+        <p class="ao-kpi__stale-note">{{ cat.errorMessage }}</p>
+      }
+    </article>
+
+    <!-- KPI 3: Orders & Pending Queue -->
+    @let ord = store.orders();
+    <article class="ao-kpi surface-card" [class.ao-kpi--stale]="ord.status === 'stale'">
+      <div class="ao-kpi__top">
+        <span class="ao-kpi__label">Total Orders</span>
+        @if (ord.status === 'stale' || isErrorStatus(ord.status)) {
+          <app-badge [variant]="slotBadgeVariant(ord.status)">{{ slotStateLabel(ord.status) }}</app-badge>
+        } @else if (ord.data && ord.data.pendingOrders > 0) {
+          <app-badge variant="info">{{ ord.data.pendingOrders }} pending</app-badge>
+        }
+      </div>
+      @if (ord.status === 'loading' || ord.status === 'idle') {
+        <app-skeleton width="72px" height="32px" />
+        <app-skeleton width="85%" height="14px" />
+      } @else if (ord.data; as oData) {
+        <p class="ao-kpi__value tabular-nums">{{ oData.totalOrders }}</p>
+        <p class="ao-kpi__meta">
+          <span>Includes unstarted checkouts</span>
+          <a routerLink="/admin/orders">Open Orders</a>
+        </p>
+      } @else {
+        <p class="ao-kpi__fallback">--</p>
+        <p class="ao-kpi__err">{{ ord.errorMessage ?? 'Order statistics unavailable.' }}</p>
+      }
+      @if (ord.status === 'stale' && ord.errorMessage) {
+        <p class="ao-kpi__stale-note">{{ ord.errorMessage }}</p>
+      }
+    </article>
+
+    <!-- KPI 4: Low-Stock Products -->
+    @let inv = store.inventory();
+    <article class="ao-kpi surface-card" [class.ao-kpi--stale]="inv.status === 'stale'">
+      <div class="ao-kpi__top">
+        <span class="ao-kpi__label">Low-Stock Products</span>
+        @if (inv.status === 'stale' || isErrorStatus(inv.status)) {
+          <app-badge [variant]="slotBadgeVariant(inv.status)">{{ slotStateLabel(inv.status) }}</app-badge>
+        } @else if (inv.data && inv.data.lowStockCount > 0) {
+          <app-badge variant="warning">Needs attention</app-badge>
+        }
+      </div>
+      @if (inv.status === 'loading' || inv.status === 'idle') {
+        <app-skeleton width="72px" height="32px" />
+        <app-skeleton width="85%" height="14px" />
+      } @else if (inv.data; as iData) {
+        <p class="ao-kpi__value tabular-nums" [class.ao-kpi__value--warn]="iData.lowStockCount > 0">
+          {{ iData.lowStockCount }}
+        </p>
+        <p class="ao-kpi__meta">
+          <span>
+            @if (iData.lowStockCount === 0) {
+              Verified 0 low-stock SKUs
+            } @else {
+              0 &lt; available &le; reorder
+            }
+          </span>
+          <a routerLink="/admin/inventory">Open Inventory</a>
+        </p>
+      } @else {
+        <p class="ao-kpi__fallback">--</p>
+        <p class="ao-kpi__err">{{ inv.errorMessage ?? 'Low-stock inventory unavailable.' }}</p>
+      }
+      @if (inv.status === 'stale' && inv.errorMessage) {
+        <p class="ao-kpi__stale-note">{{ inv.errorMessage }}</p>
+      }
+    </article>
+
+    <!-- KPI 5: Payments (Successful & Failed) -->
+    @let pay = store.payments();
+    <article class="ao-kpi surface-card" [class.ao-kpi--stale]="pay.status === 'stale'">
+      <div class="ao-kpi__top">
+        <span class="ao-kpi__label">Successful Payments</span>
+        @if (pay.status === 'stale' || isErrorStatus(pay.status)) {
+          <app-badge [variant]="slotBadgeVariant(pay.status)">{{ slotStateLabel(pay.status) }}</app-badge>
+        } @else if (pay.data && pay.data.failedPayments > 0) {
+          <app-badge variant="error">{{ pay.data.failedPayments }} failed</app-badge>
+        }
+      </div>
+      @if (pay.status === 'loading' || pay.status === 'idle') {
+        <app-skeleton width="72px" height="32px" />
+        <app-skeleton width="85%" height="14px" />
+      } @else if (pay.data; as payData) {
+        <p class="ao-kpi__value tabular-nums" [class.ao-kpi__value--ok]="payData.successfulPayments > 0">
+          {{ payData.successfulPayments }}
+        </p>
+        <p class="ao-kpi__meta">
+          <span>Simulated settled records</span>
+          <a routerLink="/admin/payments">Open Payments</a>
+        </p>
+      } @else {
+        <p class="ao-kpi__fallback">--</p>
+        <p class="ao-kpi__err">{{ pay.errorMessage ?? 'Payment stats unavailable.' }}</p>
+      }
+      @if (pay.status === 'stale' && pay.errorMessage) {
+        <p class="ao-kpi__stale-note">{{ pay.errorMessage }}</p>
+      }
+    </article>
+
+    <!-- KPI 6: Failed Notification Deliveries -->
+    @let notif = store.notifications();
+    <article class="ao-kpi surface-card" [class.ao-kpi--stale]="notif.status === 'stale'">
+      <div class="ao-kpi__top">
+        <span class="ao-kpi__label">Failed Notifications</span>
+        @if (notif.status === 'stale' || isErrorStatus(notif.status)) {
+          <app-badge [variant]="slotBadgeVariant(notif.status)">{{ slotStateLabel(notif.status) }}</app-badge>
+        } @else if (notif.data && notif.data.failedDeliveryCount > 0) {
+          <app-badge variant="warning">Delivery failures</app-badge>
+        }
+      </div>
+      @if (notif.status === 'loading' || notif.status === 'idle') {
+        <app-skeleton width="72px" height="32px" />
+        <app-skeleton width="85%" height="14px" />
+      } @else if (notif.data; as nData) {
+        <p class="ao-kpi__value tabular-nums" [class.ao-kpi__value--err]="nData.failedDeliveryCount > 0">
+          {{ nData.failedDeliveryCount }}
+        </p>
+        <p class="ao-kpi__meta">
+          <span>
+            @if (nData.failedDeliveryCount === 0) {
+              Verified 0 failed deliveries
+            } @else {
+              Simulated dispatch incidents
+            }
+          </span>
+          <a routerLink="/admin/notifications">Open Notifications</a>
+        </p>
+      } @else {
+        <p class="ao-kpi__fallback">--</p>
+        <p class="ao-kpi__err">{{ notif.errorMessage ?? 'Notification queue unavailable.' }}</p>
+      }
+      @if (notif.status === 'stale' && notif.errorMessage) {
+        <p class="ao-kpi__stale-note">{{ notif.errorMessage }}</p>
+      }
+    </article>
+  </div>
+
+  <div class="ao-panels-grid">
+    <!-- Domain Panel 1: Catalog Overview -->
+    @let catPanelStatus = catalogPanelStatus(prod.status, cat.status);
+    <section
+      class="ao-panel surface-card"
+      [class.ao-panel--stale]="catPanelStatus === 'stale'"
+      aria-labelledby="ao-catalog-heading"
+    >
+      <div class="ao-panel__header">
+        <div>
+          <div class="ao-panel__title-row">
+            <h2 id="ao-catalog-heading" class="ao-panel__title">Catalog Overview</h2>
+            @if (catPanelStatus === 'stale' || isErrorStatus(catPanelStatus)) {
+              <app-badge [variant]="slotBadgeVariant(catPanelStatus)">{{ slotStateLabel(catPanelStatus) }}</app-badge>
+            }
+          </div>
+          <p class="ao-panel__sub">Verified ACTIVE catalog counts only (inactive items excluded).</p>
+        </div>
+        <div class="ao-panel__nav-links">
+          <a class="ao-panel__nav-link" routerLink="/admin/products">Products</a>
+          <a class="ao-panel__nav-link" routerLink="/admin/categories">Categories</a>
+        </div>
+      </div>
+
+      @if (prod.status === 'loading' || cat.status === 'loading') {
+        <div class="ao-panel__skel">
+          <app-skeleton width="70%" height="18px" />
+          <app-skeleton width="90%" height="16px" />
+        </div>
+      } @else {
+        <dl class="ao-metrics-list tabular-nums">
+          <div class="ao-metrics-list__row">
+            <dt>Active Catalog Products</dt>
+            <dd>
+              @if (prod.data; as pData) {
+                {{ pData.activeProductsCount }}
+                @if (prod.status === 'stale') { (Stale) }
+              } @else {
+                <span>{{ slotStateLabel(prod.status) }}</span>
+              }
+            </dd>
+          </div>
+          <div class="ao-metrics-list__row">
+            <dt>Active Categories</dt>
+            <dd>
+              @if (cat.data; as cData) {
+                {{ cData.activeCategoriesCount }}
+                @if (cat.status === 'stale') { (Stale) }
+              } @else {
+                <span>{{ slotStateLabel(cat.status) }}</span>
+              }
+            </dd>
+          </div>
+        </dl>
+        @if (cat.data && cat.data.sampleCategoryNames.length > 0) {
+          <div class="ao-panel__chips" aria-label="Sample active categories">
+            @for (name of cat.data.sampleCategoryNames; track name) {
+              <app-badge variant="neutral">{{ name }}</app-badge>
+            }
+          </div>
+        }
+        @if (prod.status === 'stale' && prod.errorMessage) {
+          <p class="ao-kpi__stale-note">{{ prod.errorMessage }}</p>
+        } @else if (isErrorStatus(prod.status)) {
+          <p class="ao-panel__err">{{ prod.errorMessage }}</p>
+        }
+        @if (cat.status === 'stale' && cat.errorMessage) {
+          <p class="ao-kpi__stale-note">{{ cat.errorMessage }}</p>
+        } @else if (isErrorStatus(cat.status)) {
+          <p class="ao-panel__err">{{ cat.errorMessage }}</p>
+        }
+      }
+    </section>
+
+    <!-- Domain Panel 2: Order Management Summary -->
+    <section
+      class="ao-panel surface-card"
+      [class.ao-panel--stale]="ord.status === 'stale'"
+      aria-labelledby="ao-orders-heading"
+    >
+      <div class="ao-panel__header">
+        <div>
+          <div class="ao-panel__title-row">
+            <h2 id="ao-orders-heading" class="ao-panel__title">Order Management Summary</h2>
+            @if (ord.status === 'stale' || isErrorStatus(ord.status)) {
+              <app-badge [variant]="slotBadgeVariant(ord.status)">{{ slotStateLabel(ord.status) }}</app-badge>
+            }
+          </div>
+          <p class="ao-panel__sub">Authoritative order status counts (read-only).</p>
+        </div>
+        <a class="ao-panel__nav-link" routerLink="/admin/orders">Open Orders</a>
+      </div>
+
+      @if (ord.status === 'loading' || ord.status === 'idle') {
+        <div class="ao-panel__skel">
+          <app-skeleton width="80%" height="18px" />
+          <app-skeleton width="65%" height="16px" />
+        </div>
+      } @else if (ord.data; as oData) {
+        @if (ord.status === 'stale' && ord.errorMessage) {
+          <p class="ao-kpi__stale-note">{{ ord.errorMessage }}</p>
+        }
+        <dl class="ao-metrics-list tabular-nums">
+          <div class="ao-metrics-list__row"><dt>Total Orders</dt><dd>{{ oData.totalOrders }}</dd></div>
+          <div class="ao-metrics-list__row"><dt>Pending Checkout</dt><dd>{{ oData.pendingOrders }}</dd></div>
+          <div class="ao-metrics-list__row"><dt>Confirmed</dt><dd>{{ oData.confirmedOrders }}</dd></div>
+          <div class="ao-metrics-list__row"><dt>Processing</dt><dd>{{ oData.processingOrders }}</dd></div>
+          <div class="ao-metrics-list__row"><dt>Shipped</dt><dd>{{ oData.shippedOrders }}</dd></div>
+          <div class="ao-metrics-list__row"><dt>Delivered</dt><dd>{{ oData.deliveredOrders }}</dd></div>
+          <div class="ao-metrics-list__row"><dt>Cancelled</dt><dd>{{ oData.cancelledOrders }}</dd></div>
+          <div class="ao-metrics-list__row"><dt>Failed</dt><dd>{{ oData.failedOrders }}</dd></div>
+          @if (oData.unbucketedOrdersCount > 0) {
+            <div class="ao-metrics-list__row">
+              <dt>Other Lifecycle States (incl. OUT_FOR_DELIVERY)</dt>
+              <dd>{{ oData.unbucketedOrdersCount }}</dd>
+            </div>
+          }
+        </dl>
+        <p class="ao-panel__note">
+          Backend stats omit a dedicated OUT_FOR_DELIVERY field; any such orders stay within Total Orders. Pending orders await reservation completion or payment.
+        </p>
+      } @else {
+        <p class="ao-panel__err">{{ ord.errorMessage ?? 'Unable to load order statistics.' }}</p>
+      }
+    </section>
+
+    <!-- Domain Panel 3: Inventory Attention Summary -->
+    <section
+      class="ao-panel surface-card"
+      [class.ao-panel--stale]="inv.status === 'stale'"
+      aria-labelledby="ao-inventory-heading"
+    >
+      <div class="ao-panel__header">
+        <div>
+          <div class="ao-panel__title-row">
+            <h2 id="ao-inventory-heading" class="ao-panel__title">Inventory Attention</h2>
+            @if (inv.status === 'stale' || isErrorStatus(inv.status)) {
+              <app-badge [variant]="slotBadgeVariant(inv.status)">{{ slotStateLabel(inv.status) }}</app-badge>
+            }
+          </div>
+          <p class="ao-panel__sub">SKUs with available stock &gt; 0 and &le; reorder level (read-only).</p>
+        </div>
+        <a class="ao-panel__nav-link" routerLink="/admin/inventory">Open Inventory</a>
+      </div>
+
+      @if (inv.status === 'loading' || inv.status === 'idle') {
+        <div class="ao-panel__skel">
+          <app-skeleton width="85%" height="18px" />
+          <app-skeleton width="70%" height="18px" />
+        </div>
+      } @else if (inv.data; as iData) {
+        @if (inv.status === 'stale' && inv.errorMessage) {
+          <p class="ao-kpi__stale-note">{{ inv.errorMessage }}</p>
+        }
+        @if (iData.previewItems.length === 0) {
+          <p class="ao-panel__calm">Verified 0 low-stock alerts above zero available inventory.</p>
+        } @else {
+          <ul class="ao-attention-list tabular-nums" role="list">
+            @for (skuRow of iData.previewItems; track skuRow.productId) {
+              <li class="ao-attention-list__item">
+                <div>
+                  <strong>{{ skuRow.sku }}</strong>
+                  <span class="ao-attention-list__meta">
+                    {{ skuRow.warehouseLocation ?? 'Warehouse unassigned' }} · Reorder &le; {{ skuRow.reorderLevel }}
+                  </span>
+                </div>
+                <div class="ao-attention-list__right">
+                  <span>{{ skuRow.availableQuantity }} avail</span>
+                  <app-badge [variant]="skuRow.stockStatus === 'OUT_OF_STOCK' ? 'error' : 'warning'">
+                    {{ skuRow.stockStatus }}
+                  </app-badge>
+                </div>
+              </li>
+            }
+          </ul>
+          <p class="ao-panel__note">
+            Showing {{ iData.previewItems.length }} of {{ iData.lowStockCount }} low-stock SKUs. Zero-stock SKUs are audited in Inventory (Phase 9.13).
+          </p>
+        }
+      } @else {
+        <p class="ao-panel__err">{{ inv.errorMessage ?? 'Unable to load low-stock queue.' }}</p>
+      }
+    </section>
+
+    <!-- Domain Panel 4: Payment Processing Summary -->
+    <section
+      class="ao-panel surface-card"
+      [class.ao-panel--stale]="pay.status === 'stale'"
+      aria-labelledby="ao-payments-heading"
+    >
+      <div class="ao-panel__header">
+        <div>
+          <div class="ao-panel__title-row">
+            <h2 id="ao-payments-heading" class="ao-panel__title">Payment Processing Summary</h2>
+            @if (pay.status === 'stale' || isErrorStatus(pay.status)) {
+              <app-badge [variant]="slotBadgeVariant(pay.status)">{{ slotStateLabel(pay.status) }}</app-badge>
+            }
+          </div>
+          <p class="ao-panel__sub">Gateway payment record counts (simulated processor).</p>
+        </div>
+        <a class="ao-panel__nav-link" routerLink="/admin/payments">Open Payments</a>
+      </div>
+
+      @if (pay.status === 'loading' || pay.status === 'idle') {
+        <div class="ao-panel__skel">
+          <app-skeleton width="80%" height="18px" />
+          <app-skeleton width="65%" height="16px" />
+        </div>
+      } @else if (pay.data; as payData) {
+        @if (pay.status === 'stale' && pay.errorMessage) {
+          <p class="ao-kpi__stale-note">{{ pay.errorMessage }}</p>
+        }
+        <dl class="ao-metrics-list tabular-nums">
+          <div class="ao-metrics-list__row"><dt>Total Payment Records</dt><dd>{{ payData.totalPayments }}</dd></div>
+          <div class="ao-metrics-list__row"><dt>Completed (Settled)</dt><dd>{{ payData.successfulPayments }}</dd></div>
+          <div class="ao-metrics-list__row"><dt>Pending / Initiated / Processing</dt><dd>{{ payData.pendingPayments }}</dd></div>
+          <div class="ao-metrics-list__row"><dt>Refunded / Partial</dt><dd>{{ payData.refundedPayments }}</dd></div>
+          <div class="ao-metrics-list__row"><dt>Failed Payments</dt><dd>{{ payData.failedPayments }}</dd></div>
+          @if (payData.unbucketedPaymentsCount > 0) {
+            <div class="ao-metrics-list__row">
+              <dt>Other Lifecycle States (UNKNOWN / REFUND_PENDING / REFUND_FAILED)</dt>
+              <dd>{{ payData.unbucketedPaymentsCount }}</dd>
+            </div>
+          }
+        </dl>
+        <p class="ao-panel__note">
+          Backend stats omit separate UNKNOWN, REFUND_PENDING, and REFUND_FAILED counts; any such records stay within Total Payment Records. Record counts do not equal unique customers. Refunds activate in Phase 9.14.
+        </p>
+      } @else {
+        <p class="ao-panel__err">{{ pay.errorMessage ?? 'Unable to load payment statistics.' }}</p>
+      }
+    </section>
+
+    <!-- Domain Panel 5: Notification Delivery Summary -->
+    <section
+      class="ao-panel ao-panel--wide surface-card"
+      [class.ao-panel--stale]="notif.status === 'stale'"
+      aria-labelledby="ao-notifications-heading"
+    >
+      <div class="ao-panel__header">
+        <div>
+          <div class="ao-panel__title-row">
+            <h2 id="ao-notifications-heading" class="ao-panel__title">Notification Delivery Summary</h2>
+            @if (notif.status === 'stale' || isErrorStatus(notif.status)) {
+              <app-badge [variant]="slotBadgeVariant(notif.status)">{{ slotStateLabel(notif.status) }}</app-badge>
+            }
+          </div>
+          <p class="ao-panel__sub">Failed dispatches queried with delivery status FAILED (read-only).</p>
+        </div>
+        <a class="ao-panel__nav-link" routerLink="/admin/notifications">Open Notifications</a>
+      </div>
+
+      @if (notif.status === 'loading' || notif.status === 'idle') {
+        <div class="ao-panel__skel">
+          <app-skeleton width="70%" height="18px" />
+          <app-skeleton width="55%" height="16px" />
+        </div>
+      } @else if (notif.data; as nData) {
+        @if (notif.status === 'stale' && notif.errorMessage) {
+          <p class="ao-kpi__stale-note">{{ notif.errorMessage }}</p>
+        }
+        <dl class="ao-metrics-list tabular-nums">
+          <div class="ao-metrics-list__row">
+            <dt>Failed Delivery Incidents</dt>
+            <dd>{{ nData.failedDeliveryCount }}</dd>
+          </div>
+          @if (nData.latestFailure; as sample) {
+            <div class="ao-metrics-list__row">
+              <dt>Latest Failed Notification</dt>
+              <dd>#{{ sample.id }} · {{ sample.type }} ({{ sample.channel || 'SIMULATED' }})</dd>
+            </div>
+          }
+        </dl>
+        <p class="ao-panel__note">
+          External Email &amp; SMS channels are simulated in development and counts reflect failed notification records rather than unique customers. Retries activate in Phase 9.14.
+        </p>
+      } @else {
+        <p class="ao-panel__err">{{ notif.errorMessage ?? 'Unable to load notification delivery summary.' }}</p>
+      }
+    </section>
+  </div>
+</section>

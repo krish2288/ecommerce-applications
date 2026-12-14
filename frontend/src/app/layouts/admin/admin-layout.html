@@ -1,0 +1,73 @@
+<div class="admin-shell">
+  <a class="skip-link" href="#admin-main-content">Skip to admin workspace</a>
+
+  <aside class="admin-sidebar" aria-label="Administrator navigation">
+    <div class="admin-sidebar__brand">
+      <a class="admin-sidebar__brand-link" routerLink="/admin/overview" aria-label="BREVIK Admin Overview">
+        <app-brand-logo surface="dark" size="sm" label="BREVIK" />
+      </a>
+      <span class="admin-sidebar__role-pill">ADMIN</span>
+    </div>
+
+    <app-admin-nav
+      theme="dark"
+      [groups]="navGroups()"
+      [identity]="adminIdentity()"
+      (signOutRequested)="onSignOut()"
+    />
+  </aside>
+
+  <div class="admin-workspace">
+    <header class="admin-topbar">
+      <div class="admin-topbar__left">
+        <button
+          type="button"
+          class="admin-topbar__menu-btn"
+          aria-label="Open admin navigation"
+          [attr.aria-expanded]="drawerOpen()"
+          (click)="openDrawer()"
+        >
+          <app-icon name="menu" size="md" />
+        </button>
+
+        <div class="admin-topbar__titles">
+          <app-breadcrumb [items]="breadcrumbs()" ariaLabel="Admin breadcrumbs" />
+          <p class="admin-topbar__section-title">{{ sectionTitle() }}</p>
+        </div>
+      </div>
+
+      <div class="admin-topbar__actions">
+        <span class="admin-topbar__role-chip">
+          <app-icon name="shield" size="xs" />
+          <span>ADMIN</span>
+        </span>
+        <a class="admin-topbar__storefront-link" routerLink="/">
+          <app-icon name="external-link" size="xs" />
+          <span>View Storefront</span>
+        </a>
+      </div>
+    </header>
+
+    <main id="admin-main-content" class="admin-main" tabindex="-1">
+      <router-outlet />
+    </main>
+  </div>
+</div>
+
+<app-drawer
+  [open]="drawerOpen()"
+  placement="left"
+  desktopWidth="276px"
+  title="BREVIK Admin"
+  description="Administrative navigation"
+  closeLabel="Close admin navigation"
+  (openChange)="drawerOpen.set($event)"
+>
+  <app-admin-nav
+    theme="light"
+    [groups]="navGroups()"
+    [identity]="adminIdentity()"
+    (navigated)="closeDrawer()"
+    (signOutRequested)="onSignOut()"
+  />
+</app-drawer>

@@ -3,7 +3,12 @@ import { map, Observable, throwError } from 'rxjs';
 import { ApiClient, ApiHttpResponse } from '../../../core/api/api-client';
 import { ApiResponse } from '../../../core/api/api-response.model';
 import { PageResponse } from '../../../core/api/page-response.model';
-import { CreateOrderRequestDto, OrderDto, OrderItemDto } from './order.model';
+import {
+  CreateOrderRequestDto,
+  OrderDashboardStatsDto,
+  OrderDto,
+  OrderItemDto,
+} from './order.model';
 
 function requireData<T>(res: ApiResponse<T>): T {
   if (res.data === null || res.data === undefined) {
@@ -100,5 +105,12 @@ export class OrderApiService {
       return throwError(() => new Error('Invalid order identifier.'));
     }
     return this.api.put<OrderDto>(`/orders/${orderId}/cancel`, {}).pipe(map(requireData));
+  }
+
+  /** Raw admin order stats (`GET /api/orders/stats`, ADMIN role). */
+  getDashboardStats(): Observable<OrderDashboardStatsDto | null> {
+    return this.api
+      .get<OrderDashboardStatsDto>('/orders/stats')
+      .pipe(map((res) => res.data ?? null));
   }
 }
