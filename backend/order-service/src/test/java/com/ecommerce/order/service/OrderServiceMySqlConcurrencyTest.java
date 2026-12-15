@@ -13,12 +13,12 @@ import com.ecommerce.order.entity.OrderItem;
 import com.ecommerce.order.entity.OrderOutboxEvent;
 import com.ecommerce.order.event.InventoryEventConsumer;
 import com.ecommerce.order.exception.OrderStateException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.ecommerce.order.repository.CartRepository;
 import com.ecommerce.order.repository.OrderOutboxEventRepository;
 import com.ecommerce.order.repository.OrderRepository;
 import com.ecommerce.order.security.AuthenticatedUser;
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
@@ -27,10 +27,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -91,13 +91,13 @@ class OrderServiceMySqlConcurrencyTest {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @MockBean
+    @MockitoBean
     private KafkaTemplate<String, String> kafkaTemplate;
-    @MockBean
+    @MockitoBean
     private CatalogClient catalogClient;
-    @MockBean
+    @MockitoBean
     private InventoryClient inventoryClient;
-    @MockBean
+    @MockitoBean
     private PaymentClient paymentClient;
 
     private final AuthenticatedUser customerUser = new AuthenticatedUser(10L, "qa@brevik.test", "CUSTOMER");
@@ -719,16 +719,16 @@ class OrderServiceMySqlConcurrencyTest {
             assertThat(seenEventIds.add(evt.getEventId())).as("Unique eventId").isTrue();
             try {
                 JsonNode node = objectMapper.readTree(evt.getPayloadJson());
-                assertThat(node.path("eventType").asText()).isEqualTo("ORDER_CANCELLED");
+                assertThat(node.path("eventType").asString()).isEqualTo("ORDER_CANCELLED");
                 assertThat(node.path("orderId").asLong()).isEqualTo(expectedOrderId);
                 if (node.hasNonNull("productId")) {
                     actualItemProductIds.add(node.path("productId").asLong());
                     assertThat(node.path("quantity").asInt()).isGreaterThan(0);
                 } else {
                     summaryCount++;
-                    assertThat(node.path("orderStatus").asText()).isEqualTo("CANCELLED");
+                    assertThat(node.path("orderStatus").asString()).isEqualTo("CANCELLED");
                     assertThat(node.hasNonNull("customerId")).isTrue();
-                    assertThat(node.path("orderNumber").asText()).isNotBlank();
+                    assertThat(node.path("orderNumber").asString()).isNotBlank();
                 }
             } catch (Exception ex) {
                 throw new AssertionError("Invalid ORDER_CANCELLED outbox JSON", ex);

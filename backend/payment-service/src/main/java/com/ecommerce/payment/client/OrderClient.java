@@ -6,8 +6,8 @@ import com.ecommerce.payment.exception.InvalidRequestException;
 import com.ecommerce.payment.exception.PaymentStateException;
 import com.ecommerce.payment.exception.ResourceNotFoundException;
 import com.ecommerce.payment.exception.ServiceUnavailableException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -257,8 +257,8 @@ public class OrderClient {
         }
         try {
             JsonNode root = objectMapper.readTree(body);
-            String msg = root.hasNonNull("message") ? root.get("message").asText() : null;
-            String code = root.hasNonNull("errorCode") ? root.get("errorCode").asText() : null;
+            String msg = root.hasNonNull("message") ? root.get("message").asString() : null;
+            String code = root.hasNonNull("errorCode") ? root.get("errorCode").asString() : null;
             return new ErrorPayload(msg, code);
         } catch (Exception ignored) {
             return new ErrorPayload(null, null);

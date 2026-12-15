@@ -4,8 +4,8 @@ import com.ecommerce.payment.entity.Payment;
 import com.ecommerce.payment.entity.PaymentRefund;
 import com.ecommerce.payment.exception.ServiceUnavailableException;
 import com.ecommerce.payment.service.PaymentService;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -71,13 +71,13 @@ class PaymentKafkaIntegrationTest {
         verify(kafkaTemplate).send(eq("payment-events"), eq("42"), payloadCaptor.capture());
 
         JsonNode completedJson = objectMapper.readTree(payloadCaptor.getValue());
-        assertThat(completedJson.get("eventId").asText()).isEqualTo("stable-evt-42");
-        assertThat(completedJson.get("eventType").asText()).isEqualTo("PAYMENT_COMPLETED");
+        assertThat(completedJson.get("eventId").asString()).isEqualTo("stable-evt-42");
+        assertThat(completedJson.get("eventType").asString()).isEqualTo("PAYMENT_COMPLETED");
         assertThat(completedJson.get("orderId").asLong()).isEqualTo(42L);
         assertThat(completedJson.get("customerId").asLong()).isEqualTo(10L);
-        assertThat(completedJson.get("paymentReference").asText()).isEqualTo("PAY-42");
+        assertThat(completedJson.get("paymentReference").asString()).isEqualTo("PAY-42");
         assertThat(completedJson.get("amount").decimalValue()).isEqualByComparingTo("159.29");
-        assertThat(completedJson.get("currency").asText()).isEqualTo("USD");
+        assertThat(completedJson.get("currency").asString()).isEqualTo("USD");
 
         payment.setStatus(Payment.PaymentStatus.FAILED);
         payment.setFailureReason("Card declined");
@@ -85,8 +85,8 @@ class PaymentKafkaIntegrationTest {
 
         verify(kafkaTemplate, times(2)).send(eq("payment-events"), eq("42"), payloadCaptor.capture());
         JsonNode failedJson = objectMapper.readTree(payloadCaptor.getValue());
-        assertThat(failedJson.get("eventType").asText()).isEqualTo("PAYMENT_FAILED");
-        assertThat(failedJson.get("failureReason").asText()).isEqualTo("Card declined");
+        assertThat(failedJson.get("eventType").asString()).isEqualTo("PAYMENT_FAILED");
+        assertThat(failedJson.get("failureReason").asString()).isEqualTo("Card declined");
 
         PaymentRefund refund = new PaymentRefund();
         refund.setRefundReference("RFND-42");
@@ -97,8 +97,8 @@ class PaymentKafkaIntegrationTest {
 
         verify(kafkaTemplate, times(3)).send(eq("payment-events"), eq("42"), payloadCaptor.capture());
         JsonNode refundedJson = objectMapper.readTree(payloadCaptor.getValue());
-        assertThat(refundedJson.get("eventType").asText()).isEqualTo("PAYMENT_REFUNDED");
-        assertThat(refundedJson.get("refundReference").asText()).isEqualTo("RFND-42");
+        assertThat(refundedJson.get("eventType").asString()).isEqualTo("PAYMENT_REFUNDED");
+        assertThat(refundedJson.get("refundReference").asString()).isEqualTo("RFND-42");
     }
 
     @Test

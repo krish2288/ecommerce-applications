@@ -2,7 +2,7 @@ package com.ecommerce.catalog.config;
 
 import com.ecommerce.catalog.dto.ApiResponse;
 import com.ecommerce.catalog.security.JwtAuthenticationFilter;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

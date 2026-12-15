@@ -1,9 +1,9 @@
 package com.ecommerce.order.event;
 
 import com.ecommerce.order.service.OrderService;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -32,7 +32,7 @@ public class InventoryEventConsumer {
         JsonNode event;
         try {
             event = objectMapper.readTree(message);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             logger.warn("Discarding malformed JSON inventory event: {}", ex.getMessage());
             acknowledgment.acknowledge();
             return;
@@ -104,7 +104,7 @@ public class InventoryEventConsumer {
 
     private String textOrNull(JsonNode node, String field) {
         JsonNode value = node.get(field);
-        return (value != null && !value.isNull() && value.isTextual()) ? value.asText() : null;
+        return (value != null && !value.isNull() && value.isTextual()) ? value.asString() : null;
     }
 
     private Long longOrNull(JsonNode node, String field) {

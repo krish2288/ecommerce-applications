@@ -8,9 +8,9 @@ import com.ecommerce.inventory.exception.InvalidReservationStateException;
 import com.ecommerce.inventory.exception.ResourceNotFoundException;
 import com.ecommerce.inventory.service.InventoryOutboxService;
 import com.ecommerce.inventory.service.InventoryService;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,7 +61,7 @@ public class OrderEventConsumer {
         JsonNode event;
         try {
             event = objectMapper.readTree(message);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             logger.warn("Discarding malformed JSON order event: {}", ex.getMessage());
             acknowledgment.acknowledge();
             return;
@@ -323,7 +323,7 @@ public class OrderEventConsumer {
 
     private String textOrNull(JsonNode node, String field) {
         JsonNode value = node.get(field);
-        return (value != null && value.isTextual() && !value.asText().isBlank()) ? value.asText() : null;
+        return (value != null && value.isTextual() && !value.asString().isBlank()) ? value.asString() : null;
     }
 
     private Long longOrNull(JsonNode node, String field) {

@@ -3,7 +3,7 @@ package com.ecommerce.order.config;
 import com.ecommerce.order.dto.ApiResponse;
 import com.ecommerce.order.security.InternalServiceAuthenticationFilter;
 import com.ecommerce.order.security.JwtAuthenticationFilter;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

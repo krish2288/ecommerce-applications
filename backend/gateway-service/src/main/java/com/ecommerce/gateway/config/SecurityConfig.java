@@ -3,8 +3,8 @@ package com.ecommerce.gateway.config;
 import com.ecommerce.gateway.filter.CorrelationAndSanitizationFilter;
 import com.ecommerce.gateway.security.BearerTokenServerAuthenticationConverter;
 import com.ecommerce.gateway.security.JwtReactiveAuthenticationManager;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -198,7 +198,7 @@ public class SecurityConfig {
         byte[] payload;
         try {
             payload = objectMapper.writeValueAsBytes(body);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             payload = ("{\"success\":false,\"message\":\"Unauthorized\",\"errorCode\":\"UNAUTHORIZED\"}")
                     .getBytes(StandardCharsets.UTF_8);
         }

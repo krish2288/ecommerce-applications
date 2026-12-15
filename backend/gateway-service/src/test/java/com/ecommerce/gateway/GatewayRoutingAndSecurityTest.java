@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -36,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * CORS preflight handling, correlation IDs, timeouts, and zero automatic retries.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureWebTestClient
 class GatewayRoutingAndSecurityTest {
 
     private static final String TEST_JWT_SECRET =
@@ -107,7 +109,7 @@ class GatewayRoutingAndSecurityTest {
         registry.add("ORDER_SERVICE_URL", () -> baseUrl);
         registry.add("PAYMENT_SERVICE_URL", () -> baseUrl);
         registry.add("NOTIFICATION_SERVICE_URL", () -> "http://127.0.0.1:" + closedPort);
-        registry.add("spring.cloud.gateway.httpclient.response-timeout", () -> "1s");
+        registry.add("spring.cloud.gateway.server.webflux.httpclient.response-timeout", () -> "1s");
         registry.add("gateway.cors.allowed-origins", () -> "http://localhost:4200");
     }
 

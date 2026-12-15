@@ -3,7 +3,7 @@ package com.ecommerce.payment.config;
 import com.ecommerce.payment.dto.ApiResponse;
 import com.ecommerce.payment.security.InternalServiceAuthenticationFilter;
 import com.ecommerce.payment.security.JwtAuthenticationFilter;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

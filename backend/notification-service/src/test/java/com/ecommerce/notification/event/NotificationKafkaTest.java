@@ -3,7 +3,7 @@ package com.ecommerce.notification.event;
 import com.ecommerce.notification.entity.Notification;
 import com.ecommerce.notification.service.NotificationService;
 import com.ecommerce.notification.template.NotificationTemplateRenderer;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;

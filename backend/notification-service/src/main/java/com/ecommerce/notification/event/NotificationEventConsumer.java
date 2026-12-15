@@ -3,9 +3,9 @@ package com.ecommerce.notification.event;
 import com.ecommerce.notification.entity.Notification;
 import com.ecommerce.notification.service.NotificationService;
 import com.ecommerce.notification.template.NotificationTemplateRenderer;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -54,7 +54,7 @@ public class NotificationEventConsumer {
         JsonNode event;
         try {
             event = objectMapper.readTree(message);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             logger.warn("Discarding malformed JSON event from topic={}: {}", topic, ex.getMessage());
             acknowledgment.acknowledge();
             return;
@@ -186,8 +186,8 @@ public class NotificationEventConsumer {
 
     private String textOrNull(JsonNode node, String field) {
         JsonNode value = node.get(field);
-        return (value != null && !value.isNull() && value.isTextual() && !value.asText().isBlank())
-                ? value.asText().trim()
+        return (value != null && !value.isNull() && value.isTextual() && !value.asString().isBlank())
+                ? value.asString().trim()
                 : null;
     }
 
@@ -206,7 +206,7 @@ public class NotificationEventConsumer {
         }
         if (value.isTextual()) {
             try {
-                return new BigDecimal(value.asText().trim());
+                return new BigDecimal(value.asString().trim());
             } catch (NumberFormatException ex) {
                 return null;
             }

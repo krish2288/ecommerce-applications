@@ -4,8 +4,8 @@ import com.ecommerce.order.dto.ApiResponse;
 import com.ecommerce.order.dto.InternalPaymentSummaryResponse;
 import com.ecommerce.order.exception.OrderStateException;
 import com.ecommerce.order.exception.ServiceUnavailableException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -125,10 +125,10 @@ public class PaymentClient {
                 if (body != null && !body.isBlank()) {
                     JsonNode root = objectMapper.readTree(body);
                     if (root.hasNonNull("message")) {
-                        msg = root.get("message").asText();
+                        msg = root.get("message").asString();
                     }
                     if (root.hasNonNull("errorCode")) {
-                        code = root.get("errorCode").asText();
+                        code = root.get("errorCode").asString();
                     }
                 }
             } catch (Exception ignored) {

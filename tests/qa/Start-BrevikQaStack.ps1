@@ -269,7 +269,7 @@ log4j.appender.stdout.layout.ConversionPattern=[%d] %p %m%n
             foreach ($svc in $tierSvcs) {
                 $def = $serviceDefs[$svc]
                 $jarFull = (Resolve-Path -LiteralPath (Join-Path $repoRoot $def.jar)).Path
-                $jvmArgs = @("-Xms32m", "-Xmx$($def.heap)", '-XX:+UseSerialGC', (Format-ProcessArg "-Dbrevik.qa.session=$RuntimeDir"), '-jar', (Format-ProcessArg $jarFull), '--spring.config.import=')
+                $jvmArgs = @("-Xms32m", "-Xmx$($def.heap)", '-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1', '-XX:ReservedCodeCacheSize=48m', (Format-ProcessArg "-Dbrevik.qa.session=$RuntimeDir"), '-jar', (Format-ProcessArg $jarFull), '--spring.config.import=')
                 if ((-not $needKafka) -and $def.ContainsKey('needsKafka')) {
                     $jvmArgs += '--spring.kafka.listener.auto-startup=false'
                 }

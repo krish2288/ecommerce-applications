@@ -2,7 +2,7 @@ package com.ecommerce.notification.config;
 
 import com.ecommerce.notification.dto.ApiResponse;
 import com.ecommerce.notification.security.JwtAuthenticationFilter;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

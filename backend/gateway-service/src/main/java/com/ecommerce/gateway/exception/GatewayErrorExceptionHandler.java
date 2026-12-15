@@ -1,12 +1,12 @@
 package com.ecommerce.gateway.exception;
 
 import com.ecommerce.gateway.filter.CorrelationAndSanitizationFilter;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import io.netty.handler.timeout.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.web.reactive.error.ErrorWebExceptionHandler;
+import org.springframework.boot.webflux.error.ErrorWebExceptionHandler;
 import org.springframework.cloud.gateway.support.NotFoundException;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.io.buffer.DataBuffer;
@@ -72,7 +72,7 @@ public class GatewayErrorExceptionHandler implements ErrorWebExceptionHandler {
         byte[] payload;
         try {
             payload = objectMapper.writeValueAsBytes(body);
-        } catch (JsonProcessingException jsonEx) {
+        } catch (JacksonException jsonEx) {
             payload = ("{\"success\":false,\"message\":\"Gateway error\",\"errorCode\":\"GATEWAY_ERROR\"}")
                     .getBytes(StandardCharsets.UTF_8);
         }

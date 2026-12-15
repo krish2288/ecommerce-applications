@@ -14,100 +14,102 @@ spring:
       - optional:file:../../.env[.properties]
   cloud:
     gateway:
-      httpclient:
-        connect-timeout: 3000
-        response-timeout: 15s
-      default-filters:
-        - DedupeResponseHeader=Access-Control-Allow-Credentials Access-Control-Allow-Origin
-      routes:
-        # ---- Business Microservice Routes ----
-        - id: user-service-auth
-          uri: ${USER_SERVICE_URL:http://localhost:8081}
-          predicates:
-            - Path=/api/auth/**
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 3000
+            response-timeout: 15s
+          default-filters:
+            - DedupeResponseHeader=Access-Control-Allow-Credentials Access-Control-Allow-Origin
+          routes:
+            # ---- Business Microservice Routes ----
+            - id: user-service-auth
+              uri: ${USER_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/auth/**
 
-        - id: user-service-users
-          uri: ${USER_SERVICE_URL:http://localhost:8081}
-          predicates:
-            - Path=/api/users/**
+            - id: user-service-users
+              uri: ${USER_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/users/**
 
-        - id: catalog-service-products
-          uri: ${CATALOG_SERVICE_URL:http://localhost:8082}
-          predicates:
-            - Path=/api/products/**
+            - id: catalog-service-products
+              uri: ${CATALOG_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/products/**
 
-        - id: catalog-service-categories
-          uri: ${CATALOG_SERVICE_URL:http://localhost:8082}
-          predicates:
-            - Path=/api/categories/**
+            - id: catalog-service-categories
+              uri: ${CATALOG_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/categories/**
 
-        - id: inventory-service
-          uri: ${INVENTORY_SERVICE_URL:http://localhost:8083}
-          predicates:
-            - Path=/api/inventory/**
+            - id: inventory-service
+              uri: ${INVENTORY_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/api/inventory/**
 
-        - id: order-service-cart
-          uri: ${ORDER_SERVICE_URL:http://localhost:8084}
-          predicates:
-            - Path=/api/cart/**
+            - id: order-service-cart
+              uri: ${ORDER_SERVICE_URL:http://localhost:8084}
+              predicates:
+                - Path=/api/cart/**
 
-        - id: order-service-orders
-          uri: ${ORDER_SERVICE_URL:http://localhost:8084}
-          predicates:
-            - Path=/api/orders/**
+            - id: order-service-orders
+              uri: ${ORDER_SERVICE_URL:http://localhost:8084}
+              predicates:
+                - Path=/api/orders/**
 
-        - id: payment-service
-          uri: ${PAYMENT_SERVICE_URL:http://localhost:8085}
-          predicates:
-            - Path=/api/payments/**
+            - id: payment-service
+              uri: ${PAYMENT_SERVICE_URL:http://localhost:8085}
+              predicates:
+                - Path=/api/payments/**
 
-        - id: notification-service
-          uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8086}
-          predicates:
-            - Path=/api/notifications/**
+            - id: notification-service
+              uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8086}
+              predicates:
+                - Path=/api/notifications/**
 
-        # ---- Development OpenAPI Spec Proxy Routes ----
-        - id: user-service-docs
-          uri: ${USER_SERVICE_URL:http://localhost:8081}
-          predicates:
-            - Path=/v3/api-docs/user
-          filters:
-            - SetPath=/v3/api-docs
+            # ---- Development OpenAPI Spec Proxy Routes ----
+            - id: user-service-docs
+              uri: ${USER_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/v3/api-docs/user
+              filters:
+                - SetPath=/v3/api-docs
 
-        - id: catalog-service-docs
-          uri: ${CATALOG_SERVICE_URL:http://localhost:8082}
-          predicates:
-            - Path=/v3/api-docs/catalog
-          filters:
-            - SetPath=/v3/api-docs
+            - id: catalog-service-docs
+              uri: ${CATALOG_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/v3/api-docs/catalog
+              filters:
+                - SetPath=/v3/api-docs
 
-        - id: inventory-service-docs
-          uri: ${INVENTORY_SERVICE_URL:http://localhost:8083}
-          predicates:
-            - Path=/v3/api-docs/inventory
-          filters:
-            - SetPath=/v3/api-docs
+            - id: inventory-service-docs
+              uri: ${INVENTORY_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/v3/api-docs/inventory
+              filters:
+                - SetPath=/v3/api-docs
 
-        - id: order-service-docs
-          uri: ${ORDER_SERVICE_URL:http://localhost:8084}
-          predicates:
-            - Path=/v3/api-docs/order
-          filters:
-            - SetPath=/v3/api-docs
+            - id: order-service-docs
+              uri: ${ORDER_SERVICE_URL:http://localhost:8084}
+              predicates:
+                - Path=/v3/api-docs/order
+              filters:
+                - SetPath=/v3/api-docs
 
-        - id: payment-service-docs
-          uri: ${PAYMENT_SERVICE_URL:http://localhost:8085}
-          predicates:
-            - Path=/v3/api-docs/payment
-          filters:
-            - SetPath=/v3/api-docs
+            - id: payment-service-docs
+              uri: ${PAYMENT_SERVICE_URL:http://localhost:8085}
+              predicates:
+                - Path=/v3/api-docs/payment
+              filters:
+                - SetPath=/v3/api-docs
 
-        - id: notification-service-docs
-          uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8086}
-          predicates:
-            - Path=/v3/api-docs/notification
-          filters:
-            - SetPath=/v3/api-docs
+            - id: notification-service-docs
+              uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8086}
+              predicates:
+                - Path=/v3/api-docs/notification
+              filters:
+                - SetPath=/v3/api-docs
 
 # No default secret fallback: application startup fails fast if JWT_SECRET is missing.
 jwt:
