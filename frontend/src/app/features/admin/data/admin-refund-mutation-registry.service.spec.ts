@@ -286,4 +286,55 @@ describe('AdminRefundMutationRegistry', () => {
     expect(completedOutcome?.noticeKind).toBe('success');
     expect(registry.hasUnresolvedPayment(50)).toBe(false);
   });
+
+  it('CR-04: canonicalizes lowercase/whitespace refund status during admin operation & ledger reconciliation while keeping id/ref/amount checks strict', () => {
+    const { registry } = setup();
+    expect(
+      registry.beginRefundAttempt({
+        paymentId: 50,
+        orderId: 91,
+        mode: 'partial',
+        amountCents: 4000,
+        idempotencyKey: 'admin-refund-50-lower',
+        priorStatus: 'COMPLETED',
+        priorRefundedCents: 0,
+        baselineRefundCount: 0,
+      }).ok,
+    ).toBe(true);
+    registry.markAmbiguous(50, 'Uncertain response');
+
+    const lowercaseCompletedRefund = {
+      id: 701,
+      refundReference: 'RFND-LOWER-701',
+      paymentId: 50,
+      orderId: 91,
+      amount: 40,
+      currency: 'usd',
+      status: '  completed  ',
+      reason: 'Customer adjustment',
+      gatewayRefundId: 'SIM-RFND-701',
+      simulated: true,
+      failureReason: null,
+      createdAt: '2026-12-14T10:05:00Z',
+    } as unknown as PaymentRefundDto;
+
+    const outcome = registry.reconcileWithServer(
+      makePayment({
+        status: 'PARTIALLY_REFUNDED',
+        refundedAmount: 40,
+        refundableBalance: 100,
+      }),
+      [lowercaseCompletedRefund],
+      {
+        found: true,
+        usedOnDifferentPayment: false,
+        paymentId: 50,
+        idempotencyKey: 'admin-refund-50-lower',
+        refund: lowercaseCompletedRefund,
+      },
+    );
+    expect(outcome?.cleared).toBe(true);
+    expect(outcome?.noticeKind).toBe('success');
+    expect(registry.hasUnresolvedPayment(50)).toBe(false);
+  });
 });

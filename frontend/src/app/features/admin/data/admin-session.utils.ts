@@ -82,21 +82,7 @@ export class AdminSessionTracker {
   }
 
   isAuthorizedAdmin(): boolean {
-    if (!this.authStore.isAuthenticated() || !this.authStore.isAdmin()) {
-      return false;
-    }
-    if (
-      this.requireValidToken &&
-      typeof this.authStore.getValidToken === 'function' &&
-      this.authStore.getValidToken() === null
-    ) {
-      return false;
-    }
-    const user = this.authStore.user();
-    if (!user || !Number.isSafeInteger(user.userId) || user.userId < 1) {
-      return false;
-    }
-    return this.resolveEmail(user.email) !== null;
+    return this.captureIdentity() !== null;
   }
 
   captureAuthorizedSession(): CapturedAdminSession | null {
@@ -142,6 +128,13 @@ export class AdminSessionTracker {
 
   private captureIdentity(): CapturedAdminSession | null {
     if (!this.authStore.isAuthenticated() || !this.authStore.isAdmin()) {
+      return null;
+    }
+    if (
+      this.requireValidToken &&
+      typeof this.authStore.getValidToken === 'function' &&
+      this.authStore.getValidToken() === null
+    ) {
       return null;
     }
     const user = this.authStore.user();

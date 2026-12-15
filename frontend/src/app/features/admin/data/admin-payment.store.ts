@@ -122,7 +122,7 @@ export class AdminPaymentStore {
   private readonly cancelDetail$ = new Subject<void>();
   private readonly cancelMutations$ = new Subject<void>();
   private readonly sessionTracker = new AdminSessionTracker(this.authStore, {
-    requireValidToken: false,
+    requireValidToken: true,
     normalizeEmail: false,
   });
   private lastQuery: AdminPaymentQuery | null = null;
@@ -797,7 +797,9 @@ export class AdminPaymentStore {
           }
 
           const refund = outcome.refund;
-          if (refund.status === 'PENDING') {
+          const refundStatus =
+            typeof refund.status === 'string' ? refund.status.trim().toUpperCase() : '';
+          if (refundStatus === 'PENDING') {
             this.refundRegistry.markAmbiguous(
               pay.id,
               `Refund ${refund.refundReference} is currently PENDING gateway confirmation.`,
@@ -816,7 +818,7 @@ export class AdminPaymentStore {
           }
 
           this.refundRegistry.clearPayment(pay.id);
-          if (refund.status === 'FAILED') {
+          if (refundStatus === 'FAILED') {
             const reason = refund.failureReason ?? 'Simulated gateway rejected refund.';
             const msg = `Refund ${refund.refundReference} failed: ${reason} Original settled balance was preserved.`;
             this._refundNotice.set({ kind: 'error', message: msg });

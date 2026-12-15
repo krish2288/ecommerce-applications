@@ -760,5 +760,30 @@ describe('admin-payment.utils', () => {
       { expectedPaymentId: 101, expectedOrderId: 501, expectedCurrency: 'USD' },
     );
     expect(breakdownDup.isValid).toBe(false);
+
+    // CR-04: canonicalizes lowercase admin refund statuses without affecting strict monetary checks
+    const lowerSync = reconcileAdminPaymentRefunds(
+      makePayment({ status: 'PARTIALLY_REFUNDED', refundedAmount: 50, refundableBalance: 165.33 }),
+      [
+        {
+          id: 9,
+          refundReference: 'RF-LOWER-9',
+          paymentId: 101,
+          orderId: 501,
+          amount: 50,
+          currency: ' usd ',
+          status: ' completed ',
+          reason: 'Trimmed case',
+          gatewayRefundId: null,
+          simulated: true,
+          failureReason: null,
+          createdAt: null,
+        },
+      ],
+      false,
+    );
+    expect(lowerSync.status).toBe('verified');
+    expect(lowerSync.refunds[0]?.status).toBe('COMPLETED');
+    expect(lowerSync.refunds[0]?.currency).toBe('USD');
   });
 });

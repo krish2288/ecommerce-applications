@@ -94,7 +94,7 @@ export class AdminOrderStore {
   private readonly cancelDetail$ = new Subject<void>();
   private readonly cancelMutations$ = new Subject<void>();
   private readonly sessionTracker = new AdminSessionTracker(this.authStore, {
-    requireValidToken: false,
+    requireValidToken: true,
     normalizeEmail: false,
   });
 

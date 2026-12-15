@@ -691,6 +691,14 @@ function checkPaymentStatusVsRefundLedgerConsistency(
   return 'Unrecognized payment status prevents automated refund consistency confirmation.';
 }
 
+function canonicalizeAdminRefund(refund: PaymentRefundDto): PaymentRefundDto {
+  return {
+    ...refund,
+    currency: refund.currency.trim().toUpperCase(),
+    status: refund.status.trim().toUpperCase(),
+  };
+}
+
 /**
  * Reconciles parent payment amounts, status semantics, embedded refunds, and independent
  * `/api/payments/{id}/refunds` records without silently deduplicating or auto-healing mismatches.
@@ -725,6 +733,9 @@ export function reconcileAdminPaymentRefunds(
     expectedCurrency: currency,
   };
   const embeddedBreakdown = computeAdminRefundTotalsBreakdown(embedded, ctx);
+  const canonicalEmbedded = embeddedBreakdown.isValid
+    ? embedded.map(canonicalizeAdminRefund)
+    : [];
 
   if (fetchedRefunds === null) {
     if (!embeddedBreakdown.isValid) {
@@ -747,7 +758,7 @@ export function reconcileAdminPaymentRefunds(
       if (embeddedMismatch && (!fetchFailed || embedded.length > 0)) {
         return {
           status: 'contradictory',
-          refunds: embedded,
+          refunds: canonicalEmbedded,
           refundAmountsVerified: false,
           notice: embeddedMismatch,
         };
@@ -757,7 +768,7 @@ export function reconcileAdminPaymentRefunds(
     if (!fetchFailed && !hasRefundSignal(payment)) {
       return {
         status: 'embedded',
-        refunds: embedded,
+        refunds: canonicalEmbedded,
         refundAmountsVerified: true,
         notice: null,
       };
@@ -765,7 +776,7 @@ export function reconcileAdminPaymentRefunds(
 
     return {
       status: 'unavailable',
-      refunds: embeddedBreakdown.isValid ? embedded : [],
+      refunds: canonicalEmbedded,
       refundAmountsVerified: false,
       notice:
         'Independent refund verification is currently unavailable; displayed figures are unverified.',
@@ -781,6 +792,7 @@ export function reconcileAdminPaymentRefunds(
       notice: fetchedBreakdown.invalidReason,
     };
   }
+  const canonicalFetched = fetchedRefunds.map(canonicalizeAdminRefund);
 
   if (!embeddedBreakdown.isValid) {
     return {
@@ -829,7 +841,7 @@ export function reconcileAdminPaymentRefunds(
   if (contradiction) {
     return {
       status: 'contradictory',
-      refunds: fetchedRefunds,
+      refunds: canonicalFetched,
       refundAmountsVerified: false,
       notice: contradiction,
     };
@@ -844,7 +856,7 @@ export function reconcileAdminPaymentRefunds(
     const pendingExists = payment.status === 'REFUND_PENDING' || fetchedBreakdown.pendingCount > 0;
     return {
       status: 'verified',
-      refunds: fetchedRefunds,
+      refunds: canonicalFetched,
       refundAmountsVerified: false,
       notice: pendingExists
         ? 'A refund request is currently pending verification; completed historical refunds (if any) remain preserved separately.'
@@ -854,7 +866,7 @@ export function reconcileAdminPaymentRefunds(
 
   return {
     status: 'verified',
-    refunds: fetchedRefunds,
+    refunds: canonicalFetched,
     refundAmountsVerified: true,
     notice: null,
   };

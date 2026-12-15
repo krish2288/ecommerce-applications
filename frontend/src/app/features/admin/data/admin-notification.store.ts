@@ -59,6 +59,13 @@ export class AdminNotificationStore {
   private lastAuthIdentityKey: string | null = null;
   private lastFilterKey: string | null = null;
   private lastSummaryEpoch: number | null = null;
+  private currentFilterKey: string | null = null;
+  private pendingSummaryScopeKey: string | null = null;
+  private pendingSummaryEpoch: number | null = null;
+  private pendingSummaryTotal: number | null = null;
+  private pendingSummaryFailed: number | null = null;
+  private pendingSummaryCountsResolved = false;
+  private pendingSummaryListDone = false;
 
   readonly listStatus = signal<AdminNotificationListStatus>('idle');
   readonly listError = signal<string | null>(null);
@@ -130,6 +137,8 @@ export class AdminNotificationStore {
     this.detailRequestSeq += 1;
     this.lastFilterKey = null;
     this.lastSummaryEpoch = null;
+    this.currentFilterKey = null;
+    this.resetPendingSummaryTracker();
     this.cancelRequests$.next();
 
     this.listStatus.set('idle');
@@ -173,62 +182,70 @@ export class AdminNotificationStore {
     const epochAtStart = this.authContextEpoch;
     const hadLoadedRows = this.notifications().length > 0;
     const filterKey = `${query.type ?? ''}:${query.deliveryStatus ?? ''}`;
+    this.currentFilterKey = filterKey;
+    const summaryScopeKey = `${epochAtStart}|${filterKey}`;
     const currentSummary = this.summaryCounts();
     const canReuseLoadedSummary =
       !options?.refreshSummary &&
+      this.pendingSummaryScopeKey === null &&
       this.lastFilterKey === filterKey &&
       this.lastSummaryEpoch === epochAtStart &&
       currentSummary.status === 'loaded' &&
       currentSummary.totalNotifications !== null &&
       currentSummary.failedDeliveries !== null;
 
-    if (!canReuseLoadedSummary) {
-      this.summaryRequestSeq += 1;
-    }
-    const summarySeqAtStart = this.summaryRequestSeq;
+    const sameSummaryInFlight =
+      !options?.refreshSummary &&
+      this.pendingSummaryScopeKey === summaryScopeKey &&
+      this.pendingSummaryEpoch === epochAtStart;
 
+    const isUnfiltered = query.type === null && query.deliveryStatus === null;
+    const isFailedOnlyUnTyped = query.type === null && query.deliveryStatus === 'FAILED';
+
+    let summarySeqForLoad: number | null = null;
+    if (!canReuseLoadedSummary && !sameSummaryInFlight) {
+      // Invalidate reuse immediately so intermediate pagination never treats in-flight or stale summary counts as current.
+      this.lastFilterKey = null;
+      this.lastSummaryEpoch = null;
+      summarySeqForLoad = ++this.summaryRequestSeq;
+      this.pendingSummaryScopeKey = summaryScopeKey;
+      this.pendingSummaryEpoch = epochAtStart;
+      this.pendingSummaryTotal = null;
+      this.pendingSummaryFailed = null;
+      this.pendingSummaryCountsResolved = false;
+      this.pendingSummaryListDone = false;
+      if (this.summaryCounts().status === 'idle') {
+        this.summaryCounts.update((s) => ({ ...s, status: 'loading', error: null }));
+      }
+    }
+
+    const summarySeqAtListStart = summarySeqForLoad ?? this.summaryRequestSeq;
     if (!hadLoadedRows) {
       this.listStatus.set('loading');
     }
     this.listError.set(null);
 
-    const main$ = this.notificationApi.getAdminNotifications({
-      page: query.page,
-      size: query.size,
-      type: query.type,
-      deliveryStatus: query.deliveryStatus,
-    });
-
-    const isUnfiltered = query.type === null && query.deliveryStatus === null;
-    const isFailedOnlyUnTyped = query.type === null && query.deliveryStatus === 'FAILED';
-
-    const totalCount$: Observable<number | null> =
-      canReuseLoadedSummary || isUnfiltered
-        ? of(null)
-        : this.fetchAuthoritativeCount({ page: 0, size: 1 });
-    const failedCount$: Observable<number | null> =
-      canReuseLoadedSummary || isFailedOnlyUnTyped
-        ? of(null)
-        : this.fetchAuthoritativeCount({ page: 0, size: 1, deliveryStatus: 'FAILED' });
-
-    if (!canReuseLoadedSummary && this.summaryCounts().status === 'idle') {
-      this.summaryCounts.update((s) => ({ ...s, status: 'loading', error: null }));
-    }
-
-    forkJoin({
-      main: main$,
-      totalCount: totalCount$,
-      failedCount: failedCount$,
-    })
+    this.notificationApi
+      .getAdminNotifications({
+        page: query.page,
+        size: query.size,
+        type: query.type,
+        deliveryStatus: query.deliveryStatus,
+      })
       .pipe(takeUntil(this.cancelRequests$), takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: ({ main, totalCount, failedCount }) => {
+        next: (main) => {
           if (requestSeq !== this.listRequestSeq || epochAtStart !== this.authContextEpoch) {
             return;
           }
           const validated = validateAdminNotificationPage(main);
           if (!validated) {
-            this.handleListFailure('Malformed notification page payload received from server.', 'malformed', hadLoadedRows);
+            this.markPendingListFinished(summaryScopeKey, epochAtStart, filterKey);
+            this.handleListFailure(
+              'Malformed notification page payload received from server.',
+              'malformed',
+              hadLoadedRows,
+            );
             return;
           }
 
@@ -250,16 +267,28 @@ export class AdminNotificationStore {
           this.listError.set(null);
           this.isStale.set(false);
           this.lastSyncAt.set(new Date());
-          this.lastFilterKey = filterKey;
 
-          if (summarySeqAtStart === this.summaryRequestSeq) {
-            const resolvedTotal = isUnfiltered ? validated.totalElements : totalCount;
-            const resolvedFailed = isFailedOnlyUnTyped ? validated.totalElements : failedCount;
-            if (!canReuseLoadedSummary) {
-              this.lastSummaryEpoch = epochAtStart;
-              this.updateSummaryFromResponses(resolvedTotal, resolvedFailed);
-            } else if (resolvedTotal !== null || resolvedFailed !== null) {
-              this.updateSummaryFromResponses(resolvedTotal, resolvedFailed);
+          if (summarySeqAtListStart === this.summaryRequestSeq) {
+            if (
+              this.pendingSummaryScopeKey === summaryScopeKey &&
+              this.pendingSummaryEpoch === epochAtStart
+            ) {
+              if (isUnfiltered) {
+                this.pendingSummaryTotal = validated.totalElements;
+              } else if (isFailedOnlyUnTyped) {
+                this.pendingSummaryFailed = validated.totalElements;
+              }
+              this.markPendingListFinished(summaryScopeKey, epochAtStart, filterKey);
+            } else if (
+              this.lastFilterKey === filterKey &&
+              this.lastSummaryEpoch === epochAtStart &&
+              this.summaryCounts().status === 'loaded'
+            ) {
+              if (isUnfiltered) {
+                this.updateSummaryFromResponses(validated.totalElements, null);
+              } else if (isFailedOnlyUnTyped) {
+                this.updateSummaryFromResponses(null, validated.totalElements);
+              }
             }
           }
 
@@ -284,6 +313,7 @@ export class AdminNotificationStore {
             this.listError.set(apiErr.message || 'Administrator authorization is required.');
             return;
           }
+          this.markPendingListFinished(summaryScopeKey, epochAtStart, filterKey);
           this.handleListFailure(
             apiErr?.message || 'Notification delivery logs are temporarily unavailable.',
             'error',
@@ -291,6 +321,18 @@ export class AdminNotificationStore {
           );
         },
       });
+
+    if (summarySeqForLoad !== null) {
+      this.startSummaryCountRequests(
+        query,
+        summarySeqForLoad,
+        epochAtStart,
+        filterKey,
+        summaryScopeKey,
+        isUnfiltered,
+        isFailedOnlyUnTyped,
+      );
+    }
   }
 
   inspectNotification(rawId: unknown): void {
@@ -506,8 +548,89 @@ export class AdminNotificationStore {
     this.retryFeedback.set(null);
   }
 
+  private startSummaryCountRequests(
+    _query: AdminNotificationQuery,
+    summarySeq: number,
+    epochAtStart: number,
+    filterKey: string,
+    summaryScopeKey: string,
+    isUnfiltered: boolean,
+    isFailedOnlyUnTyped: boolean,
+  ): void {
+    const totalCount$: Observable<number | null> = isUnfiltered
+      ? of(null)
+      : this.fetchAuthoritativeCount({ page: 0, size: 1 });
+    const failedCount$: Observable<number | null> = isFailedOnlyUnTyped
+      ? of(null)
+      : this.fetchAuthoritativeCount({ page: 0, size: 1, deliveryStatus: 'FAILED' });
+
+    forkJoin({ totalCount: totalCount$, failedCount: failedCount$ })
+      .pipe(takeUntil(this.cancelRequests$), takeUntilDestroyed(this.destroyRef))
+      .subscribe(({ totalCount, failedCount }) => {
+        if (epochAtStart !== this.authContextEpoch || summarySeq !== this.summaryRequestSeq) {
+          return;
+        }
+        if (totalCount !== null) {
+          this.pendingSummaryTotal = totalCount;
+        }
+        if (failedCount !== null) {
+          this.pendingSummaryFailed = failedCount;
+        }
+        this.pendingSummaryCountsResolved = true;
+        if (this.pendingSummaryScopeKey === summaryScopeKey) {
+          this.tryFinalizePendingSummary(epochAtStart, filterKey);
+        }
+      });
+  }
+
+  private markPendingListFinished(
+    summaryScopeKey: string,
+    epochAtStart: number,
+    filterKey: string,
+  ): void {
+    if (
+      this.pendingSummaryScopeKey !== summaryScopeKey ||
+      this.pendingSummaryEpoch !== epochAtStart
+    ) {
+      return;
+    }
+    this.pendingSummaryListDone = true;
+    this.tryFinalizePendingSummary(epochAtStart, filterKey);
+  }
+
+  private tryFinalizePendingSummary(epochAtStart: number, filterKey: string): void {
+    if (!this.pendingSummaryCountsResolved || !this.pendingSummaryListDone) {
+      return;
+    }
+    const resolvedTotal = this.pendingSummaryTotal;
+    const resolvedFailed = this.pendingSummaryFailed;
+    this.resetPendingSummaryTracker();
+    if (resolvedTotal !== null && resolvedFailed !== null) {
+      this.lastFilterKey = filterKey;
+      this.lastSummaryEpoch = epochAtStart;
+      this.updateSummaryFromResponses(resolvedTotal, resolvedFailed);
+    } else {
+      this.lastFilterKey = null;
+      this.lastSummaryEpoch = null;
+      this.updateSummaryFromResponses(null, null);
+    }
+  }
+
+  private resetPendingSummaryTracker(): void {
+    this.pendingSummaryScopeKey = null;
+    this.pendingSummaryEpoch = null;
+    this.pendingSummaryTotal = null;
+    this.pendingSummaryFailed = null;
+    this.pendingSummaryCountsResolved = false;
+    this.pendingSummaryListDone = false;
+  }
+
   private refreshSummaryOnly(): void {
     const epochAtStart = this.authContextEpoch;
+    const filterKeyAtStart = this.currentFilterKey;
+    this.lastFilterKey = null;
+    this.lastSummaryEpoch = null;
+    this.resetPendingSummaryTracker();
     const summarySeq = ++this.summaryRequestSeq;
     forkJoin({
       totalNotifications: this.fetchAuthoritativeCount({ page: 0, size: 1 }),
@@ -518,7 +641,14 @@ export class AdminNotificationStore {
         if (epochAtStart !== this.authContextEpoch || summarySeq !== this.summaryRequestSeq) {
           return;
         }
-        this.lastSummaryEpoch = epochAtStart;
+        if (
+          totalNotifications !== null &&
+          failedDeliveries !== null &&
+          filterKeyAtStart !== null
+        ) {
+          this.lastFilterKey = filterKeyAtStart;
+          this.lastSummaryEpoch = epochAtStart;
+        }
         this.updateSummaryFromResponses(totalNotifications, failedDeliveries);
       });
   }
@@ -612,10 +742,15 @@ export class AdminNotificationStore {
   }
 
   private hasAdminSession(): boolean {
-    return (
-      this.authStore.isAuthenticated() &&
-      this.authStore.isAdmin() &&
-      this.authStore.user() !== null
-    );
+    if (
+      !this.authStore.isAuthenticated() ||
+      !this.authStore.isAdmin() ||
+      this.authStore.user() === null
+    ) {
+      return false;
+    }
+    const tokenReader = (this.authStore as { readonly getValidToken?: () => string | null })
+      .getValidToken;
+    return typeof tokenReader !== 'function' || tokenReader.call(this.authStore) !== null;
   }
 }

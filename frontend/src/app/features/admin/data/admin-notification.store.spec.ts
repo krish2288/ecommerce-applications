@@ -260,7 +260,7 @@ describe('AdminNotificationStore', () => {
     });
 
     store.loadNotifications(createDefaultAdminNotificationQuery());
-    expect(store.listStatus()).toBe('loading');
+    expect(store.listStatus()).toBe('loaded');
     expect(store.summaryCounts().status).toBe('loading');
 
     // Trigger explicit refresh before first summary resolves
@@ -295,6 +295,96 @@ describe('AdminNotificationStore', () => {
     expect(store.summaryCounts().totalNotifications).toBeNull();
   });
 
+  it('CR-01/CR-02: preserves pending initial/refresh summaries across overlapping pagination and blocks reuse of failed summaries', () => {
+    const { store, getAdminNotifications } = setup();
+    const row0 = makeNotification({ id: 91, deliveryStatus: 'SENT' });
+    const row1 = makeNotification({ id: 92, deliveryStatus: 'SENT' });
+
+    // 1. Initial load with pending FAILED-count summary + pagination during pending summary (CR-02)
+    const initialFailed$ = new Subject<PageResponse<NotificationDto> | null>();
+    getAdminNotifications.mockImplementation((q: { page?: number; size?: number; deliveryStatus?: string | null }) => {
+      if (q.size === 1 && q.deliveryStatus === 'FAILED') {
+        return initialFailed$.asObservable();
+      }
+      return of(makePage([q.page === 1 ? row1 : row0], 30, 2, q.page ?? 0, 20));
+    });
+
+    store.loadNotifications({ page: 0, size: 20, type: null, deliveryStatus: null });
+    expect(store.listStatus()).toBe('loaded');
+    expect(store.summaryCounts().status).toBe('loading');
+
+    // Paginate BEFORE initial FAILED-count summary settles -> must make 1 main call ONLY without losing summary
+    store.loadNotifications({ page: 1, size: 20, type: null, deliveryStatus: null });
+    expect(store.notifications()).toEqual([row1]);
+    expect(getAdminNotifications).toHaveBeenCalledTimes(3);
+
+    initialFailed$.next(makePage([], 4, 4, 0, 1));
+    initialFailed$.complete();
+    expect(store.summaryCounts()).toEqual({
+      totalNotifications: 30,
+      failedDeliveries: 4,
+      status: 'loaded',
+      error: null,
+    });
+
+    // Subsequent ordinary pagination avoids redundant summary calls
+    store.loadNotifications({ page: 0, size: 20, type: null, deliveryStatus: null });
+    expect(getAdminNotifications).toHaveBeenCalledTimes(4);
+
+    // 2. Explicit refresh followed by pagination before refresh completes must NOT drop refresh summary or retain stale counts (CR-01)
+    const refreshFailed$ = new Subject<PageResponse<NotificationDto> | null>();
+    getAdminNotifications.mockImplementation((q: { page?: number; size?: number; deliveryStatus?: string | null }) => {
+      if (q.size === 1 && q.deliveryStatus === 'FAILED') {
+        return refreshFailed$.asObservable();
+      }
+      return of(makePage([q.page === 1 ? row1 : row0], 32, 2, q.page ?? 0, 20));
+    });
+
+    store.loadNotifications({ page: 0, size: 20, type: null, deliveryStatus: null }, { refreshSummary: true });
+    // Page turn before refreshFailed$ resolves -> must NOT cancel refresh or lock stale failedDeliveries=4
+    store.loadNotifications({ page: 1, size: 20, type: null, deliveryStatus: null });
+    expect(store.notifications()).toEqual([row1]);
+
+    refreshFailed$.next(makePage([], 7, 7, 0, 1));
+    refreshFailed$.complete();
+    expect(store.summaryCounts()).toEqual({
+      totalNotifications: 32,
+      failedDeliveries: 7,
+      status: 'loaded',
+      error: null,
+    });
+
+    // 3. Failed summary request on filter change must NOT become reusable
+    getAdminNotifications.mockImplementation((q: { size?: number; deliveryStatus?: string | null }) => {
+      if (q.size === 1) {
+        return throwError(() => makeGatewayError());
+      }
+      return of(makePage([row0], 5, 1, 0, 20));
+    });
+    store.loadNotifications({ page: 0, size: 20, type: 'ORDER_CREATED', deliveryStatus: null });
+    expect(store.summaryCounts().status).toBe('stale');
+
+    // Next page turn retries counts because previous summary failed
+    const callsBeforeRetry = getAdminNotifications.mock.calls.length;
+    getAdminNotifications.mockImplementation((q: { size?: number; deliveryStatus?: string | null }) => {
+      if (q.size === 1 && q.deliveryStatus === 'FAILED') {
+        return of(makePage([], 1, 1, 0, 1));
+      }
+      if (q.size === 1) {
+        return of(makePage([], 5, 5, 0, 1));
+      }
+      return of(makePage([row0], 5, 1, 1, 20));
+    });
+    store.loadNotifications({ page: 1, size: 20, type: 'ORDER_CREATED', deliveryStatus: null });
+    expect(getAdminNotifications.mock.calls.length - callsBeforeRetry).toBe(3);
+    expect(store.summaryCounts()).toEqual({
+      totalNotifications: 5,
+      failedDeliveries: 1,
+      status: 'loaded',
+      error: null,
+    });
+  });
+
   it('clears all admin state immediately on session switch or authorization failure and drops stale responses', () => {
     const { store, userSignal, epochSignal, getAdminNotifications } = setup();
     const pendingList = new Subject<PageResponse<NotificationDto> | null>();
@@ -323,5 +413,96 @@ describe('AdminNotificationStore', () => {
     store.loadNotifications(createDefaultAdminNotificationQuery());
     expect(store.listStatus()).toBe('unauthorized');
     expect(getAdminNotifications).toHaveBeenCalledTimes(2); // initial 2 calls only; 0 after downgrade
+  });
+
+  it('rejects page-derived totals superseded by a newer retry summary refresh and applies late page totals after shared pending summary settles', () => {
+    const { store, getAdminNotifications, retryAdminNotification } = setup();
+    const row0 = makeNotification({ id: 20, deliveryStatus: 'FAILED' });
+    const row1 = makeNotification({ id: 21, deliveryStatus: 'SENT' });
+
+    // Scenario A: Page request started before a retry refresh must not overwrite refreshed counts
+    const slowPage$ = new Subject<PageResponse<NotificationDto> | null>();
+    getAdminNotifications.mockImplementation((q: { page?: number; size?: number; deliveryStatus?: string | null }) => {
+      if (q.size === 1 && q.deliveryStatus === 'FAILED') {
+        return of(makePage([], 3, 3, 0, 1));
+      }
+      if (q.page === 1) {
+        return slowPage$.asObservable();
+      }
+      return of(makePage([row0], 25, 2, 0, 20));
+    });
+
+    store.loadNotifications({ page: 0, size: 20, type: null, deliveryStatus: null });
+    expect(store.summaryCounts()).toEqual({
+      totalNotifications: 25,
+      failedDeliveries: 3,
+      status: 'loaded',
+      error: null,
+    });
+
+    // Start slow pagination request, then complete retry refresh before slowPage$ emits
+    store.loadNotifications({ page: 1, size: 20, type: null, deliveryStatus: null });
+    getAdminNotifications.mockImplementation((q: { size?: number; deliveryStatus?: string | null }) => {
+      if (q.size === 1 && q.deliveryStatus === 'FAILED') {
+        return of(makePage([], 1, 1, 0, 1));
+      }
+      return of(makePage([], 26, 26, 0, 1));
+    });
+    retryAdminNotification.mockReturnValue(of(makeNotification({ id: 20, deliveryStatus: 'SENT' })));
+    store.retryDelivery(20, 'SENT');
+
+    expect(store.summaryCounts()).toEqual({
+      totalNotifications: 26,
+      failedDeliveries: 1,
+      status: 'loaded',
+      error: null,
+    });
+
+    slowPage$.next(makePage([row1], 25, 2, 1, 20));
+    slowPage$.complete();
+    expect(store.notifications()).toEqual([row1]);
+    expect(store.summaryCounts()).toEqual({
+      totalNotifications: 26,
+      failedDeliveries: 1,
+      status: 'loaded',
+      error: null,
+    });
+
+    // Scenario B: Overlapping page completes after shared pending summary settles -> applies newer total=32
+    const pendingFailed$ = new Subject<PageResponse<NotificationDto> | null>();
+    const overlappingPage1$ = new Subject<PageResponse<NotificationDto> | null>();
+    getAdminNotifications.mockImplementation((q: { page?: number; size?: number; type?: string | null; deliveryStatus?: string | null }) => {
+      if (q.size === 1 && q.deliveryStatus === 'FAILED') {
+        return pendingFailed$.asObservable();
+      }
+      if (q.page === 1) {
+        return overlappingPage1$.asObservable();
+      }
+      return of(makePage([row0], 30, 2, 0, 20));
+    });
+
+    // Clear prior filter scope via type change then reload unfiltered
+    store.loadNotifications({ page: 0, size: 20, type: null, deliveryStatus: 'FAILED' });
+    store.loadNotifications({ page: 0, size: 20, type: null, deliveryStatus: null });
+    store.loadNotifications({ page: 1, size: 20, type: null, deliveryStatus: null });
+
+    pendingFailed$.next(makePage([], 4, 4, 0, 1));
+    pendingFailed$.complete();
+    expect(store.summaryCounts()).toEqual({
+      totalNotifications: 30,
+      failedDeliveries: 4,
+      status: 'loaded',
+      error: null,
+    });
+
+    overlappingPage1$.next(makePage([row1], 32, 2, 1, 20));
+    overlappingPage1$.complete();
+    expect(store.totalElements()).toBe(32);
+    expect(store.summaryCounts()).toEqual({
+      totalNotifications: 32,
+      failedDeliveries: 4,
+      status: 'loaded',
+      error: null,
+    });
   });
 });

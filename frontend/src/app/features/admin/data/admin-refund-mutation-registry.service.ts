@@ -413,7 +413,10 @@ export class AdminRefundMutationRegistry {
       return { cleared: false, noticeKind: 'error', message: msg };
     }
 
-    if (opRefund.status === 'PENDING' || payment.status === 'REFUND_PENDING') {
+    const opStatus =
+      typeof opRefund.status === 'string' ? opRefund.status.trim().toUpperCase() : '';
+
+    if (opStatus === 'PENDING' || payment.status === 'REFUND_PENDING') {
       const msg = `Verified exact operation ${opRefund.refundReference}: refund is currently PENDING confirmation on the server. Additional refunds remain blocked.`;
       this._records.update((prev) =>
         prev.map((rec) =>
@@ -425,12 +428,13 @@ export class AdminRefundMutationRegistry {
       return { cleared: false, noticeKind: 'warning', message: msg };
     }
 
-    if (opRefund.status === 'COMPLETED') {
+    if (opStatus === 'COMPLETED') {
       const ledgerMatch = refunds.find(
         (r) =>
           r.id === opRefund.id &&
           r.refundReference === opRefund.refundReference &&
-          r.status === 'COMPLETED' &&
+          typeof r.status === 'string' &&
+          r.status.trim().toUpperCase() === 'COMPLETED' &&
           parseExactBackendCents(r.amount, { allowZero: false }) === record.amountCents,
       );
       if (
@@ -446,7 +450,7 @@ export class AdminRefundMutationRegistry {
       return { cleared: true, noticeKind: 'success', message: msg };
     }
 
-    if (opRefund.status === 'FAILED') {
+    if (opStatus === 'FAILED') {
       const reason = opRefund.failureReason ?? 'Gateway rejected refund';
       const msg = `Verified exact refund attempt ${opRefund.refundReference} failed (${reason}). Original settled balance was preserved and no automatic retry occurred.`;
       this._records.update((prev) =>

@@ -160,6 +160,21 @@ describe('admin-session.utils', () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(2);
   });
 
+  it('CR-03: syncBoundary fails closed when getValidToken becomes null despite stale auth/user flags', () => {
+    const onUnauthorized = vi.fn();
+    const onSessionChanged = vi.fn();
+    const { tracker, setToken } = setup({ requireValidToken: true, normalizeEmail: true });
+
+    const session = tracker.captureAuthorizedSession();
+    expect(session).not.toBeNull();
+
+    setToken(null);
+    tracker.syncBoundary({ onUnauthorized, onSessionChanged });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(tracker.captureAuthorizedSession()).toBeNull();
+    expect(tracker.isStaleSession(session!)).toBe(true);
+  });
+
   it('marks destroyed sessions as stale immediately and classifies API/network errors accurately', () => {
     const { tracker, isAdmin } = setup();
     const captured = tracker.captureAuthorizedSession()!;
