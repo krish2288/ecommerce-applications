@@ -46,7 +46,7 @@ ecommerceApplication/
 │   ├── database/                # Database schemas & scripts (planned)
 │   ├── docker/                  # Container definitions (planned)
 │   └── monitoring/              # Observability configuration (planned)
-├── tests/                       # Cross-service integration/E2E tests (planned)
+├── tests/                       # Reusable QA automation (`tests/qa/`) & cross-service suites
 ├── docs/                        # Architecture & project documentation
 ├── .github/
 │   └── workflows/               # CI/CD pipelines (planned)
@@ -70,3 +70,4 @@ ecommerceApplication/
    cd backend
    mvn validate
    ```
+4. To run isolated local QA startup, shutdown, and test modes without Docker, see [tests/qa/README.md](tests/qa/README.md).

@@ -1,0 +1,345 @@
+param(
+    [ValidateSet('backend-unit', 'backend-mysql', 'frontend-unit', 'frontend-build', 'smoke', 'all')]
+    [string]$Mode = 'all',
+    [switch]$SkipPackaging,
+    [int]$MysqlPort = 3307,
+    [int]$KafkaPort = 19092,
+    [int]$KafkaControllerPort = 19093,
+    [int]$GatewayPort = 8080,
+    [int]$SpaPort = 4200,
+    [string]$ReportDir = ''
+)
+
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib\QaCommon.psm1') -Force
+
+$repoRoot = Get-BrevikRepoRoot
+if (-not $ReportDir) {
+    $ReportDir = Join-Path $repoRoot 'tests\qa\.runtime\reports'
+}
+New-Item -ItemType Directory -Path $ReportDir -Force | Out-Null
+
+$javaExe = Resolve-Java17
+$nodeToolchain = Resolve-NodeToolchain
+$mvnw = Join-Path $repoRoot 'backend\mvnw.cmd'
+$pom = Join-Path $repoRoot 'backend\pom.xml'
+$frontendDir = Join-Path $repoRoot 'frontend'
+
+function Get-GitInfoSafe {
+    param([Parameter(Mandatory)][string[]]$GitArgs)
+    $prevEapGit = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $raw = & git -C $repoRoot @GitArgs 2>$null
+        if ($LASTEXITCODE -ne 0 -or $null -eq $raw) { return '' }
+        return ([string]($raw | Out-String)).Trim()
+    } catch {
+        return ''
+    } finally {
+        $ErrorActionPreference = $prevEapGit
+    }
+}
+
+$gitBranchRaw = Get-GitInfoSafe -GitArgs @('branch', '--show-current')
+$gitBranch = if ([string]::IsNullOrWhiteSpace($gitBranchRaw)) { '(detached)' } else { $gitBranchRaw }
+$gitHeadRaw = Get-GitInfoSafe -GitArgs @('rev-parse', '--short', 'HEAD')
+$gitHead = if ([string]::IsNullOrWhiteSpace($gitHeadRaw)) { '(unknown)' } else { $gitHeadRaw }
+$gitStatusRaw = Get-GitInfoSafe -GitArgs @('status', '--short')
+$gitDirty = if ([string]::IsNullOrWhiteSpace($gitStatusRaw)) { 0 } else { @($gitStatusRaw -split "`r?`n" | Where-Object { $_ }).Count }
+
+$runRecord = [ordered]@{
+    timestamp      = (Get-Date).ToString('o')
+    mode           = $Mode
+    gitBranch      = $gitBranch
+    gitHead        = $gitHead
+    gitDirtyCount  = $gitDirty
+    overallStatus  = 'RUNNING'
+    commands       = New-Object System.Collections.Generic.List[string]
+    backendUnit    = $null
+    backendMysql   = $null
+    frontendUnit   = $null
+    frontendBuild  = $null
+    smoke          = $null
+    cleanupStatus  = 'NOT_NEEDED'
+    failureMessage = $null
+}
+
+function Get-SurefireSummary {
+    param(
+        [Parameter(Mandatory)][string[]]$Modules,
+        [switch]$ConcurrencyOnly
+    )
+    $perModule = New-Object System.Collections.Generic.List[object]
+    $totTests = 0; $totErr = 0; $totFail = 0; $totSkip = 0
+    foreach ($mod in $Modules) {
+        $dir = Join-Path $repoRoot "backend\$mod\target\surefire-reports"
+        $xmlFiles = @(Get-ChildItem -Path $dir -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue | Where-Object {
+            if ($ConcurrencyOnly) { $_.Name -match 'MySqlConcurrencyTest' } else { $_.Name -notmatch 'MySqlConcurrencyTest' }
+        })
+        $t = 0; $e = 0; $f = 0; $s = 0
+        foreach ($xf in $xmlFiles) {
+            [xml]$doc = Get-Content -LiteralPath $xf.FullName
+            $t += [int]$doc.testsuite.tests
+            $e += [int]$doc.testsuite.errors
+            $f += [int]$doc.testsuite.failures
+            $s += [int]$doc.testsuite.skipped
+        }
+        $perModule.Add([pscustomobject]@{ module = $mod; tests = $t; errors = $e; failures = $f; skipped = $s }) | Out-Null
+        $totTests += $t; $totErr += $e; $totFail += $f; $totSkip += $s
+    }
+    return [pscustomobject]@{
+        tests = $totTests; errors = $totErr; failures = $totFail; skipped = $totSkip; modules = $perModule
+    }
+}
+
+$needBackendUnit = $Mode -in @('backend-unit', 'all')
+$needBackendMysql = $Mode -in @('backend-mysql', 'all')
+$needFrontendUnit = $Mode -in @('frontend-unit', 'all')
+$needFrontendBuild = $Mode -in @('frontend-build', 'all')
+$needSmoke = $Mode -in @('smoke', 'all')
+
+$overallSw = [System.Diagnostics.Stopwatch]::StartNew()
+$runnerRuntimeDir = Join-Path $repoRoot 'tests\qa\.runtime\runner-active'
+
+function Invoke-QaRunnerCleanup {
+    param(
+        [Parameter(Mandatory)][string]$StageLabel,
+        [Parameter(Mandatory)][string]$DoneStatus,
+        [Parameter(Mandatory)][bool]$PreserveLogs,
+        [Parameter(Mandatory)][bool]$StagePassed
+    )
+    & (Join-Path $PSScriptRoot 'Stop-BrevikQaStack.ps1') -RuntimeDir $runnerRuntimeDir -PreserveLogsOnFailure:$PreserveLogs | Out-Null
+    $stopExit = $LASTEXITCODE
+    if ($stopExit -ne 0) {
+        $runRecord.cleanupStatus = "CLEANUP_FAILED_EXIT_$stopExit"
+        if ($StagePassed) { throw "$StageLabel cleanup failed after stage completion (exit $stopExit)." }
+    } else {
+        $runRecord.cleanupStatus = $DoneStatus
+    }
+}
+
+try {
+    # 1. Standard Backend Tests (+ Packaging)
+    if ($needBackendUnit) {
+        $mvnGoal = if ($SkipPackaging) { 'test' } else { 'package' }
+        $runRecord.commands.Add("backend\mvnw.cmd -f backend\pom.xml $mvnGoal") | Out-Null
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        Invoke-WithToolchainEnv -JavaExe $javaExe -ScriptBlock {
+            & $mvnw -f $pom $mvnGoal
+            if ($LASTEXITCODE -ne 0) { throw "Maven $mvnGoal failed with exit code $LASTEXITCODE" }
+        }
+        $sw.Stop()
+        $stdMods = @('user-service', 'catalog-service', 'inventory-service', 'order-service', 'payment-service', 'notification-service', 'gateway-service')
+        $sum = Get-SurefireSummary -Modules $stdMods
+        if ($sum.tests -lt 1 -or $sum.errors -gt 0 -or $sum.failures -gt 0 -or $sum.skipped -gt 0) {
+            throw "Standard backend validation gate failed: tests=$($sum.tests) errors=$($sum.errors) failures=$($sum.failures) skipped=$($sum.skipped)"
+        }
+        $runRecord.backendUnit = [ordered]@{
+            status = 'PASS'; durationSeconds = [math]::Round($sw.Elapsed.TotalSeconds, 2)
+            packaged = (-not $SkipPackaging); tests = $sum.tests; errors = $sum.errors; failures = $sum.failures; skipped = $sum.skipped
+            modules = $sum.modules
+        }
+    }
+
+    # 2. Isolated Real MySQL Concurrency Tests
+    if ($needBackendMysql) {
+        $concMods = @('catalog-service', 'inventory-service', 'order-service', 'payment-service')
+        $runRecord.commands.Add("Start-BrevikQaStack.ps1 -DbOnly -CreateConcurrencySchemas -MysqlPort $MysqlPort") | Out-Null
+        $runRecord.commands.Add("backend\mvnw.cmd -f backend\pom.xml -pl $($concMods -join ',') test -Dgroups=mysql-concurrency -Dtest.excluded.groups=") | Out-Null
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        try {
+            & (Join-Path $PSScriptRoot 'Start-BrevikQaStack.ps1') -DbOnly -CreateConcurrencySchemas -MysqlPort $MysqlPort -RuntimeDir $runnerRuntimeDir
+            if ($LASTEXITCODE -ne 0) { throw "Failed to start isolated MySQL $MysqlPort for concurrency suite." }
+
+            $envJson = Get-Content -LiteralPath (Join-Path $runnerRuntimeDir 'qa-env.json') -Raw | ConvertFrom-Json
+            Invoke-WithToolchainEnv -JavaExe $javaExe -ScriptBlock {
+                & $mvnw -f $pom -pl ($concMods -join ',') test -Dgroups=mysql-concurrency '-Dtest.excluded.groups=' `
+                    '-Dqa.mysql.host=127.0.0.1' "-Dqa.mysql.port=$MysqlPort" "-Dqa.mysql.user=$($envJson.dbUser)" "-Dqa.mysql.password=$($envJson.dbPass)"
+                if ($LASTEXITCODE -ne 0) { throw "MySQL concurrency suite failed with exit code $LASTEXITCODE" }
+            }
+
+            $sum = Get-SurefireSummary -Modules $concMods -ConcurrencyOnly
+            if ($sum.tests -lt 1 -or $sum.errors -gt 0 -or $sum.failures -gt 0 -or $sum.skipped -gt 0) {
+                throw "MySQL concurrency gate failed: tests=$($sum.tests) errors=$($sum.errors) failures=$($sum.failures) skipped=$($sum.skipped)"
+            }
+            $sw.Stop()
+            $runRecord.backendMysql = [ordered]@{
+                status = 'PASS'; durationSeconds = [math]::Round($sw.Elapsed.TotalSeconds, 2)
+                tests = $sum.tests; errors = $sum.errors; failures = $sum.failures; skipped = $sum.skipped
+                modules = $sum.modules
+            }
+        } finally {
+            Invoke-QaRunnerCleanup -StageLabel 'Isolated MySQL' -DoneStatus 'STOPPED_AFTER_MYSQL' `
+                -PreserveLogs:($null -eq $runRecord.backendMysql) -StagePassed:($null -ne $runRecord.backendMysql)
+        }
+    }
+
+    # 3. Frontend Vitest Unit Suite
+    if ($needFrontendUnit) {
+        $vitestJson = Join-Path $ReportDir 'vitest-results.json'
+        Remove-Item -LiteralPath $vitestJson -Force -ErrorAction SilentlyContinue
+        $runRecord.commands.Add("frontend: npm.cmd test -- --reporters=default --reporters=json --output-file=$vitestJson --watch=false") | Out-Null
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $prevPath = $env:PATH
+        Push-Location $frontendDir
+        try {
+            $env:PATH = "$($nodeToolchain.BinDir);$prevPath"
+            & $nodeToolchain.NpmCmd test -- --reporters=default --reporters=json "--output-file=$vitestJson" --watch=false
+            if ($LASTEXITCODE -ne 0) { throw "Frontend Vitest suite failed with exit code $LASTEXITCODE" }
+        } finally {
+            $env:PATH = $prevPath
+            Pop-Location
+        }
+        $sw.Stop()
+        if (-not (Test-Path -LiteralPath $vitestJson)) { throw "Vitest JSON report not generated at $vitestJson" }
+        $vData = Get-Content -LiteralPath $vitestJson -Raw | ConvertFrom-Json
+        $vPassed = [int]$vData.numPassedTests; $vFailed = [int]$vData.numFailedTests; $vPending = [int]$vData.numPendingTests
+        $vTotal = [int]$vData.numTotalTests; $vSuites = @($vData.testResults).Count
+        if ($vTotal -lt 1 -or $vFailed -gt 0 -or $vPending -gt 0 -or -not $vData.success) {
+            throw "Frontend test gate failed: total=$vTotal passed=$vPassed failed=$vFailed skipped=$vPending"
+        }
+        $runRecord.frontendUnit = [ordered]@{
+            status = 'PASS'; durationSeconds = [math]::Round($sw.Elapsed.TotalSeconds, 2)
+            files = $vSuites; tests = $vTotal; passed = $vPassed; failed = $vFailed; skipped = $vPending
+        }
+    }
+
+    # 4. Frontend Production Build
+    if ($needFrontendBuild) {
+        $runRecord.commands.Add('frontend: npm.cmd run build') | Out-Null
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $prevPath = $env:PATH
+        $prevEapBuild = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        Push-Location $frontendDir
+        try {
+            $env:PATH = "$($nodeToolchain.BinDir);$prevPath"
+            $buildOut = & $nodeToolchain.NpmCmd run build 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "Angular build failed: $($buildOut | Out-String)" }
+        } finally {
+            $ErrorActionPreference = $prevEapBuild
+            $env:PATH = $prevPath
+            Pop-Location
+        }
+        $sw.Stop()
+        $initialMatch = ($buildOut | Out-String) -match 'Initial total\s*\|\s*([^|]+)\|\s*([^\r\n]+)'
+        $runRecord.frontendBuild = [ordered]@{
+            status = 'PASS'; durationSeconds = [math]::Round($sw.Elapsed.TotalSeconds, 2)
+            initialRaw = if ($initialMatch) { $Matches[1].Trim() } else { 'built' }
+            initialTransfer = if ($initialMatch) { $Matches[2].Trim() } else { 'built' }
+        }
+    }
+
+    # 5. Live Full-Stack Integration Smoke Test
+    if ($needSmoke) {
+        $runRecord.commands.Add("Start-BrevikQaStack.ps1 (all services) + node tests\qa\smoke-check.mjs") | Out-Null
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        try {
+            & (Join-Path $PSScriptRoot 'Start-BrevikQaStack.ps1') `
+                -MysqlPort $MysqlPort -KafkaPort $KafkaPort -KafkaControllerPort $KafkaControllerPort `
+                -GatewayPort $GatewayPort -SpaPort $SpaPort -RuntimeDir $runnerRuntimeDir -BuildIfMissing
+            if ($LASTEXITCODE -ne 0) { throw "Failed to start QA stack for smoke test." }
+
+            # Register & promote an ephemeral synthetic smoke Admin safely without exposing password in reports
+            $envJson = Get-Content -LiteralPath (Join-Path $runnerRuntimeDir 'qa-env.json') -Raw | ConvertFrom-Json
+            $mysqlTools = Resolve-MySqlToolchain
+            $smokeAdminEmail = "smoke.admin.$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())@brevik.test"
+            $smokeAdminPass = "Smoke!" + (New-RandomQaSecret -ByteLength 8 -AlphanumericOnly) + "9"
+            $regResp = Invoke-RestMethod -Uri "http://127.0.0.1:$SpaPort/api/auth/register" -Method Post -ContentType 'application/json' -Body (@{
+                firstName = 'Smoke'; lastName = 'Admin'; email = $smokeAdminEmail; password = $smokeAdminPass
+            } | ConvertTo-Json)
+            $smokeAdminId = [int]$regResp.data.userId
+            if ($smokeAdminId -le 0) { throw "Unexpected smoke admin registration userId ($smokeAdminId)." }
+            $prom = Invoke-MysqlTool -ExePath $mysqlTools.Mysql -Password $envJson.dbPass -Arguments @(
+                '--protocol=TCP', '--host=127.0.0.1', "--port=$MysqlPort", '-u', $envJson.dbUser,
+                '-e', "UPDATE ecommerce_user_qa.users SET role = 'ADMIN' WHERE id = $smokeAdminId;"
+            )
+            if ($prom.ExitCode -ne 0) { throw "Failed to promote smoke admin in isolated QA MySQL." }
+            $loginResp = Invoke-RestMethod -Uri "http://127.0.0.1:$SpaPort/api/auth/login" -Method Post -ContentType 'application/json' -Body (@{
+                email = $smokeAdminEmail; password = $smokeAdminPass
+            } | ConvertTo-Json)
+            if ([string]$loginResp.data.role -ne 'ADMIN') { throw "Smoke admin promotion verification failed (role=$($loginResp.data.role))." }
+            $smokeToken = [string]$loginResp.data.token
+            if ([string]::IsNullOrWhiteSpace($smokeToken)) { throw "Smoke admin login response missing JWT token." }
+
+            $prevSpa = $env:BREVIK_SPA_PORT; $prevTok = $env:BREVIK_SMOKE_ADMIN_TOKEN
+            $prevEapSmoke = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $env:BREVIK_SPA_PORT = [string]$SpaPort
+                $env:BREVIK_SMOKE_ADMIN_TOKEN = $smokeToken
+                $smokeOut = & $nodeToolchain.NodeExe (Join-Path $PSScriptRoot 'smoke-check.mjs') 2>&1
+                if ($LASTEXITCODE -ne 0) { throw "Smoke checks failed: $($smokeOut | Out-String)" }
+            } finally {
+                $ErrorActionPreference = $prevEapSmoke
+                $env:BREVIK_SPA_PORT = $prevSpa
+                $env:BREVIK_SMOKE_ADMIN_TOKEN = $prevTok
+            }
+            $smokeParsed = ($smokeOut | Out-String) | ConvertFrom-Json
+            if ([int]$smokeParsed.total -lt 6 -or [int]$smokeParsed.failed -gt 0) {
+                throw "Smoke check completeness failed: passed=$($smokeParsed.passed) failed=$($smokeParsed.failed) total=$($smokeParsed.total)"
+            }
+            $sw.Stop()
+            $runRecord.smoke = [ordered]@{
+                status = 'PASS'; durationSeconds = [math]::Round($sw.Elapsed.TotalSeconds, 2)
+                passed = $smokeParsed.passed; failed = $smokeParsed.failed; total = $smokeParsed.total; checks = $smokeParsed.checks
+            }
+        } finally {
+            Invoke-QaRunnerCleanup -StageLabel 'QA stack' -DoneStatus 'STOPPED_AFTER_SMOKE' `
+                -PreserveLogs:($null -eq $runRecord.smoke) -StagePassed:($null -ne $runRecord.smoke)
+        }
+    }
+
+    $runRecord.overallStatus = 'PASS'
+} catch {
+    $runRecord.overallStatus = 'FAIL'
+    $runRecord.failureMessage = $_.Exception.Message
+} finally {
+    $overallSw.Stop()
+    $runRecord['totalDurationSeconds'] = [math]::Round($overallSw.Elapsed.TotalSeconds, 2)
+
+    $jsonPath = Join-Path $ReportDir 'latest-summary.json'
+    $mdPath = Join-Path $ReportDir 'latest-report.md'
+    $runRecord | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $jsonPath -Encoding UTF8
+
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("# BREVIK Automated QA Runner Report") | Out-Null
+    $lines.Add("- **Timestamp:** $($runRecord.timestamp)") | Out-Null
+    $lines.Add("- **Mode:** ``$($runRecord.mode)`` | **Result:** **$($runRecord.overallStatus)** ($($runRecord.totalDurationSeconds)s)") | Out-Null
+    $lines.Add("- **Git:** branch ``$($runRecord.gitBranch)`` @ ``$($runRecord.gitHead)`` (dirty tracked/untracked count: $($runRecord.gitDirtyCount))") | Out-Null
+    $lines.Add("- **Cleanup:** ``$($runRecord.cleanupStatus)``") | Out-Null
+    if ($runRecord.backendUnit) {
+        $b = $runRecord.backendUnit
+        $lines.Add("- **Backend Unit & Package:** $($b.status) ($($b.tests) tests, $($b.errors) errors, $($b.failures) failures, $($b.skipped) skipped, $($b.durationSeconds)s)") | Out-Null
+    }
+    if ($runRecord.backendMysql) {
+        $m = $runRecord.backendMysql
+        $lines.Add("- **Backend Real MySQL Concurrency:** $($m.status) ($($m.tests) tests, $($m.errors) errors, $($m.failures) failures, $($m.skipped) skipped, $($m.durationSeconds)s)") | Out-Null
+    }
+    if ($runRecord.frontendUnit) {
+        $fu = $runRecord.frontendUnit
+        $lines.Add("- **Frontend Vitest:** $($fu.status) ($($fu.passed)/$($fu.tests) tests across $($fu.files) files, $($fu.skipped) skipped, $($fu.durationSeconds)s)") | Out-Null
+    }
+    if ($runRecord.frontendBuild) {
+        $fb = $runRecord.frontendBuild
+        $lines.Add("- **Frontend Angular Build:** $($fb.status) (initial $($fb.initialRaw) / transfer $($fb.initialTransfer), $($fb.durationSeconds)s)") | Out-Null
+    }
+    if ($runRecord.smoke) {
+        $sm = $runRecord.smoke
+        $lines.Add("- **Integration Smoke:** $($sm.status) ($($sm.passed)/$($sm.total) checks, $($sm.durationSeconds)s)") | Out-Null
+    }
+    if ($runRecord.failureMessage) {
+        $lines.Add("- **Failure Detail:** $($runRecord.failureMessage)") | Out-Null
+    }
+    Set-Content -LiteralPath $mdPath -Value ($lines -join "`n") -Encoding UTF8
+
+    Write-Output "QA_RUNNER_STATUS=$($runRecord.overallStatus) MODE=$($runRecord.mode) DURATION=$($runRecord.totalDurationSeconds)s"
+    Write-Output "QA_SUMMARY_JSON=$jsonPath"
+    Write-Output "QA_REPORT_MD=$mdPath"
+}
+
+if ($runRecord.overallStatus -ne 'PASS') {
+    Write-Error $runRecord.failureMessage
+    exit 1
+}
+exit 0

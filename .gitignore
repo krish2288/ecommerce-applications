@@ -100,3 +100,7 @@ secrets/
 **/secrets/
 *credentials*.json
 *secret*.json
+
+# --- Reusable QA Runtime & Ephemeral Outputs ---
+tests/qa/.runtime/
+**/qa-env*.json

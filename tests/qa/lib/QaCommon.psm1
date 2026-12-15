@@ -1,0 +1,433 @@
+Set-StrictMode -Version Latest
+
+function Format-ProcessArg {
+    param([Parameter(Mandatory)][string]$Value)
+    if ($Value -match '[\s"]') {
+        return '"' + ($Value -replace '"', '\"') + '"'
+    }
+    return $Value
+}
+
+function Get-BrevikRepoRoot {
+    $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+    if (-not (Test-Path (Join-Path $root 'backend\pom.xml'))) {
+        throw "Unable to locate BREVIK repository root from $PSScriptRoot"
+    }
+    return (Resolve-Path $root).Path
+}
+
+function Resolve-Java17 {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($env:BREVIK_JAVA_EXE) { $candidates.Add($env:BREVIK_JAVA_EXE) }
+    if ($env:JAVA_HOME) { $candidates.Add((Join-Path $env:JAVA_HOME 'bin\java.exe')) }
+    foreach ($root in @('D:\dev-tools\java', 'C:\Program Files\Java', 'C:\Program Files\Eclipse Adoptium', 'C:\Program Files\Microsoft')) {
+        if (Test-Path $root) {
+            Get-ChildItem -Path $root -Directory -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending |
+                ForEach-Object { $candidates.Add((Join-Path $_.FullName 'bin\java.exe')) }
+        }
+    }
+    $cmd = Get-Command java.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $candidates.Add($cmd.Source) }
+
+    $fallback = $null
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        foreach ($exe in ($candidates | Select-Object -Unique)) {
+            if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { continue }
+            $verOut = (& $exe -version 2>&1 | ForEach-Object { $_.ToString() }) -join ' '
+            if ($verOut -match 'version "(\d+)') {
+                $major = [int]$Matches[1]
+                $resolved = (Resolve-Path -LiteralPath $exe).Path
+                if ($major -eq 17) { return $resolved }
+                if ($major -gt 17 -and -not $fallback) { $fallback = $resolved }
+            }
+        }
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($fallback) { return $fallback }
+    throw "Java 17+ executable not found. Set BREVIK_JAVA_EXE or JAVA_HOME."
+}
+
+function Resolve-NodeToolchain {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($env:BREVIK_NODE_EXE) { $candidates.Add($env:BREVIK_NODE_EXE) }
+    foreach ($root in @('D:\dev-tools\node', 'C:\Program Files\nodejs')) {
+        if (Test-Path (Join-Path $root 'node.exe')) {
+            $candidates.Add((Join-Path $root 'node.exe'))
+        }
+        if (Test-Path $root) {
+            Get-ChildItem -Path $root -Directory -Filter 'node-*' -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending |
+                ForEach-Object { $candidates.Add((Join-Path $_.FullName 'node.exe')) }
+        }
+    }
+    $cmd = Get-Command node.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $candidates.Add($cmd.Source) }
+
+    foreach ($exe in ($candidates | Select-Object -Unique)) {
+        if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { continue }
+        $verText = (& $exe -v 2>$null).Trim()
+        if ($verText -match '^v(\d+)\.(\d+)') {
+            $major = [int]$Matches[1]; $minor = [int]$Matches[2]
+            if ($major -ge 24 -or ($major -eq 22 -and $minor -ge 22)) {
+                $dir = Split-Path -Parent (Resolve-Path -LiteralPath $exe).Path
+                $npmCmd = Join-Path $dir 'npm.cmd'
+                if (-not (Test-Path -LiteralPath $npmCmd)) {
+                    throw "Found node at $exe but sibling npm.cmd is missing."
+                }
+                return [pscustomobject]@{
+                    NodeExe = (Resolve-Path -LiteralPath $exe).Path
+                    NpmCmd  = $npmCmd
+                    BinDir  = $dir
+                    Version = $verText
+                }
+            }
+        }
+    }
+    throw "Node.js v22.22+ / v24+ executable not found. Set BREVIK_NODE_EXE or add portable Node to PATH."
+}
+
+function Resolve-MySqlToolchain {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($env:BREVIK_MYSQL_BIN) { $candidates.Add($env:BREVIK_MYSQL_BIN) }
+    $mysqldCmd = Get-Command mysqld.exe -ErrorAction SilentlyContinue
+    if ($mysqldCmd) { $candidates.Add((Split-Path -Parent $mysqldCmd.Source)) }
+    foreach ($base in @('C:\Program Files\MySQL', 'D:\dev-tools\mysql')) {
+        if (Test-Path $base) {
+            Get-ChildItem -Path $base -Directory -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending |
+                ForEach-Object { $candidates.Add((Join-Path $_.FullName 'bin')) }
+        }
+    }
+
+    foreach ($bin in ($candidates | Select-Object -Unique)) {
+        if (-not $bin) { continue }
+        $mysqld = Join-Path $bin 'mysqld.exe'
+        $mysql = Join-Path $bin 'mysql.exe'
+        $mysqladmin = Join-Path $bin 'mysqladmin.exe'
+        if ((Test-Path -LiteralPath $mysqld) -and (Test-Path -LiteralPath $mysql) -and (Test-Path -LiteralPath $mysqladmin)) {
+            return [pscustomobject]@{
+                BinDir     = (Resolve-Path -LiteralPath $bin).Path
+                BaseDir    = Split-Path -Parent (Resolve-Path -LiteralPath $bin).Path
+                Mysqld     = $mysqld
+                Mysql      = $mysql
+                MysqlAdmin = $mysqladmin
+            }
+        }
+    }
+    throw "MySQL 8.0 Server binaries (mysqld.exe, mysql.exe, mysqladmin.exe) not found. Set BREVIK_MYSQL_BIN."
+}
+
+function Invoke-WithToolchainEnv {
+    param(
+        [string]$JavaExe = '',
+        [string]$NodeBinDir = '',
+        [Parameter(Mandatory)][scriptblock]$ScriptBlock
+    )
+    $prevJavaHome = $env:JAVA_HOME
+    $prevPath = $env:PATH
+    $extraBins = New-Object System.Collections.Generic.List[string]
+    if ($JavaExe) {
+        $javaHome = Split-Path -Parent (Split-Path -Parent $JavaExe)
+        $env:JAVA_HOME = $javaHome
+        $extraBins.Add((Join-Path $javaHome 'bin')) | Out-Null
+    }
+    if ($NodeBinDir) {
+        $extraBins.Add($NodeBinDir) | Out-Null
+    }
+    if ($extraBins.Count -gt 0) {
+        $env:PATH = (($extraBins -join ';') + ";$prevPath")
+    }
+    try {
+        & $ScriptBlock
+    } finally {
+        $env:JAVA_HOME = $prevJavaHome
+        $env:PATH = $prevPath
+    }
+}
+
+function Resolve-KafkaClasspath {
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][string]$CacheFile,
+        [string]$JavaExe = ''
+    )
+    if (Test-Path -LiteralPath $CacheFile) {
+        $cached = (Get-Content -LiteralPath $CacheFile -Raw).Trim()
+        if ($cached -match 'kafka-clients-3\.6\.' -and $cached -match 'kafka_2\.13-3\.6\.') {
+            return $cached
+        }
+    }
+    if (-not $JavaExe) { $JavaExe = Resolve-Java17 }
+    $cpTemp = "$CacheFile.build"
+    $mvnw = Join-Path $RepoRoot 'backend\mvnw.cmd'
+    $pom = Join-Path $RepoRoot 'backend\pom.xml'
+    Invoke-WithToolchainEnv -JavaExe $JavaExe -ScriptBlock {
+        & $mvnw -f $pom -pl order-service -q dependency:build-classpath "-Dmdep.outputFile=$cpTemp" -DincludeScope=test
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $cpTemp)) {
+            throw "Failed to resolve Apache Kafka KRaft classpath from Maven order-service test dependencies."
+        }
+    }
+    $cp = (Get-Content -LiteralPath $cpTemp -Raw).Trim()
+    Remove-Item -LiteralPath $cpTemp -Force -ErrorAction SilentlyContinue
+    if ($cp -notmatch 'kafka_2\.13') {
+        throw "Resolved classpath does not contain Apache Kafka server JARs."
+    }
+    Set-Content -LiteralPath $CacheFile -Value $cp -Encoding UTF8 -NoNewline
+    return $cp
+}
+
+function Assert-PortsAvailable {
+    param([Parameter(Mandatory)][int[]]$Ports)
+    $occupied = @()
+    $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $Ports -contains $_.LocalPort })
+    foreach ($l in $listeners) {
+        $proc = Get-Process -Id $l.OwningProcess -ErrorAction SilentlyContinue
+        $pname = if ($proc) { $proc.ProcessName } else { 'unknown' }
+        $occupied += "port $($l.LocalPort) (PID $($l.OwningProcess), $pname)"
+    }
+    if ($occupied.Count -gt 0) {
+        $unique = ($occupied | Select-Object -Unique) -join '; '
+        throw "PORT_CONFLICT: Refusing to start QA stack because required ports are already occupied: $unique. Stop the owning service or choose unused ports; existing unrelated processes are never terminated automatically."
+    }
+}
+
+function Register-TrackedProcess {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.Generic.List[object]]$Registry,
+        [Parameter(Mandatory)][string]$RegistryPath,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][System.Diagnostics.Process]$Process,
+        [Parameter(Mandatory)][string]$CommandMatch,
+        [int]$Port = 0
+    )
+    $startTicks = 0L
+    try { $startTicks = $Process.StartTime.ToUniversalTime().Ticks } catch { }
+    $entry = [pscustomobject]@{
+        name              = $Name
+        pid               = [int]$Process.Id
+        processName       = $Process.ProcessName
+        startTimeUtcTicks = $startTicks
+        commandMatch      = $CommandMatch
+        port              = $Port
+    }
+    $Registry.Add($entry) | Out-Null
+    $Registry | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $RegistryPath -Encoding UTF8
+}
+
+function Invoke-MysqlTool {
+    param(
+        [Parameter(Mandatory)][string]$ExePath,
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [string]$Password = '',
+        [string]$InputText = $null
+    )
+    $prevPwd = $env:MYSQL_PWD
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        if ($Password) { $env:MYSQL_PWD = $Password } else { Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue }
+        $out = if ($null -ne $InputText) {
+            @($InputText | & $ExePath @Arguments 2>&1)
+        } else {
+            @(& $ExePath @Arguments 2>&1)
+        }
+        $code = $LASTEXITCODE
+        return [pscustomobject]@{
+            ExitCode = [int]$code
+            Output   = (($out | ForEach-Object { $_.ToString() }) -join "`n").Trim()
+        }
+    } finally {
+        $ErrorActionPreference = $prevEap
+        if ($null -ne $prevPwd) { $env:MYSQL_PWD = $prevPwd } else { Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue }
+    }
+}
+
+function Get-VerifiedQaMysqlWorkers {
+    param([Parameter(Mandatory)]$Entry)
+    $port = [int]$Entry.port
+    if ($Entry.name -ne 'mysql' -or $port -le 0 -or $port -eq 3306 -or -not $Entry.commandMatch) {
+        return @()
+    }
+    $guardianPid = [int]$Entry.pid
+    $expectedTicks = [long]$Entry.startTimeUtcTicks
+    if ($expectedTicks -le 0) {
+        return @()
+    }
+    $cims = @(Get-CimInstance Win32_Process -Filter "Name = 'mysqld.exe'" -ErrorAction SilentlyContinue)
+    $matched = New-Object System.Collections.Generic.List[object]
+    foreach ($c in $cims) {
+        $pidVal = [int]$c.ProcessId
+        if ($pidVal -eq $guardianPid) { continue }
+        $cmd = [string]$c.CommandLine
+        if (-not $cmd) { continue }
+        # Require 4-factor ownership: parent guardian PID + start time + QA datadir + exact QA port (never 3306)
+        if ([int]$c.ParentProcessId -ne $guardianPid) { continue }
+        if (($cmd -notlike "*$($Entry.commandMatch)*") -or ($cmd -notmatch "--port=$port(?:\s|$)") -or ($cmd -match '--port=3306(?:\s|$)')) {
+            continue
+        }
+        try {
+            $p = Get-Process -Id $pidVal -ErrorAction Stop
+            if ($p.ProcessName -ne 'mysqld') { continue }
+            $actualTicks = $p.StartTime.ToUniversalTime().Ticks
+            if ($actualTicks -lt ($expectedTicks - 50000000L)) { continue }
+            $matched.Add($p) | Out-Null
+        } catch {
+            continue
+        }
+    }
+    return $matched.ToArray()
+}
+
+function Wait-PortReleased {
+    param(
+        [int]$Port,
+        [int]$TimeoutMs = 2000
+    )
+    if ($Port -le 0) { return $null }
+    $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
+    while ($true) {
+        $listener = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { [int]$_.LocalPort -eq $Port } | Select-Object -First 1)
+        if ($listener.Count -eq 0) { return $null }
+        if ((Get-Date) -ge $deadline) { return $listener[0] }
+        Start-Sleep -Milliseconds 100
+    }
+}
+
+function Stop-TrackedProcessSafely {
+    param(
+        [Parameter(Mandatory)]$Entry,
+        [hashtable]$MysqlConfig = $null
+    )
+    $targetPid = [int]$Entry.pid
+    $port = [int]$Entry.port
+    $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+    $pidReused = $false
+
+    if ($proc) {
+        if ($Entry.startTimeUtcTicks -gt 0) {
+            try {
+                $actualTicks = $proc.StartTime.ToUniversalTime().Ticks
+                if ([Math]::Abs($actualTicks - [long]$Entry.startTimeUtcTicks) -gt 50000000L) {
+                    $pidReused = $true
+                    $proc = $null
+                }
+            } catch {
+                return "SKIPPED_PID_UNVERIFIED"
+            }
+        }
+        if ($proc) {
+            try {
+                $cim = Get-CimInstance Win32_Process -Filter "ProcessId = $targetPid" -ErrorAction SilentlyContinue
+                if (-not $cim -or -not $cim.CommandLine -or ($cim.CommandLine -notlike "*$($Entry.commandMatch)*")) {
+                    return "SKIPPED_COMMAND_MISMATCH"
+                }
+            } catch {
+                return "SKIPPED_CIM_UNVERIFIED"
+            }
+        }
+    }
+
+    $workers = @(Get-VerifiedQaMysqlWorkers -Entry $Entry)
+    $targetsToStop = New-Object System.Collections.Generic.List[object]
+    if ($proc) { $targetsToStop.Add($proc) | Out-Null }
+    foreach ($w in $workers) { $targetsToStop.Add($w) | Out-Null }
+
+    if ($targetsToStop.Count -eq 0) {
+        $lingering = Wait-PortReleased -Port $port -TimeoutMs 500
+        if ($lingering) {
+            return "STOP_ERROR: port $port still listening (PID $($lingering.OwningProcess)) after tracked PID $targetPid exited"
+        }
+        return $(if ($pidReused) { "SKIPPED_PID_REUSED" } else { "ALREADY_EXITED" })
+    }
+
+    if ($Entry.name -eq 'mysql' -and $MysqlConfig -and (Test-Path -LiteralPath $MysqlConfig.MysqlAdmin)) {
+        try {
+            Invoke-MysqlTool -ExePath $MysqlConfig.MysqlAdmin -Password $MysqlConfig.Pass -Arguments @(
+                '--protocol=TCP', '--host=127.0.0.1', "--port=$port", "-u$($MysqlConfig.User)", 'shutdown'
+            ) 2>$null | Out-Null
+            $allGraceful = $true
+            foreach ($t in $targetsToStop) {
+                $t.WaitForExit(10000) | Out-Null
+                if (-not $t.HasExited) { $allGraceful = $false }
+            }
+            if ($allGraceful) {
+                $lingering = Wait-PortReleased -Port $port -TimeoutMs 2000
+                if (-not $lingering) { return "STOPPED_GRACEFUL" }
+            }
+        } catch { }
+    }
+
+    foreach ($t in $targetsToStop) {
+        if ($t.HasExited) { continue }
+        try {
+            Stop-Process -Id $t.Id -Force -ErrorAction Stop
+            $t.WaitForExit(8000) | Out-Null
+            if (-not $t.HasExited) {
+                return "STOP_ERROR: process $($t.Id) did not exit within timeout"
+            }
+        } catch {
+            return "STOP_ERROR: $($_.Exception.Message)"
+        }
+    }
+
+    $lingering = Wait-PortReleased -Port $port -TimeoutMs 2000
+    if ($lingering) {
+        return "STOP_ERROR: port $port still listening (PID $($lingering.OwningProcess))"
+    }
+    return "STOPPED_FORCE"
+}
+
+function New-RandomQaSecret {
+    param([int]$ByteLength = 32, [switch]$AlphanumericOnly)
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $bytes = New-Object byte[] $ByteLength
+    $rng.GetBytes($bytes)
+    $raw = [Convert]::ToBase64String($bytes)
+    if ($AlphanumericOnly) {
+        return ($raw -replace '[^a-zA-Z0-9]', 'Q')
+    }
+    return $raw
+}
+
+function Wait-HttpHealth {
+    param(
+        [Parameter(Mandatory)][string]$Url,
+        [Parameter(Mandatory)][int]$TimeoutSeconds,
+        [Parameter(Mandatory)][string]$Name,
+        [int]$ProcessId = 0,
+        [switch]$RequireActuatorUp
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if ($ProcessId -gt 0) {
+            $p = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+            if (-not $p -or $p.HasExited) {
+                throw "Process '$Name' (PID $ProcessId) exited prematurely before becoming ready."
+            }
+        }
+        try {
+            $resp = Invoke-WebRequest -Uri $Url -TimeoutSec 2 -UseBasicParsing -ErrorAction Stop
+            if ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 300) {
+                if ($RequireActuatorUp) {
+                    $text = if ($resp.Content -is [byte[]]) {
+                        [System.Text.Encoding]::UTF8.GetString($resp.Content)
+                    } else {
+                        [string]$resp.Content
+                    }
+                    $json = $text | ConvertFrom-Json
+                    if ($json.status -eq 'UP') { return $true }
+                } else {
+                    return $true
+                }
+            }
+        } catch { }
+        Start-Sleep -Milliseconds 600
+    }
+    throw "Timed out waiting ${TimeoutSeconds}s for '$Name' readiness at $Url"
+}
+
+Export-ModuleMember -Function *
