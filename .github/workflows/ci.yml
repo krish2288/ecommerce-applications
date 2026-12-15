@@ -1,0 +1,268 @@
+name: BREVIK CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend-build:
+    name: Backend Build & Standard Tests (Java 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Normalize Maven wrapper line endings for Linux runner
+        run: |
+          sed -i 's/\r$//' backend/mvnw
+          chmod +x backend/mvnw
+
+      - name: Run standard Maven tests and package all 7 services
+        run: ./backend/mvnw -f backend/pom.xml -B package
+
+      - name: Verify 170+ standard Surefire tests and 7 executable Spring Boot JARs
+        shell: python3 {0}
+        run: |
+          import glob, os, sys, zipfile
+          import xml.etree.ElementTree as ET
+
+          modules = [
+              "user-service",
+              "catalog-service",
+              "inventory-service",
+              "order-service",
+              "payment-service",
+              "notification-service",
+              "gateway-service",
+          ]
+
+          total_tests = 0
+          for mod in modules:
+              report_dir = os.path.join("backend", mod, "target", "surefire-reports")
+              xmls = [
+                  p for p in glob.glob(os.path.join(report_dir, "TEST-*.xml"))
+                  if "MySqlConcurrencyTest" not in os.path.basename(p)
+              ]
+              if not xmls:
+                  raise SystemExit(f"Missing standard Surefire reports for {mod}")
+
+              mod_tests = mod_err = mod_fail = mod_skip = 0
+              for xp in xmls:
+                  root = ET.parse(xp).getroot()
+                  mod_tests += int(root.attrib["tests"])
+                  mod_err += int(root.attrib["errors"])
+                  mod_fail += int(root.attrib["failures"])
+                  mod_skip += int(root.attrib["skipped"])
+
+              print(f"{mod}: tests={mod_tests} errors={mod_err} failures={mod_fail} skipped={mod_skip}")
+              if mod_tests < 1 or mod_err > 0 or mod_fail > 0 or mod_skip > 0:
+                  raise SystemExit(f"Surefire validation failed for {mod}")
+              total_tests += mod_tests
+
+              jar_path = os.path.join("backend", mod, "target", f"{mod}-1.0.0.jar")
+              if not os.path.isfile(jar_path):
+                  raise SystemExit(f"Missing packaged JAR: {jar_path}")
+              with zipfile.ZipFile(jar_path) as zf:
+                  names = set(zf.namelist())
+                  if "META-INF/MANIFEST.MF" not in names:
+                      raise SystemExit(f"Missing MANIFEST.MF in {jar_path}")
+                  manifest = zf.read("META-INF/MANIFEST.MF").decode("utf-8", errors="replace")
+                  if "Main-Class:" not in manifest or "Start-Class:" not in manifest:
+                      raise SystemExit(f"Not an executable Spring Boot JAR: {jar_path}")
+                  if not any(n.startswith("BOOT-INF/lib/") and n.endswith(".jar") for n in names):
+                      raise SystemExit(f"Missing BOOT-INF/lib JARs in {jar_path}")
+                  if not any(n.startswith("BOOT-INF/classes/") for n in names):
+                      raise SystemExit(f"Missing BOOT-INF/classes in {jar_path}")
+              print(f"Verified executable Spring Boot JAR: {jar_path} ({os.path.getsize(jar_path)} bytes)")
+
+          print(f"Total standard backend tests verified: {total_tests}")
+          if total_tests < 170:
+              raise SystemExit(f"Expected >= 170 standard tests, observed {total_tests}")
+
+  backend-mysql-concurrency:
+    name: Real MySQL 8.0 Concurrency Tests (41)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      QA_MYSQL_HOST: 127.0.0.1
+      QA_MYSQL_PORT: '3307'
+      QA_MYSQL_USER: root
+      QA_MYSQL_PASSWORD: BrevikCiMysql2026!
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: BrevikCiMysql2026!
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pBrevikCiMysql2026! --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Verify MySQL 8.0 readiness on 127.0.0.1:3307 and create isolated QA schemas
+        run: |
+          if ! command -v mysql >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y mysql-client
+          fi
+          ready=0
+          for i in $(seq 1 20); do
+            if MYSQL_PWD="${QA_MYSQL_PASSWORD}" mysql --protocol=TCP -h "${QA_MYSQL_HOST}" -P "${QA_MYSQL_PORT}" -u "${QA_MYSQL_USER}" -e "SELECT 1;" >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "${ready}" -ne 1 ]; then
+            echo "Timed out waiting for MySQL 8.0 readiness on ${QA_MYSQL_HOST}:${QA_MYSQL_PORT}" >&2
+            exit 1
+          fi
+          MYSQL_PWD="${QA_MYSQL_PASSWORD}" mysql --protocol=TCP -h "${QA_MYSQL_HOST}" -P "${QA_MYSQL_PORT}" -u "${QA_MYSQL_USER}" <<'SQL'
+            CREATE DATABASE IF NOT EXISTS ecommerce_catalog_qa;
+            CREATE DATABASE IF NOT EXISTS ecommerce_inventory_qa;
+            CREATE DATABASE IF NOT EXISTS ecommerce_inventory_v2_qa;
+            CREATE DATABASE IF NOT EXISTS ecommerce_order_qa;
+            CREATE DATABASE IF NOT EXISTS ecommerce_order_v2_qa;
+            CREATE DATABASE IF NOT EXISTS ecommerce_payment_qa;
+            CREATE DATABASE IF NOT EXISTS ecommerce_payment_v2_qa;
+            GRANT ALL PRIVILEGES ON ecommerce_catalog_qa.* TO 'root'@'%';
+            GRANT ALL PRIVILEGES ON ecommerce_inventory_qa.* TO 'root'@'%';
+            GRANT ALL PRIVILEGES ON ecommerce_inventory_v2_qa.* TO 'root'@'%';
+            GRANT ALL PRIVILEGES ON ecommerce_order_qa.* TO 'root'@'%';
+            GRANT ALL PRIVILEGES ON ecommerce_order_v2_qa.* TO 'root'@'%';
+            GRANT ALL PRIVILEGES ON ecommerce_payment_qa.* TO 'root'@'%';
+            GRANT ALL PRIVILEGES ON ecommerce_payment_v2_qa.* TO 'root'@'%';
+            FLUSH PRIVILEGES;
+          SQL
+
+      - name: Normalize Maven wrapper line endings for Linux runner
+        run: |
+          sed -i 's/\r$//' backend/mvnw
+          chmod +x backend/mvnw
+
+      - name: Run real MySQL concurrency suite (catalog, inventory, order, payment)
+        run: |
+          ./backend/mvnw -f backend/pom.xml -B \
+            -pl catalog-service,inventory-service,order-service,payment-service \
+            test \
+            -Dgroups=mysql-concurrency \
+            -Dtest.excluded.groups= \
+            "-Dqa.mysql.host=${QA_MYSQL_HOST}" \
+            "-Dqa.mysql.port=${QA_MYSQL_PORT}" \
+            "-Dqa.mysql.user=${QA_MYSQL_USER}" \
+            "-Dqa.mysql.password=${QA_MYSQL_PASSWORD}"
+
+      - name: Verify Surefire counts for MySQL concurrency suites (5 + 12 + 12 + 12 = 41)
+        shell: python3 {0}
+        run: |
+          import glob, os
+          import xml.etree.ElementTree as ET
+
+          expected_min = {
+              "catalog-service": 5,
+              "inventory-service": 12,
+              "order-service": 12,
+              "payment-service": 12,
+          }
+
+          total = 0
+          for mod, min_count in expected_min.items():
+              report_dir = os.path.join("backend", mod, "target", "surefire-reports")
+              xmls = glob.glob(os.path.join(report_dir, "TEST-*MySqlConcurrencyTest.xml"))
+              if not xmls:
+                  raise SystemExit(f"Missing MySqlConcurrencyTest Surefire XML for {mod}")
+
+              mod_tests = mod_err = mod_fail = mod_skip = 0
+              for xp in xmls:
+                  root = ET.parse(xp).getroot()
+                  mod_tests += int(root.attrib["tests"])
+                  mod_err += int(root.attrib["errors"])
+                  mod_fail += int(root.attrib["failures"])
+                  mod_skip += int(root.attrib["skipped"])
+
+              print(f"{mod} (MySqlConcurrencyTest): tests={mod_tests} errors={mod_err} failures={mod_fail} skipped={mod_skip}")
+              if mod_tests < min_count or mod_err > 0 or mod_fail > 0 or mod_skip > 0:
+                  raise SystemExit(f"MySQL concurrency verification failed for {mod} (expected >= {min_count})")
+              total += mod_tests
+
+          print(f"Total MySQL concurrency tests verified: {total}")
+          if total < 41:
+              raise SystemExit(f"Expected >= 41 MySQL concurrency tests, observed {total}")
+
+  frontend:
+    name: Frontend Vitest & Angular Build (Node 24)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies from lockfile
+        working-directory: frontend
+        run: npm ci --ignore-scripts
+
+      - name: Run frontend Vitest unit tests
+        working-directory: frontend
+        run: |
+          rm -f "${{ github.workspace }}/frontend/vitest-results.json"
+          npm test -- --reporters=default --reporters=json "--output-file=${{ github.workspace }}/frontend/vitest-results.json" --watch=false
+
+      - name: Verify 460+ Vitest tests passed cleanly
+        shell: python3 {0}
+        run: |
+          import json
+          with open("frontend/vitest-results.json", encoding="utf-8") as fh:
+              data = json.load(fh)
+          passed = int(data["numPassedTests"])
+          failed = int(data["numFailedTests"])
+          pending = int(data["numPendingTests"])
+          total = int(data["numTotalTests"])
+          print(f"Vitest summary: total={total} passed={passed} failed={failed} skipped={pending} success={data.get('success')}")
+          if not data.get("success") or total < 460 or passed < 460 or failed > 0 or pending > 0:
+              raise SystemExit("Frontend Vitest verification failed")
+
+      - name: Build Angular production bundle
+        working-directory: frontend
+        run: |
+          rm -f "${{ github.workspace }}/frontend/vitest-results.json"
+          npm run build
+          test -f dist/brevik-frontend/browser/index.html
