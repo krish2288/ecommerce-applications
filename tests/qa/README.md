@@ -33,13 +33,15 @@ Execute selectable verification modes via one entry point (`tests\qa\Invoke-Brev
 - `frontend-unit`: Angular/Vitest unit suite (`460` tests) with JSON summary verification
 - `frontend-build`: Angular production `ng build`
 - `smoke`: Full isolated stack startup -> API & RBAC smoke checks (`tests/qa/smoke-check.mjs`) -> safe shutdown
-- `all`: Complete end-to-end execution of all 5 stages above (`671` automated tests + build + smoke)
+- `e2e`: Full isolated stack startup -> Playwright cross-service browser suite (`tests/e2e/*.spec.mjs`, 6 scenarios) -> safe shutdown (requires one-time `npm.cmd install --ignore-scripts` inside `tests/e2e`, plus local Chrome/Edge, `%LOCALAPPDATA%\ms-playwright` Chromium, or `npx.cmd playwright install chromium` on fresh headless hosts)
+- `all`: Complete end-to-end execution of `backend-unit`, `backend-mysql`, `frontend-unit`, `frontend-build`, and `smoke` (`671` automated tests + build + `6` smoke checks; excludes browser `e2e` unless run via `-Mode e2e`)
 
 Examples:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\qa\Invoke-BrevikTestRunner.ps1 -Mode frontend-unit
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\qa\Invoke-BrevikTestRunner.ps1 -Mode backend-mysql
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\qa\Invoke-BrevikTestRunner.ps1 -Mode smoke
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\qa\Invoke-BrevikTestRunner.ps1 -Mode e2e
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\qa\Invoke-BrevikTestRunner.ps1 -Mode all
 ```
 

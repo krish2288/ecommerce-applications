@@ -1,0 +1,65 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { defineConfig } from '@playwright/test';
+
+function resolveBrowserExecutable() {
+  const override = process.env.BREVIK_E2E_BROWSER_EXE;
+  if (override && fs.existsSync(override)) {
+    return override;
+  }
+  const localAppData = process.env.LOCALAPPDATA || '';
+  const pwCache = path.join(localAppData, 'ms-playwright');
+  if (fs.existsSync(pwCache)) {
+    const dirs = fs
+      .readdirSync(pwCache, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && d.name.startsWith('chromium-'))
+      .map((d) => d.name)
+      .sort()
+      .reverse();
+    for (const dir of dirs) {
+      const candidate = path.join(pwCache, dir, 'chrome-win64', 'chrome.exe');
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  for (const fallback of [
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  ]) {
+    if (fs.existsSync(fallback)) {
+      return fallback;
+    }
+  }
+  return undefined;
+}
+
+const spaPort = process.env.BREVIK_SPA_PORT || '4200';
+const jsonOut =
+  process.env.BREVIK_E2E_JSON ||
+  path.resolve(import.meta.dirname, '..', 'qa', '.runtime', 'reports', 'e2e-results.json');
+
+export default defineConfig({
+  testDir: import.meta.dirname,
+  testMatch: /.*\.spec\.mjs$/,
+  timeout: 75_000,
+  expect: {
+    timeout: 15_000,
+  },
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  reporter: [['list'], ['json', { outputFile: jsonOut }]],
+  use: {
+    baseURL: `http://127.0.0.1:${spaPort}`,
+    headless: true,
+    viewport: { width: 1440, height: 900 },
+    actionTimeout: 15_000,
+    navigationTimeout: 20_000,
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+    launchOptions: {
+      executablePath: resolveBrowserExecutable(),
+    },
+  },
+});
