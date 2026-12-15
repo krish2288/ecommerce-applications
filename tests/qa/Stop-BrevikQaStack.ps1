@@ -10,6 +10,8 @@ Import-Module (Join-Path $PSScriptRoot 'lib\QaCommon.psm1') -Force
 $repoRoot = Get-BrevikRepoRoot
 if (-not $RuntimeDir) {
     $RuntimeDir = Join-Path $repoRoot 'tests\qa\.runtime\active'
+} else {
+    $RuntimeDir = Resolve-QaPath -Path $RuntimeDir
 }
 
 if (-not (Test-Path -LiteralPath $RuntimeDir)) {

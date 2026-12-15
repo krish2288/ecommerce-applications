@@ -13,7 +13,105 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\QaCommon.psm1') -Force
 
+Assert-IsolatedQaMysqlPort -MysqlPort $MysqlPort -OtherPorts @($KafkaPort, $KafkaControllerPort, $GatewayPort, $SpaPort)
+
 $repoRoot = Get-BrevikRepoRoot
+$runnerRuntimeDir = Join-Path $repoRoot 'tests\qa\.runtime\runner-active'
+$lockPath = Join-Path $repoRoot 'tests\qa\.runtime\runner-active.json'
+$lockToken = [guid]::NewGuid().ToString('N')
+$lockAcquired = $false
+
+function Test-QaRunnerLockAlive {
+    param([Parameter(Mandatory)]$LockData)
+    $ownerPid = 0
+    try { $ownerPid = [int]$LockData.pid } catch { return $false }
+    if ($ownerPid -le 0) { return $false }
+    $proc = Get-Process -Id $ownerPid -ErrorAction SilentlyContinue
+    if (-not $proc -or $proc.HasExited) { return $false }
+    if ($LockData.startTimeUtcTicks -and [long]$LockData.startTimeUtcTicks -gt 0) {
+        try {
+            $actualTicks = $proc.StartTime.ToUniversalTime().Ticks
+            return ([Math]::Abs($actualTicks - [long]$LockData.startTimeUtcTicks) -le 50000000L)
+        } catch { return $true }
+    }
+    $cim = Get-CimInstance Win32_Process -Filter "ProcessId = $ownerPid" -ErrorAction SilentlyContinue
+    if ($cim -and $cim.CommandLine) {
+        return ($cim.CommandLine.IndexOf('Invoke-BrevikTestRunner', [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
+    }
+    return $true
+}
+
+function Invoke-WithQaRunnerMutex {
+    param([Parameter(Mandatory)][scriptblock]$ScriptBlock)
+    $mutex = [System.Threading.Mutex]::new($false, 'Local\BrevikQaRunnerLock')
+    $owned = $false
+    try {
+        try {
+            $owned = $mutex.WaitOne(5000)
+        } catch [System.Threading.AbandonedMutexException] {
+            $owned = $true
+        }
+        if (-not $owned) {
+            throw "RUNNER_LOCK_CONTENTION: Timed out waiting for QA runner mutex."
+        }
+        & $ScriptBlock
+    } finally {
+        if ($owned) {
+            try { $mutex.ReleaseMutex() } catch { }
+        }
+        $mutex.Dispose()
+    }
+}
+
+New-Item -ItemType Directory -Path (Split-Path -Parent $lockPath) -Force | Out-Null
+Invoke-WithQaRunnerMutex {
+    if (Test-Path -LiteralPath $lockPath) {
+        $existing = $null
+        try {
+            $rawLock = Get-Content -LiteralPath $lockPath -Raw -ErrorAction Stop
+            if ([string]::IsNullOrWhiteSpace($rawLock)) {
+                throw "Empty lock file '$lockPath'."
+            }
+            $existing = $rawLock | ConvertFrom-Json -ErrorAction Stop
+        } catch {
+            throw "RUNNER_ACTIVE_CONFLICT: Existing lock file '$lockPath' is unreadable or locked ($($_.Exception.Message)). Refusing to reclaim unverified lock."
+        }
+        if (-not $existing) {
+            throw "RUNNER_ACTIVE_CONFLICT: Existing lock file '$lockPath' could not be validated. Refusing to reclaim unverified lock."
+        }
+        if (Test-QaRunnerLockAlive -LockData $existing) {
+            throw "RUNNER_ACTIVE_CONFLICT: Another QA test runner (PID $($existing.pid), mode '$($existing.mode)') owns '$lockPath'. Wait for it to finish before launching another runner."
+        }
+        if (Test-Path -LiteralPath $runnerRuntimeDir) {
+            & (Join-Path $PSScriptRoot 'Stop-BrevikQaStack.ps1') -RuntimeDir $runnerRuntimeDir -PreserveLogsOnFailure | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                throw "RUNNER_STALE_SESSION_CLEANUP_FAILED: Stale lock existed alongside active/uncleaned '$runnerRuntimeDir' (exit $LASTEXITCODE)."
+            }
+        }
+        Remove-Item -LiteralPath $lockPath -Force -ErrorAction Stop
+    }
+
+    $selfProc = Get-Process -Id $PID
+    $lockPayload = [ordered]@{
+        pid               = $PID
+        startTimeUtcTicks = $selfProc.StartTime.ToUniversalTime().Ticks
+        mode              = $Mode
+        startedAt         = (Get-Date).ToString('o')
+        runtimeDir        = $runnerRuntimeDir
+        token             = $lockToken
+    } | ConvertTo-Json -Depth 3
+    $fs = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($lockPayload)
+        $fs.Write($bytes, 0, $bytes.Length)
+    } finally {
+        $fs.Dispose()
+    }
+    $script:lockAcquired = $true
+}
+$lockAcquired = $script:lockAcquired
+
+try {
 if (-not $ReportDir) {
     $ReportDir = Join-Path $repoRoot 'tests\qa\.runtime\reports'
 } elseif (-not [System.IO.Path]::IsPathRooted($ReportDir)) {
@@ -69,6 +167,28 @@ $runRecord = [ordered]@{
     failureMessage = $null
 }
 
+$script:AllowedBackendModules = @('user-service', 'catalog-service', 'inventory-service', 'order-service', 'payment-service', 'notification-service', 'gateway-service')
+
+function Clear-SurefireReports {
+    param(
+        [Parameter(Mandatory)][string[]]$Modules,
+        [switch]$ConcurrencyOnly
+    )
+    foreach ($mod in $Modules) {
+        if ($script:AllowedBackendModules -notcontains $mod) {
+            throw "Invalid backend module name '$mod' for Surefire report cleanup."
+        }
+        $dir = Join-Path $repoRoot "backend\$mod\target\surefire-reports"
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        $targets = @(Get-ChildItem -LiteralPath $dir -File -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue | Where-Object {
+            if ($ConcurrencyOnly) { $_.Name -match 'MySqlConcurrencyTest' } else { $_.Name -notmatch 'MySqlConcurrencyTest' }
+        })
+        foreach ($tf in $targets) {
+            Remove-Item -LiteralPath $tf.FullName -Force -ErrorAction Stop
+        }
+    }
+}
+
 function Get-SurefireSummary {
     param(
         [Parameter(Mandatory)][string[]]$Modules,
@@ -78,12 +198,18 @@ function Get-SurefireSummary {
     $totTests = 0; $totErr = 0; $totFail = 0; $totSkip = 0
     foreach ($mod in $Modules) {
         $dir = Join-Path $repoRoot "backend\$mod\target\surefire-reports"
-        $xmlFiles = @(Get-ChildItem -Path $dir -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue | Where-Object {
+        $xmlFiles = @(Get-ChildItem -LiteralPath $dir -File -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue | Where-Object {
             if ($ConcurrencyOnly) { $_.Name -match 'MySqlConcurrencyTest' } else { $_.Name -notmatch 'MySqlConcurrencyTest' }
         })
+        if ($xmlFiles.Count -lt 1) {
+            throw "Missing Surefire XML reports for module '$mod' (ConcurrencyOnly=$ConcurrencyOnly) under '$dir'."
+        }
         $t = 0; $e = 0; $f = 0; $s = 0
         foreach ($xf in $xmlFiles) {
-            [xml]$doc = Get-Content -LiteralPath $xf.FullName
+            [xml]$doc = Get-Content -LiteralPath $xf.FullName -ErrorAction Stop
+            if ($null -eq $doc.testsuite -or $null -eq $doc.testsuite.tests) {
+                throw "Malformed Surefire XML '$($xf.FullName)' missing testsuite count attributes."
+            }
             $t += [int]$doc.testsuite.tests
             $e += [int]$doc.testsuite.errors
             $f += [int]$doc.testsuite.failures
@@ -107,7 +233,6 @@ $needRecovery = $Mode -eq 'recovery'
 $needSecurity = $Mode -eq 'security'
 
 $overallSw = [System.Diagnostics.Stopwatch]::StartNew()
-$runnerRuntimeDir = Join-Path $repoRoot 'tests\qa\.runtime\runner-active'
 
 function Invoke-QaRunnerCleanup {
     param(
@@ -129,6 +254,8 @@ function Invoke-QaRunnerCleanup {
 try {
     # 1. Standard Backend Tests (+ Packaging)
     if ($needBackendUnit) {
+        $stdMods = @('user-service', 'catalog-service', 'inventory-service', 'order-service', 'payment-service', 'notification-service', 'gateway-service')
+        Clear-SurefireReports -Modules $stdMods
         $mvnGoal = if ($SkipPackaging) { 'test' } else { 'package' }
         $runRecord.commands.Add("backend\mvnw.cmd -f backend\pom.xml $mvnGoal") | Out-Null
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -137,7 +264,6 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Maven $mvnGoal failed with exit code $LASTEXITCODE" }
         }
         $sw.Stop()
-        $stdMods = @('user-service', 'catalog-service', 'inventory-service', 'order-service', 'payment-service', 'notification-service', 'gateway-service')
         $sum = Get-SurefireSummary -Modules $stdMods
         if ($sum.tests -lt 1 -or $sum.errors -gt 0 -or $sum.failures -gt 0 -or $sum.skipped -gt 0) {
             throw "Standard backend validation gate failed: tests=$($sum.tests) errors=$($sum.errors) failures=$($sum.failures) skipped=$($sum.skipped)"
@@ -152,6 +278,7 @@ try {
     # 2. Isolated Real MySQL Concurrency Tests
     if ($needBackendMysql) {
         $concMods = @('catalog-service', 'inventory-service', 'order-service', 'payment-service')
+        Clear-SurefireReports -Modules $concMods -ConcurrencyOnly
         $runRecord.commands.Add("Start-BrevikQaStack.ps1 -DbOnly -CreateConcurrencySchemas -MysqlPort $MysqlPort") | Out-Null
         $runRecord.commands.Add("backend\mvnw.cmd -f backend\pom.xml -pl $($concMods -join ',') test -Dgroups=mysql-concurrency -Dtest.excluded.groups=") | Out-Null
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -253,17 +380,17 @@ try {
             $mysqlTools = Resolve-MySqlToolchain
             $smokeAdminEmail = "smoke.admin.$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())@brevik.test"
             $smokeAdminPass = "Smoke!" + (New-RandomQaSecret -ByteLength 8 -AlphanumericOnly) + "9"
-            $regResp = Invoke-RestMethod -Uri "http://127.0.0.1:$SpaPort/api/auth/register" -Method Post -ContentType 'application/json' -Body (@{
+            $regResp = Invoke-RestMethod -Uri "http://127.0.0.1:$SpaPort/api/auth/register" -Method Post -ContentType 'application/json' -TimeoutSec 15 -Body (@{
                 firstName = 'Smoke'; lastName = 'Admin'; email = $smokeAdminEmail; password = $smokeAdminPass
             } | ConvertTo-Json)
             $smokeAdminId = [int]$regResp.data.userId
             if ($smokeAdminId -le 0) { throw "Unexpected smoke admin registration userId ($smokeAdminId)." }
             $prom = Invoke-MysqlTool -ExePath $mysqlTools.Mysql -Password $envJson.dbPass -Arguments @(
-                '--protocol=TCP', '--host=127.0.0.1', "--port=$MysqlPort", '-u', $envJson.dbUser,
+                '--no-defaults', '--protocol=TCP', '--host=127.0.0.1', "--port=$MysqlPort", '-u', $envJson.dbUser,
                 '-e', "UPDATE ecommerce_user_qa.users SET role = 'ADMIN' WHERE id = $smokeAdminId;"
             )
             if ($prom.ExitCode -ne 0) { throw "Failed to promote smoke admin in isolated QA MySQL." }
-            $loginResp = Invoke-RestMethod -Uri "http://127.0.0.1:$SpaPort/api/auth/login" -Method Post -ContentType 'application/json' -Body (@{
+            $loginResp = Invoke-RestMethod -Uri "http://127.0.0.1:$SpaPort/api/auth/login" -Method Post -ContentType 'application/json' -TimeoutSec 15 -Body (@{
                 email = $smokeAdminEmail; password = $smokeAdminPass
             } | ConvertTo-Json)
             if ([string]$loginResp.data.role -ne 'ADMIN') { throw "Smoke admin promotion verification failed (role=$($loginResp.data.role))." }
@@ -430,3 +557,17 @@ if ($runRecord.overallStatus -ne 'PASS') {
     exit 1
 }
 exit 0
+} finally {
+    if ($lockAcquired) {
+        try {
+            Invoke-WithQaRunnerMutex {
+                if (Test-Path -LiteralPath $lockPath) {
+                    $curLock = Get-Content -LiteralPath $lockPath -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+                    if ($curLock -and [string]$curLock.token -eq $lockToken) {
+                        Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+                    }
+                }
+            }
+        } catch { }
+    }
+}

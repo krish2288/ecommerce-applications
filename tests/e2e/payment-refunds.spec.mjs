@@ -48,8 +48,15 @@ test.describe('Payment & Refund Lifecycle (Simulated Gateway Only)', () => {
       await adminPage.getByRole('alertdialog').getByRole('button', { name: 'Issue Refund' }).click();
 
       await expect(adminPage.locator('main')).toContainText(/Partially refunded|Settled \(partially refunded\)/i);
-      await expect(adminPage.locator('main')).toContainText(formatUsd(partialRefundCents));
-      await expect(adminPage.locator('main')).toContainText(formatUsd(remainingCents));
+      const adminSummary = adminPage.locator('section[aria-label="Financial summary"] dl.apd__kv-list');
+      await expect(
+        adminSummary.locator('div', { has: adminPage.locator('dt', { hasText: 'Completed Refunds' }) }).locator('dd'),
+      ).toContainText(formatUsd(partialRefundCents));
+      await expect(
+        adminSummary
+          .locator('div', { has: adminPage.locator('dt', { hasText: 'Remaining Financial Balance' }) })
+          .locator('dd'),
+      ).toContainText(formatUsd(remainingCents));
       await expect(adminPage.locator('main')).toContainText('CHARGE');
       await expect(adminPage.locator('main')).toContainText('REFUND');
     } finally {
@@ -63,8 +70,17 @@ test.describe('Payment & Refund Lifecycle (Simulated Gateway Only)', () => {
       await signInViaUi(custPage, customer.email, customer.password);
       await custPage.goto(`/account/payments/${payment.id}`);
       await expect(custPage.locator('main')).toContainText('Partially refunded');
-      await expect(custPage.locator('main')).toContainText(formatUsd(partialRefundCents));
-      await expect(custPage.locator('main')).toContainText(formatUsd(remainingCents));
+      const custSummary = custPage.locator('section[aria-labelledby="pd-monetary-heading"] dl.pd-summary__facts');
+      await expect(
+        custSummary
+          .locator('.pd-summary__fact', { has: custPage.locator('dt', { hasText: 'Verified Refunded Amount' }) })
+          .locator('dd'),
+      ).toContainText(formatUsd(partialRefundCents));
+      await expect(
+        custSummary
+          .locator('.pd-summary__fact', { has: custPage.locator('dt', { hasText: 'Remaining Refundable Balance' }) })
+          .locator('dd'),
+      ).toContainText(formatUsd(remainingCents));
       await expect(custPage.locator('main')).toContainText('Refund-adjusted simulated receipt is available showing verified partial refund totals.');
       await expect(custPage.getByRole('link', { name: 'View Refund-Adjusted Receipt' })).toBeVisible();
 
@@ -117,8 +133,15 @@ test.describe('Payment & Refund Lifecycle (Simulated Gateway Only)', () => {
       await adminPage.getByRole('alertdialog').getByRole('button', { name: 'Issue Refund' }).click();
 
       await expect(adminPage.locator('main')).toContainText(/Refunded|Settled \(fully refunded\)/i);
-      await expect(adminPage.locator('main')).toContainText('$0.00');
-      await expect(adminPage.locator('main')).toContainText(formatUsd(expected.finalCents));
+      const adminSummary = adminPage.locator('section[aria-label="Financial summary"] dl.apd__kv-list');
+      await expect(
+        adminSummary
+          .locator('div', { has: adminPage.locator('dt', { hasText: 'Remaining Financial Balance' }) })
+          .locator('dd'),
+      ).toContainText('$0.00 (fully refunded)');
+      await expect(
+        adminSummary.locator('div', { has: adminPage.locator('dt', { hasText: 'Completed Refunds' }) }).locator('dd'),
+      ).toContainText(formatUsd(expected.finalCents));
     } finally {
       await adminCtx.close();
     }
@@ -130,7 +153,17 @@ test.describe('Payment & Refund Lifecycle (Simulated Gateway Only)', () => {
       await signInViaUi(custPage, customer.email, customer.password);
       await custPage.goto(`/account/payments/${payment.id}`);
       await expect(custPage.locator('main')).toContainText('Fully refunded');
-      await expect(custPage.locator('main')).toContainText('$0.00');
+      const custSummary = custPage.locator('section[aria-labelledby="pd-monetary-heading"] dl.pd-summary__facts');
+      await expect(
+        custSummary
+          .locator('.pd-summary__fact', { has: custPage.locator('dt', { hasText: 'Verified Refunded Amount' }) })
+          .locator('dd'),
+      ).toContainText(formatUsd(expected.finalCents));
+      await expect(
+        custSummary
+          .locator('.pd-summary__fact', { has: custPage.locator('dt', { hasText: 'Remaining Refundable Balance' }) })
+          .locator('dd'),
+      ).toContainText('$0.00');
       await expect(custPage.locator('main')).toContainText('Refund-adjusted simulated receipt is available showing full refund details ($0.00 net settled).');
       await expect(custPage.getByRole('link', { name: 'View Refund-Adjusted Receipt' })).toBeVisible();
 
@@ -140,5 +173,13 @@ test.describe('Payment & Refund Lifecycle (Simulated Gateway Only)', () => {
     } finally {
       await custCtx.close();
     }
+
+    const fullPayRes = await request.get(`${BASE_URL}/api/payments/${payment.id}`, {
+      headers: { authorization: `Bearer ${customer.token}` },
+    });
+    expect(fullPayRes.status()).toBe(200);
+    const fullPay = (await fullPayRes.json()).data;
+    expect(fullPay.status).toBe('REFUNDED');
+    expect(Math.round(fullPay.refundedAmount * 100)).toBe(expected.finalCents);
   });
 });

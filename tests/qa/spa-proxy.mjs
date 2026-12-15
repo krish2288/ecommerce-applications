@@ -60,6 +60,13 @@ const server = http.createServer((req, res) => {
       if (!res.headersSent) {
         res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ success: false, message: `Gateway proxy error: ${err.message}` }));
+      } else if (!res.destroyed) {
+        res.destroy(err);
+      }
+    });
+    res.on('close', () => {
+      if (!res.writableFinished && !proxyReq.destroyed) {
+        proxyReq.destroy();
       }
     });
     req.pipe(proxyReq);
@@ -85,6 +92,11 @@ const server = http.createServer((req, res) => {
 
   const ext = path.extname(targetFile).toLowerCase();
   const stream = fs.createReadStream(targetFile);
+  res.on('close', () => {
+    if (!res.writableFinished && !stream.destroyed) {
+      stream.destroy();
+    }
+  });
   stream.on('open', () => {
     if (!res.headersSent) {
       res.writeHead(200, { 'content-type': MIME[ext] || 'application/octet-stream' });

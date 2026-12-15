@@ -67,25 +67,33 @@ function Resolve-NodeToolchain {
     $cmd = Get-Command node.exe -ErrorAction SilentlyContinue
     if ($cmd) { $candidates.Add($cmd.Source) }
 
-    foreach ($exe in ($candidates | Select-Object -Unique)) {
-        if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { continue }
-        $verText = (& $exe -v 2>$null).Trim()
-        if ($verText -match '^v(\d+)\.(\d+)') {
-            $major = [int]$Matches[1]; $minor = [int]$Matches[2]
-            if ($major -ge 24 -or ($major -eq 22 -and $minor -ge 22)) {
-                $dir = Split-Path -Parent (Resolve-Path -LiteralPath $exe).Path
-                $npmCmd = Join-Path $dir 'npm.cmd'
-                if (-not (Test-Path -LiteralPath $npmCmd)) {
-                    throw "Found node at $exe but sibling npm.cmd is missing."
-                }
-                return [pscustomobject]@{
-                    NodeExe = (Resolve-Path -LiteralPath $exe).Path
-                    NpmCmd  = $npmCmd
-                    BinDir  = $dir
-                    Version = $verText
+    $prevEapNode = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        foreach ($exe in ($candidates | Select-Object -Unique)) {
+            if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { continue }
+            $rawVer = (& $exe -v 2>$null | ForEach-Object { $_.ToString() }) -join ' '
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rawVer)) { continue }
+            $verText = $rawVer.Trim()
+            if ($verText -match '^v(\d+)\.(\d+)') {
+                $major = [int]$Matches[1]; $minor = [int]$Matches[2]
+                if ($major -ge 24 -or ($major -eq 22 -and $minor -ge 22)) {
+                    $dir = Split-Path -Parent (Resolve-Path -LiteralPath $exe).Path
+                    $npmCmd = Join-Path $dir 'npm.cmd'
+                    if (-not (Test-Path -LiteralPath $npmCmd)) {
+                        throw "Found node at $exe but sibling npm.cmd is missing."
+                    }
+                    return [pscustomobject]@{
+                        NodeExe = (Resolve-Path -LiteralPath $exe).Path
+                        NpmCmd  = $npmCmd
+                        BinDir  = $dir
+                        Version = $verText
+                    }
                 }
             }
         }
+    } finally {
+        $ErrorActionPreference = $prevEapNode
     }
     throw "Node.js v22.22+ / v24+ executable not found. Set BREVIK_NODE_EXE or add portable Node to PATH."
 }
@@ -180,6 +188,54 @@ function Resolve-KafkaClasspath {
     return $cp
 }
 
+function Assert-IsolatedQaMysqlPort {
+    param(
+        [Parameter(Mandatory)][int]$MysqlPort,
+        [int[]]$OtherPorts = @()
+    )
+    if ($MysqlPort -eq 3306 -or $MysqlPort -lt 1024 -or $MysqlPort -gt 65535) {
+        throw "ISOLATION_VIOLATION: Refusing MySQL port $MysqlPort. QA stack must never target development MySQL (3306) and must use an unprivileged port (1024-65535)."
+    }
+    foreach ($p in $OtherPorts) {
+        if ($p -eq 3306) {
+            throw "ISOLATION_VIOLATION: Refusing QA service port 3306 (reserved for development MySQL)."
+        }
+        if ($p -gt 0 -and ($p -lt 1024 -or $p -gt 65535)) {
+            throw "INVALID_PORT: QA service port $p must be between 1024 and 65535."
+        }
+    }
+}
+
+function Resolve-QaPath {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [string]$BasePath = (Get-Location).Path
+    )
+    if ([System.IO.Path]::IsPathRooted($Path)) {
+        return [System.IO.Path]::GetFullPath($Path)
+    }
+    return [System.IO.Path]::GetFullPath((Join-Path $BasePath $Path))
+}
+
+function New-QaMysqlServerArgs {
+    param(
+        [Parameter(Mandatory)][string]$BaseDir,
+        [Parameter(Mandatory)][string]$DataDir,
+        [Parameter(Mandatory)][int]$Port,
+        [Parameter(Mandatory)][string]$LogErrorPath
+    )
+    return @(
+        '--no-defaults',
+        (Format-ProcessArg "--basedir=$BaseDir"),
+        (Format-ProcessArg "--datadir=$DataDir"),
+        "--port=$Port",
+        '--bind-address=127.0.0.1',
+        '--innodb-buffer-pool-size=48M',
+        '--mysqlx=0',
+        (Format-ProcessArg "--log-error=$LogErrorPath")
+    )
+}
+
 function Assert-PortsAvailable {
     param([Parameter(Mandatory)][int[]]$Ports)
     $occupied = @()
@@ -195,6 +251,36 @@ function Assert-PortsAvailable {
     }
 }
 
+function Wait-QaMysqlReady {
+    param(
+        [Parameter(Mandatory)][string]$MysqlExe,
+        [Parameter(Mandatory)][int]$Port,
+        [Parameter(Mandatory)][string]$User,
+        [string]$Password = '',
+        [System.Diagnostics.Process]$Process = $null,
+        [int]$TimeoutSeconds = 35
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ($true) {
+        $remainingMs = [int][Math]::Ceiling(($deadline - (Get-Date)).TotalMilliseconds)
+        if ($remainingMs -le 0) { break }
+        if ($Process -and $Process.HasExited) {
+            throw "Isolated mysqld (PID $($Process.Id)) exited unexpectedly before database readiness."
+        }
+        $perCallBudget = [Math]::Max(500, [Math]::Min(3000, $remainingMs))
+        $rc = Invoke-MysqlTool -ExePath $MysqlExe -Password $Password -TimeoutMs $perCallBudget -Arguments @(
+            '--no-defaults', '--protocol=TCP', '--host=127.0.0.1', "--port=$Port", '--connect-timeout=2',
+            '-u', $User, '-N', '-B', '-e', 'SELECT /*+ MAX_EXECUTION_TIME(2000) */ 1;'
+        )
+        if ($rc.ExitCode -eq 0 -and $rc.Output.Trim() -eq '1') {
+            return $true
+        }
+        if ((Get-Date) -ge $deadline) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "Timed out waiting for authenticated MySQL readiness (SELECT 1) on port $Port."
+}
+
 function Register-TrackedProcess {
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.Generic.List[object]]$Registry,
@@ -202,7 +288,8 @@ function Register-TrackedProcess {
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][System.Diagnostics.Process]$Process,
         [Parameter(Mandatory)][string]$CommandMatch,
-        [int]$Port = 0
+        [int]$Port = 0,
+        [switch]$SimulateFailureForTest
     )
     $startTicks = 0L
     try { $startTicks = $Process.StartTime.ToUniversalTime().Ticks } catch { }
@@ -214,16 +301,30 @@ function Register-TrackedProcess {
         commandMatch      = $CommandMatch
         port              = $Port
     }
-    $idx = -1
-    for ($i = 0; $i -lt $Registry.Count; $i++) {
-        if ([string]$Registry[$i].name -eq $Name) { $idx = $i; break }
+    try {
+        if ($SimulateFailureForTest) {
+            throw "SIMULATED_REGISTRY_WRITE_FAILURE: injected fault while saving '$Name' to $RegistryPath"
+        }
+        $idx = -1
+        for ($i = 0; $i -lt $Registry.Count; $i++) {
+            if ([string]$Registry[$i].name -eq $Name) { $idx = $i; break }
+        }
+        if ($idx -ge 0) {
+            $Registry[$idx] = $entry
+        } else {
+            $Registry.Add($entry) | Out-Null
+        }
+        $tmpPath = "$RegistryPath.tmp.$PID"
+        $Registry | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $tmpPath -Encoding UTF8
+        Move-Item -LiteralPath $tmpPath -Destination $RegistryPath -Force
+    } catch {
+        $regErr = $_.Exception.Message
+        $rollbackStatus = Stop-TrackedProcessSafely -Entry $entry
+        if ($rollbackStatus -notin @('ALREADY_EXITED', 'STOPPED_GRACEFUL', 'STOPPED_FORCE')) {
+            throw "PROCESS_REGISTRATION_AND_ROLLBACK_FAILED ($Name, PID $($Process.Id)): registration='$regErr'; rollback='$rollbackStatus'"
+        }
+        throw "PROCESS_REGISTRATION_FAILED ($Name, PID $($Process.Id), rolled back '$rollbackStatus'): $regErr"
     }
-    if ($idx -ge 0) {
-        $Registry[$idx] = $entry
-    } else {
-        $Registry.Add($entry) | Out-Null
-    }
-    $Registry | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $RegistryPath -Encoding UTF8
 }
 
 function Get-BrevikQaServiceDefs {
@@ -295,14 +396,46 @@ function Invoke-MysqlTool {
         [Parameter(Mandatory)][string]$ExePath,
         [Parameter(Mandatory)][string[]]$Arguments,
         [string]$Password = '',
-        [string]$InputText = $null
+        [string]$InputText = $null,
+        [int]$TimeoutMs = 0
     )
     $prevPwd = $env:MYSQL_PWD
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
+    $hasInput = -not [string]::IsNullOrEmpty($InputText)
     try {
         if ($Password) { $env:MYSQL_PWD = $Password } else { Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue }
-        $out = if ($null -ne $InputText) {
+        if ($TimeoutMs -gt 0 -and (-not $hasInput)) {
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $ExePath
+            $psi.Arguments = (@($Arguments | ForEach-Object { Format-ProcessArg $_ }) -join ' ')
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            try {
+                $outTask = $proc.StandardOutput.ReadToEndAsync()
+                $errTask = $proc.StandardError.ReadToEndAsync()
+                if (-not $proc.WaitForExit($TimeoutMs)) {
+                    try { $proc.Kill() } catch { }
+                    try { $proc.WaitForExit(2000) | Out-Null } catch { }
+                    return [pscustomobject]@{
+                        ExitCode = 124
+                        Output   = "MYSQL_TOOL_TIMEOUT_AFTER_${TimeoutMs}MS"
+                    }
+                }
+                [void][System.Threading.Tasks.Task]::WaitAll(@($outTask, $errTask), 2000)
+                $combined = @($outTask.Result, $errTask.Result) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+                return [pscustomobject]@{
+                    ExitCode = [int]$proc.ExitCode
+                    Output   = ($combined -join "`n").Trim()
+                }
+            } finally {
+                $proc.Dispose()
+            }
+        }
+        $out = if ($hasInput) {
             @($InputText | & $ExePath @Arguments 2>&1)
         } else {
             @(& $ExePath @Arguments 2>&1)
@@ -336,9 +469,9 @@ function Get-VerifiedQaMysqlWorkers {
         if ($pidVal -eq $guardianPid) { continue }
         $cmd = [string]$c.CommandLine
         if (-not $cmd) { continue }
-        # Require 4-factor ownership: parent guardian PID + start time + QA datadir + exact QA port (never 3306)
+        # Require 4-factor ownership: parent guardian PID + start time + literal QA datadir + exact QA port (never 3306)
         if ([int]$c.ParentProcessId -ne $guardianPid) { continue }
-        if (($cmd -notlike "*$($Entry.commandMatch)*") -or ($cmd -notmatch "--port=$port(?:\s|$)") -or ($cmd -match '--port=3306(?:\s|$)')) {
+        if (($cmd.IndexOf([string]$Entry.commandMatch, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) -or ($cmd -notmatch "--port=$port(?:\s|$)") -or ($cmd -match '--port=3306(?:\s|$)')) {
             continue
         }
         try {
@@ -394,7 +527,7 @@ function Stop-TrackedProcessSafely {
         if ($proc) {
             try {
                 $cim = Get-CimInstance Win32_Process -Filter "ProcessId = $targetPid" -ErrorAction SilentlyContinue
-                if (-not $cim -or -not $cim.CommandLine -or ($cim.CommandLine -notlike "*$($Entry.commandMatch)*")) {
+                if (-not $cim -or -not $cim.CommandLine -or ($cim.CommandLine.IndexOf([string]$Entry.commandMatch, [System.StringComparison]::OrdinalIgnoreCase) -lt 0)) {
                     return "SKIPPED_COMMAND_MISMATCH"
                 }
             } catch {
@@ -419,7 +552,7 @@ function Stop-TrackedProcessSafely {
     if ($Entry.name -eq 'mysql' -and $MysqlConfig -and (Test-Path -LiteralPath $MysqlConfig.MysqlAdmin)) {
         try {
             Invoke-MysqlTool -ExePath $MysqlConfig.MysqlAdmin -Password $MysqlConfig.Pass -Arguments @(
-                '--protocol=TCP', '--host=127.0.0.1', "--port=$port", "-u$($MysqlConfig.User)", 'shutdown'
+                '--no-defaults', '--protocol=TCP', '--host=127.0.0.1', "--port=$port", "-u$($MysqlConfig.User)", 'shutdown'
             ) 2>$null | Out-Null
             $allGraceful = $true
             foreach ($t in $targetsToStop) {

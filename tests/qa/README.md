@@ -61,8 +61,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\qa\Stop-BrevikQaStac
 ```
 Pass `-KeepLogs` to preserve service logs into `tests\qa\.runtime\preserved-logs-<timestamp>\`.
 
+If a test runner run aborts or retains `tests\qa\.runtime\runner-active` (or a custom `-RuntimeDir`) for post-failure diagnostics, pass `-RuntimeDir` explicitly when cleaning up:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\qa\Stop-BrevikQaStack.ps1 -RuntimeDir .\tests\qa\.runtime\runner-active -KeepLogs
+```
+
 ## 7. Isolation & Troubleshooting
-- **Port Conflicts:** `Start-BrevikQaStack.ps1` refuses to start if any requested port (`3307`, `4200`, `8080`–`8086`, `19092`, `19093`) is occupied and never kills unrelated processes. Override ports via `-MysqlPort`, `-GatewayPort`, `-SpaPort`, `-KafkaPort`, `-KafkaControllerPort`.
-- **PID & Filesystem Safety:** `Stop-BrevikQaStack.ps1` validates `ProcessId`, process start timestamp, and command-line session path before terminating any process, and refuses to delete any folder missing `.brevik-qa-marker`.
+- **Port & Runner Ownership Conflicts:** `Start-BrevikQaStack.ps1` refuses to start if any requested port (`3307`, `4200`, `8080`–`8086`, `19092`, `19093`) is occupied and never kills unrelated processes. Override ports via `-MysqlPort`, `-GatewayPort`, `-SpaPort`, `-KafkaPort`, `-KafkaControllerPort`. `Invoke-BrevikTestRunner.ps1` acquires an atomic single-runner ownership lock (`tests\qa\.runtime\runner-active.json`) so competing runner invocations fail closed instead of corrupting shared runtime state or Surefire reports.
+- **PID & Filesystem Safety:** `Stop-BrevikQaStack.ps1` validates `ProcessId`, process start timestamp, and literal session path before terminating any process, and refuses to delete any folder missing `.brevik-qa-marker`. Process registration failures automatically roll back newly launched processes.
 - **Partial Startup Failures:** If any boot step fails, partial-failure cleanup automatically stops launched processes and saves logs under `tests\qa\.runtime\preserved-logs-<timestamp>\`.
-- **Development DB Safety:** Port `3306` and the root `.env` file are ignored (`--spring.config.import=` disables `.env` overrides during QA runs).
+- **Development DB & MySQL Config Isolation:** Port `3306` is rejected immediately across startup, runner, and service-control entry points, root `.env` overrides are disabled (`--spring.config.import=`), and all QA MySQL server/client invocations pass `--no-defaults` as the first argument to prevent inheriting host `my.ini`/`my.cnf` defaults.

@@ -15,10 +15,12 @@ Import-Module (Join-Path $PSScriptRoot 'lib\QaCommon.psm1') -Force
 $repoRoot = Get-BrevikRepoRoot
 if (-not $RuntimeDir) {
     if ($env:BREVIK_QA_RUNTIME_DIR) {
-        $RuntimeDir = $env:BREVIK_QA_RUNTIME_DIR
+        $RuntimeDir = Resolve-QaPath -Path $env:BREVIK_QA_RUNTIME_DIR
     } else {
         $RuntimeDir = Join-Path $repoRoot 'tests\qa\.runtime\active'
     }
+} else {
+    $RuntimeDir = Resolve-QaPath -Path $RuntimeDir
 }
 
 $marker = Join-Path $RuntimeDir '.brevik-qa-marker'
@@ -30,8 +32,12 @@ if (-not (Test-Path -LiteralPath $marker) -or -not (Test-Path -LiteralPath $envP
 
 $envData = Get-Content -LiteralPath $envPath -Raw | ConvertFrom-Json
 $mysqlPort = [int]$envData.mysqlPort
-if ($mysqlPort -le 0 -or $mysqlPort -eq 3306) {
-    throw "ISOLATION_VIOLATION: Invalid isolated MySQL port '$($envData.mysqlPort)' in qa-env.json."
+Assert-IsolatedQaMysqlPort -MysqlPort $mysqlPort
+
+$hasKafkaProp = $null -ne $envData.PSObject.Properties['kafkaEnabled']
+$sessionKafkaEnabled = if ($hasKafkaProp) { [bool]$envData.kafkaEnabled } else { $true }
+if ($Target -eq 'kafka' -and (-not $sessionKafkaEnabled)) {
+    throw "KAFKA_SKIPPED_IN_SESSION: Refusing '$Action' for 'kafka' because the active QA session in '$RuntimeDir' was started with Kafka disabled."
 }
 
 $rawPids = Get-Content -LiteralPath $pidFile -Raw | ConvertFrom-Json
@@ -72,35 +78,23 @@ if ($Action -eq 'stop') {
     exit 0
 }
 
-# Action -eq 'start' preserving existing QA databases and KRaft log directory
+# Action -eq 'start' preserving existing QA databases, KRaft log directory, and session Kafka mode
 $javaExe = Resolve-Java17
 
 if ($Target -eq 'mysql') {
     Assert-PortsAvailable -Ports @($mysqlPort)
     $mysqlTools = Resolve-MySqlToolchain
-    $mysqlArgList = @(
-        (Format-ProcessArg "--basedir=$($mysqlTools.BaseDir)"),
-        (Format-ProcessArg "--datadir=$RuntimeDir\mysql-data"),
-        "--port=$mysqlPort",
-        '--bind-address=127.0.0.1',
-        '--innodb-buffer-pool-size=48M',
-        '--mysqlx=0',
-        (Format-ProcessArg "--log-error=$RuntimeDir\logs\mysql-server.log")
-    )
-    $mysqlProc = Start-Process -FilePath $mysqlTools.Mysqld -ArgumentList $mysqlArgList -PassThru -WindowStyle Hidden
+    $mysqlArgList = New-QaMysqlServerArgs -BaseDir $mysqlTools.BaseDir -DataDir "$RuntimeDir\mysql-data" -Port $mysqlPort -LogErrorPath "$RuntimeDir\logs\mysql-server.log"
+    $mysqlProc = Start-Process -FilePath $mysqlTools.Mysqld -ArgumentList $mysqlArgList -RedirectStandardOutput "$RuntimeDir\logs\mysql.stdout.log" -RedirectStandardError "$RuntimeDir\logs\mysql.stderr.log" -PassThru -WindowStyle Hidden
     Register-TrackedProcess -Registry $registry -RegistryPath $pidFile -Name 'mysql' -Process $mysqlProc -CommandMatch "$RuntimeDir\mysql-data" -Port $mysqlPort
 
-    $ready = $false
-    $deadline = (Get-Date).AddSeconds(35)
-    while ((Get-Date) -lt $deadline) {
-        if ($mysqlProc.HasExited) { throw "Restarted QA mysqld exited prematurely." }
-        $rc = Invoke-MysqlTool -ExePath $mysqlTools.MysqlAdmin -Password ([string]$envData.dbPass) -Arguments @(
-            '--protocol=TCP', '--host=127.0.0.1', "--port=$mysqlPort", "-u$($envData.dbUser)", 'ping'
-        )
-        if ($rc.ExitCode -eq 0) { $ready = $true; break }
-        Start-Sleep -Milliseconds 500
+    try {
+        Wait-QaMysqlReady -MysqlExe $mysqlTools.Mysql -Port $mysqlPort -User ([string]$envData.dbUser) -Password ([string]$envData.dbPass) -Process $mysqlProc -TimeoutSeconds 35 | Out-Null
+    } catch {
+        $mysqlEntry = $registry | Where-Object { [string]$_.name -eq 'mysql' } | Select-Object -First 1
+        if ($mysqlEntry) { Stop-TrackedProcessSafely -Entry $mysqlEntry | Out-Null }
+        throw
     }
-    if (-not $ready) { throw "Timed out waiting for restarted QA mysqld on port $mysqlPort." }
     $msg = "QA_CONTROL_START target=mysql pid=$($mysqlProc.Id) port=$mysqlPort"
     if ($ResultFile) { Set-Content -LiteralPath $ResultFile -Value $msg -Encoding UTF8 }
     Write-Output $msg
@@ -116,11 +110,16 @@ if ($Target -eq 'kafka') {
     if (-not (Test-Path -LiteralPath $kraftConf)) {
         throw "Missing preserved KRaft config '$kraftConf'."
     }
-    $controllerPort = [int]($kafkaPort + 1)
+    $controllerPort = if ($null -ne $envData.PSObject.Properties['kafkaControllerPort'] -and [int]$envData.kafkaControllerPort -gt 0) {
+        [int]$envData.kafkaControllerPort
+    } else {
+        [int]($kafkaPort + 1)
+    }
     $quorumLine = Get-Content -LiteralPath $kraftConf | Where-Object { $_ -match '^\s*controller\.quorum\.voters\s*=\s*\d+@[^:]+:(\d+)' } | Select-Object -First 1
     if ($quorumLine -and $quorumLine -match ':(\d+)\s*$') {
         $controllerPort = [int]$Matches[1]
     }
+    Assert-IsolatedQaMysqlPort -MysqlPort $mysqlPort -OtherPorts @($kafkaPort, $controllerPort)
     Assert-PortsAvailable -Ports @($kafkaPort, $controllerPort)
     $kafkaArgs = @(
         '-Xms128m', '-Xmx320m', '-XX:+UseSerialGC',
@@ -134,12 +133,20 @@ if ($Target -eq 'kafka') {
     $ready = $false
     $deadline = (Get-Date).AddSeconds(35)
     while ((Get-Date) -lt $deadline) {
-        if ($kafkaProc.HasExited) { throw "Restarted QA Kafka exited prematurely (see logs\kafka.err.log)." }
+        if ($kafkaProc.HasExited) {
+            $kafkaEntry = $registry | Where-Object { [string]$_.name -eq 'kafka' } | Select-Object -First 1
+            if ($kafkaEntry) { Stop-TrackedProcessSafely -Entry $kafkaEntry | Out-Null }
+            throw "Restarted QA Kafka exited prematurely (see logs\kafka.err.log)."
+        }
         $tcp = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -eq $kafkaPort }
         if ($tcp) { $ready = $true; break }
         Start-Sleep -Milliseconds 500
     }
-    if (-not $ready) { throw "Timed out waiting for restarted QA Kafka on port $kafkaPort." }
+    if (-not $ready) {
+        $kafkaEntry = $registry | Where-Object { [string]$_.name -eq 'kafka' } | Select-Object -First 1
+        if ($kafkaEntry) { Stop-TrackedProcessSafely -Entry $kafkaEntry | Out-Null }
+        throw "Timed out waiting for restarted QA Kafka on port $kafkaPort."
+    }
     $msg = "QA_CONTROL_START target=kafka pid=$($kafkaProc.Id) port=$kafkaPort"
     if ($ResultFile) { Set-Content -LiteralPath $ResultFile -Value $msg -Encoding UTF8 }
     Write-Output $msg
@@ -155,10 +162,13 @@ $svcEnv = Get-BrevikQaServiceEnv -ServiceDefs $serviceDefs -MysqlPort $mysqlPort
     -DbUser ([string]$envData.dbUser) -DbPass ([string]$envData.dbPass) `
     -JwtSecret ([string]$envData.jwtSecret) -InternalSecret ([string]$envData.internalSecret) `
     -KafkaPort ([int]$envData.kafkaPort) -GatewayPort ([int]$envData.gatewayPort) `
-    -SpaPort ([int]$envData.spaPort) -NeedKafka $true
+    -SpaPort ([int]$envData.spaPort) -NeedKafka $sessionKafkaEnabled
 
 $jarFull = (Resolve-Path -LiteralPath (Join-Path $repoRoot $def.jar)).Path
 $jvmArgs = @("-Xms32m", "-Xmx$($def.heap)", '-XX:+UseSerialGC', (Format-ProcessArg "-Dbrevik.qa.session=$RuntimeDir"), '-jar', (Format-ProcessArg $jarFull), '--spring.config.import=')
+if ((-not $sessionKafkaEnabled) -and $def.ContainsKey('needsKafka')) {
+    $jvmArgs += '--spring.kafka.listener.auto-startup=false'
+}
 
 $savedEnv = @{}
 foreach ($k in $svcEnv.Keys) {
@@ -175,11 +185,17 @@ try {
     }
 }
 
-Wait-HttpHealth -Url "http://127.0.0.1:$port/actuator/health" -TimeoutSeconds 90 -Name $Target -ProcessId $proc.Id -RequireActuatorUp | Out-Null
+try {
+    Wait-HttpHealth -Url "http://127.0.0.1:$port/actuator/health" -TimeoutSeconds 90 -Name $Target -ProcessId $proc.Id -RequireActuatorUp | Out-Null
 
-$tcp3306 = @(Get-NetTCPConnection -RemotePort 3306 -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -eq $proc.Id }).Count
-if ($tcp3306 -gt 0) {
-    throw "ISOLATION_VIOLATION: Restarted QA service '$Target' opened connection to port 3306."
+    $tcp3306 = @(Get-NetTCPConnection -RemotePort 3306 -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -eq $proc.Id }).Count
+    if ($tcp3306 -gt 0) {
+        throw "ISOLATION_VIOLATION: Restarted QA service '$Target' opened connection to port 3306."
+    }
+} catch {
+    $svcEntry = $registry | Where-Object { [string]$_.name -eq $Target } | Select-Object -First 1
+    if ($svcEntry) { Stop-TrackedProcessSafely -Entry $svcEntry | Out-Null }
+    throw
 }
 
 $msg = "QA_CONTROL_START target=$Target pid=$($proc.Id) port=$port"

@@ -11,15 +11,19 @@ param(
     [int]$GatewayPort = 8080,
     [int]$SpaPort = 4200,
     [string]$RuntimeDir = '',
-    [switch]$SimulateFailureAfterDbForTest
+    [switch]$SimulateFailureAfterDbForTest,
+    [switch]$SimulateMysqlRegistryFailureForTest
 )
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib\QaCommon.psm1') -Force
 
+Assert-IsolatedQaMysqlPort -MysqlPort $MysqlPort -OtherPorts @($KafkaPort, $KafkaControllerPort, $GatewayPort, $SpaPort)
 $repoRoot = Get-BrevikRepoRoot
 if (-not $RuntimeDir) {
     $RuntimeDir = Join-Path $repoRoot 'tests\qa\.runtime\active'
+} else {
+    $RuntimeDir = Resolve-QaPath -Path $RuntimeDir
 }
 $markerFile = Join-Path $RuntimeDir '.brevik-qa-marker'
 if (Test-Path -LiteralPath $RuntimeDir) {
@@ -96,10 +100,6 @@ if ($needSpa) { $portsToCheck.Add($SpaPort) | Out-Null }
 # 2. Fail safely on port conflicts without terminating unrelated processes
 Assert-PortsAvailable -Ports ($portsToCheck.ToArray())
 
-# 3. Create isolated QA runtime directory
-New-Item -ItemType Directory -Path "$RuntimeDir\mysql-data", "$RuntimeDir\kafka-data", "$RuntimeDir\logs", "$RuntimeDir\conf" -Force | Out-Null
-Set-Content -LiteralPath $markerFile -Value "brevik-qa-runtime`ncreated=$(Get-Date -Format o)" -Encoding UTF8
-
 $pids = New-Object System.Collections.Generic.List[object]
 $pidFile = Join-Path $RuntimeDir 'pids.json'
 $envFile = Join-Path $RuntimeDir 'qa-env.json'
@@ -109,47 +109,47 @@ $dbPass = New-RandomQaSecret -ByteLength 12 -AlphanumericOnly
 $jwtSecret = New-RandomQaSecret -ByteLength 48
 $internalSecret = New-RandomQaSecret -ByteLength 32
 
-[pscustomobject]@{
-    dbUser         = $dbUser
-    dbPass         = $dbPass
-    jwtSecret      = $jwtSecret
-    internalSecret = $internalSecret
-    mysqlPort      = $MysqlPort
-    kafkaPort      = $KafkaPort
-    gatewayPort    = $GatewayPort
-    spaPort        = $SpaPort
-} | ConvertTo-Json | Set-Content -LiteralPath $envFile -Encoding UTF8
-
 try {
+    # 3. Create isolated QA runtime directory inside rollback protection
+    New-Item -ItemType Directory -Path "$RuntimeDir\mysql-data", "$RuntimeDir\kafka-data", "$RuntimeDir\logs", "$RuntimeDir\conf" -Force | Out-Null
+    Set-Content -LiteralPath $markerFile -Value "brevik-qa-runtime`ncreated=$(Get-Date -Format o)" -Encoding UTF8
+
+    [pscustomobject]@{
+        dbUser              = $dbUser
+        dbPass              = $dbPass
+        jwtSecret           = $jwtSecret
+        internalSecret      = $internalSecret
+        mysqlPort           = $MysqlPort
+        kafkaPort           = $KafkaPort
+        kafkaControllerPort = $KafkaControllerPort
+        kafkaEnabled        = [bool]$needKafka
+        kafkaSkipped        = [bool]$SkipKafka
+        dbOnly              = [bool]$DbOnly
+        gatewayPort         = $GatewayPort
+        spaPort             = $SpaPort
+    } | ConvertTo-Json | Set-Content -LiteralPath $envFile -Encoding UTF8
+
     # 4. Initialize and start isolated native MySQL 8
     $mysqlInitOut = Join-Path $RuntimeDir 'logs\mysql-init.log'
     $prevEapInit = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & $mysqlTools.Mysqld --initialize-insecure "--basedir=$($mysqlTools.BaseDir)" "--datadir=$RuntimeDir\mysql-data" "--log-error=$mysqlInitOut" 2>&1 | Out-Null
+        & $mysqlTools.Mysqld --no-defaults --initialize-insecure "--basedir=$($mysqlTools.BaseDir)" "--datadir=$RuntimeDir\mysql-data" "--log-error=$mysqlInitOut" 2>&1 | Out-Null
         $initExit = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prevEapInit
     }
     if ($initExit -ne 0) { throw "Failed to initialize isolated MySQL data directory (see $mysqlInitOut)" }
 
-    $mysqlArgList = @(
-        (Format-ProcessArg "--basedir=$($mysqlTools.BaseDir)"),
-        (Format-ProcessArg "--datadir=$RuntimeDir\mysql-data"),
-        "--port=$MysqlPort",
-        '--bind-address=127.0.0.1',
-        '--innodb-buffer-pool-size=48M',
-        '--mysqlx=0',
-        (Format-ProcessArg "--log-error=$RuntimeDir\logs\mysql-server.log")
-    )
-    $mysqlProc = Start-Process -FilePath $mysqlTools.Mysqld -ArgumentList $mysqlArgList -PassThru -WindowStyle Hidden
-    Register-TrackedProcess -Registry $pids -RegistryPath $pidFile -Name 'mysql' -Process $mysqlProc -CommandMatch "$RuntimeDir\mysql-data" -Port $MysqlPort
+    $mysqlArgList = New-QaMysqlServerArgs -BaseDir $mysqlTools.BaseDir -DataDir "$RuntimeDir\mysql-data" -Port $MysqlPort -LogErrorPath "$RuntimeDir\logs\mysql-server.log"
+    $mysqlProc = Start-Process -FilePath $mysqlTools.Mysqld -ArgumentList $mysqlArgList -RedirectStandardOutput "$RuntimeDir\logs\mysql.stdout.log" -RedirectStandardError "$RuntimeDir\logs\mysql.stderr.log" -PassThru -WindowStyle Hidden
+    Register-TrackedProcess -Registry $pids -RegistryPath $pidFile -Name 'mysql' -Process $mysqlProc -CommandMatch "$RuntimeDir\mysql-data" -Port $MysqlPort -SimulateFailureForTest:$SimulateMysqlRegistryFailureForTest
 
     $mysqlReady = $false
     $deadline = (Get-Date).AddSeconds(35)
     while ((Get-Date) -lt $deadline) {
         if ($mysqlProc.HasExited) { throw "Isolated mysqld exited unexpectedly (see logs\mysql-server.log)." }
-        $rc = Invoke-MysqlTool -ExePath $mysqlTools.MysqlAdmin -Arguments @('--protocol=TCP', '--host=127.0.0.1', "--port=$MysqlPort", '-u', 'root', 'ping')
+        $rc = Invoke-MysqlTool -ExePath $mysqlTools.MysqlAdmin -Arguments @('--no-defaults', '--protocol=TCP', '--host=127.0.0.1', "--port=$MysqlPort", '-u', 'root', 'ping')
         if ($rc.ExitCode -eq 0) { $mysqlReady = $true; break }
         Start-Sleep -Milliseconds 500
     }
@@ -168,8 +168,10 @@ try {
             $schemaLines.Add("CREATE DATABASE IF NOT EXISTS $v2;") | Out-Null
         }
     }
-    $rcSql = Invoke-MysqlTool -ExePath $mysqlTools.Mysql -Arguments @('--protocol=TCP', '--host=127.0.0.1', "--port=$MysqlPort", '-u', 'root') -InputText ($schemaLines -join "`n")
+    $rcSql = Invoke-MysqlTool -ExePath $mysqlTools.Mysql -Arguments @('--no-defaults', '--protocol=TCP', '--host=127.0.0.1', "--port=$MysqlPort", '-u', 'root') -InputText ($schemaLines -join "`n")
     if ($rcSql.ExitCode -ne 0) { throw "Failed to provision isolated QA schemas on MySQL ${MysqlPort}: $($rcSql.Output)" }
+
+    Wait-QaMysqlReady -MysqlExe $mysqlTools.Mysql -Port $MysqlPort -User $dbUser -Password $dbPass -Process $mysqlProc -TimeoutSeconds 15 | Out-Null
 
     if ($SimulateFailureAfterDbForTest) {
         throw "SIMULATED_PARTIAL_STARTUP_FAILURE: intentional fault after MySQL startup."
@@ -291,7 +293,7 @@ log4j.appender.stdout.layout.ConversionPattern=[%d] %p %m%n
         $schema = $serviceDefs[$svc].schema
         if ($schema) {
             $flywayRes = Invoke-MysqlTool -ExePath $mysqlTools.Mysql -Password $dbPass -Arguments @(
-                '--protocol=TCP', '--host=127.0.0.1', "--port=$MysqlPort", '-u', $dbUser, '-N', '-B',
+                '--no-defaults', '--protocol=TCP', '--host=127.0.0.1', "--port=$MysqlPort", '-u', $dbUser, '-N', '-B',
                 '-e', "SELECT COUNT(*) FROM $schema.flyway_schema_history WHERE success = 0;"
             )
             if ($flywayRes.ExitCode -ne 0 -or ([int]$flywayRes.Output) -gt 0) {

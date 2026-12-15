@@ -99,7 +99,7 @@ export function queryQaMysqlRows(sql) {
   const mysqlExe = resolveMysqlExe();
   const raw = execFileSync(
     mysqlExe,
-    ['--protocol=TCP', '--host=127.0.0.1', `--port=${port}`, '-u', envCfg.dbUser, '-N', '-B', '-e', sql],
+    ['--no-defaults', '--protocol=TCP', '--host=127.0.0.1', `--port=${port}`, '-u', envCfg.dbUser, '-N', '-B', '-e', sql],
     {
       env: { ...process.env, MYSQL_PWD: envCfg.dbPass },
       encoding: 'utf8',

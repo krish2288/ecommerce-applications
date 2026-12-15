@@ -299,7 +299,9 @@ test.describe.serial('Kafka Broker, Gateway Downstream & Isolated MySQL Failure 
         headers: { authorization: `Bearer ${customer.token}` },
       });
       expect(payRead.status()).toBe(200);
-      expect(Math.round((await payRead.json()).data.amount * 100)).toBe(expectedTotals.finalCents);
+      const payBody = (await payRead.json()).data;
+      expect(payBody.status).toBe('COMPLETED');
+      expect(Math.round(payBody.amount * 100)).toBe(expectedTotals.finalCents);
 
       const postSnapshot = queryQaMysqlRows(
         `SELECT

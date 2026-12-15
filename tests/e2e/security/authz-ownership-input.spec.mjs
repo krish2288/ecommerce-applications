@@ -186,6 +186,26 @@ test.describe.serial('Write Authorization, Cross-Customer IDOR, XSS & Input Vali
       `SELECT order_status, payment_status FROM ecommerce_order_qa.orders WHERE id = ${Number(custBReserved.id)};`,
     );
     expect(ordBRow[0]).toEqual(['PENDING', 'PENDING']);
+    const ordBPaidRow = queryQaMysqlRows(
+      `SELECT order_status, payment_status FROM ecommerce_order_qa.orders WHERE id = ${Number(custBPaid.id)};`,
+    );
+    expect(ordBPaidRow[0]).toEqual(['CONFIRMED', 'COMPLETED']);
+    const deniedProdRows = queryQaMysqlRows(
+      `SELECT COUNT(*) FROM ecommerce_catalog_qa.products WHERE sku = 'HACK-001';`,
+    );
+    expect(Number(deniedProdRows[0][0])).toBe(0);
+    const deniedCatRows = queryQaMysqlRows(
+      `SELECT COUNT(*) FROM ecommerce_catalog_qa.categories WHERE name = 'HackCat';`,
+    );
+    expect(Number(deniedCatRows[0][0])).toBe(0);
+    const deniedInvRows = queryQaMysqlRows(
+      `SELECT COUNT(*) FROM ecommerce_inventory_qa.inventory WHERE product_id = 99999;`,
+    );
+    expect(Number(deniedInvRows[0][0])).toBe(0);
+    const deniedResvRows = queryQaMysqlRows(
+      `SELECT COUNT(*) FROM ecommerce_inventory_qa.inventory_reservations WHERE order_id = 999;`,
+    );
+    expect(Number(deniedResvRows[0][0])).toBe(0);
     const deniedPaysA = queryQaMysqlRows(
       `SELECT COUNT(*) FROM ecommerce_payment_qa.payments WHERE order_id = ${Number(custAOwnOrder.id)};`,
     );

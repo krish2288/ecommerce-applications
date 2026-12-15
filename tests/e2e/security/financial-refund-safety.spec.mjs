@@ -277,6 +277,8 @@ test.describe.serial('Financial Input Integrity, Fulfillment Fences & Unavailabl
       await page.getByRole('button', { name: 'Verify Refund Status' }).click();
       await expect(page.getByText(order.orderNumber)).toBeVisible();
       await expect(page.getByText('Order Verification Incomplete')).toHaveCount(0);
+      await expect(page.getByText('Refund Outcome Requires Verification')).toBeVisible();
+      await expect(page.getByText(/Exact operation lookup found no persisted record yet for key/i).first()).toBeVisible();
       expect(refundPostCount).toBe(1);
 
       const postReconcileRfnd = queryQaMysqlRows(
