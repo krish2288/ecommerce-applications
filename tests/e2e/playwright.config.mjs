@@ -7,6 +7,9 @@ function resolveBrowserExecutable() {
   if (override && fs.existsSync(override)) {
     return override;
   }
+  if (process.platform !== 'win32') {
+    return undefined;
+  }
   const localAppData = process.env.LOCALAPPDATA || '';
   const pwCache = path.join(localAppData, 'ms-playwright');
   if (fs.existsSync(pwCache)) {

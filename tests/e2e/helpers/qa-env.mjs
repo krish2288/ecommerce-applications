@@ -64,6 +64,9 @@ function resolveQaRuntimeDir() {
 
 function resolveMysqlExe() {
   const binOverride = process.env.BREVIK_MYSQL_BIN;
+  if (process.platform !== 'win32') {
+    return binOverride ? path.join(binOverride, 'mysql') : 'mysql';
+  }
   if (binOverride) {
     const p = path.join(binOverride, 'mysql.exe');
     if (fs.existsSync(p)) return p;
@@ -116,31 +119,56 @@ export function queryQaMysqlRows(sql) {
 
 export function controlQaService(action, target) {
   const runtimeDir = resolveQaRuntimeDir();
-  const scriptPath = path.join(REPO_ROOT, 'tests', 'qa', 'Invoke-QaServiceControl.ps1');
   const resultFile = path.join(runtimeDir, 'last-control.txt');
   fs.rmSync(resultFile, { force: true });
-  execFileSync(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      scriptPath,
-      '-Action',
-      action,
-      '-Target',
-      target,
-      '-RuntimeDir',
-      runtimeDir,
-      '-ResultFile',
-      resultFile,
-    ],
-    {
-      stdio: 'ignore',
-      timeout: 110_000,
-    },
-  );
+  if (process.platform === 'win32') {
+    const scriptPath = path.join(REPO_ROOT, 'tests', 'qa', 'Invoke-QaServiceControl.ps1');
+    execFileSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        scriptPath,
+        '-Action',
+        action,
+        '-Target',
+        target,
+        '-RuntimeDir',
+        runtimeDir,
+        '-ResultFile',
+        resultFile,
+      ],
+      {
+        stdio: 'ignore',
+        timeout: 110_000,
+      },
+    );
+  } else if (process.platform === 'linux') {
+    const linuxController = path.join(REPO_ROOT, 'tests', 'qa', 'linux-qa-stack.mjs');
+    execFileSync(
+      process.execPath,
+      [
+        linuxController,
+        'control',
+        '--action',
+        action,
+        '--target',
+        target,
+        '--runtime-dir',
+        runtimeDir,
+        '--result-file',
+        resultFile,
+      ],
+      {
+        stdio: 'ignore',
+        timeout: 140_000,
+      },
+    );
+  } else {
+    throw new Error(`Unsupported QA control platform '${process.platform}'. Supported: win32, linux.`);
+  }
   if (!fs.existsSync(resultFile)) {
     throw new Error(`Service control did not produce status file for ${action} ${target}`);
   }

@@ -1,0 +1,434 @@
+name: BREVIK Live QA & Security Scans
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '15 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  live-qa:
+    name: Live Isolated QA Stack (24 Smoke, E2E, Recovery & Security)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            tests/e2e/package-lock.json
+
+      - name: Verify MySQL 8.0 CLI tools and Docker engine
+        run: |
+          if ! command -v mysql >/dev/null 2>&1 || ! command -v mysqladmin >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y mysql-client
+          fi
+          command -v mysql
+          command -v mysqladmin
+          docker --version
+          docker pull mysql:8.0
+
+      - name: Build 7 Spring Boot executable JARs (skip redundant unit run covered by ci.yml)
+        run: |
+          sed -i 's/\r$//' backend/mvnw
+          chmod +x backend/mvnw
+          ./backend/mvnw -f backend/pom.xml -B package -DskipTests
+
+      - name: Install frontend dependencies cleanly and build production SPA bundle
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          test -f dist/brevik-frontend/browser/index.html
+
+      - name: Install Playwright suite dependencies and Chromium browser
+        working-directory: tests/e2e
+        run: |
+          npm ci --ignore-scripts
+          ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Run 24 isolated live QA scenarios (Smoke 6, E2E 6, Recovery 6, Security 6)
+        run: node tests/qa/linux-qa-stack.mjs run --suite all --report-dir reports/live-qa
+
+      - name: Clean up any interrupted marker-verified QA sessions
+        if: always()
+        run: node tests/qa/linux-qa-stack.mjs cleanup-ci
+
+      - name: Verify machine-readable 24/24 live QA completion gates
+        shell: python3 {0}
+        run: |
+          import json, os
+
+          summary_path = "reports/live-qa/ci-qa-summary.json"
+          if not os.path.isfile(summary_path):
+              raise SystemExit(f"Missing QA summary file: {summary_path}")
+
+          with open(summary_path, encoding="utf-8") as fh:
+              summary = json.load(fh)
+
+          expected_suites = ("smoke", "e2e", "recovery", "security")
+          for s in expected_suites:
+              entry = summary.get("suites", {}).get(s)
+              if not entry or entry.get("status") != "PASS":
+                  raise SystemExit(f"Suite {s} failed or missing: {entry}")
+              if entry.get("passed") != 6 or entry.get("failed") != 0 or entry.get("skipped") != 0:
+                  raise SystemExit(f"Unexpected counts in suite {s}: {entry}")
+              if not os.path.isfile(entry.get("report", "")):
+                  raise SystemExit(f"Missing machine-readable report for {s}: {entry.get('report')}")
+
+          if summary.get("totalPassed") != 24 or summary.get("totalFailed") != 0 or summary.get("totalSkipped") != 0:
+              raise SystemExit(f"Expected 24/24 live checks, got: {summary}")
+          print("Verified 24/24 live QA checks (6 smoke + 6 e2e + 6 recovery + 6 security).")
+
+      - name: Upload bounded QA reports and failure logs (no secrets or data dirs)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-qa-reports
+          path: |
+            reports/live-qa/**
+            tests/e2e/test-results/**
+          if-no-files-found: warn
+          retention-days: 7
+
+  backend-trivy-scan:
+    name: Backend Trivy POM & Executable JAR Vulnerability Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Configure bounded Trivy cache directory
+        run: echo "TRIVY_CACHE_DIR=${RUNNER_TEMP}/trivy-cache" >> "$GITHUB_ENV"
+
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Package all 7 Spring Boot executable JARs
+        run: |
+          sed -i 's/\r$//' backend/mvnw
+          chmod +x backend/mvnw
+          ./backend/mvnw -f backend/pom.xml -B package -DskipTests
+
+      - name: Install pinned Trivy v0.77.0
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.77.0
+          cache: true
+
+      - name: Determine current ISO week for bounded Trivy DB cache key
+        id: week
+        run: echo "key=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached Trivy databases (refreshed via Trivy CLI below)
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: trivy-db-linux-${{ steps.week.outputs.key }}
+          restore-keys: trivy-db-linux-
+
+      - name: Update Trivy vulnerability and Java index databases cleanly
+        run: |
+          mkdir -p "${TRIVY_CACHE_DIR}" reports/trivy
+          trivy --version
+          trivy fs --download-db-only --cache-dir "${TRIVY_CACHE_DIR}"
+          trivy rootfs --download-java-db-only --cache-dir "${TRIVY_CACHE_DIR}"
+
+      - name: Scan backend POMs and all 7 executable Boot JARs (nested BOOT-INF/lib)
+        run: |
+          trivy fs \
+            --cache-dir "${TRIVY_CACHE_DIR}" \
+            --skip-db-update \
+            --skip-java-db-update \
+            --scanners vuln \
+            --list-all-pkgs \
+            --skip-dirs '**/target' \
+            --format json \
+            --output reports/trivy/trivy-pom-scan.json \
+            backend
+
+          for mod in user-service catalog-service inventory-service order-service payment-service notification-service gateway-service; do
+            jar_path="backend/${mod}/target/${mod}-1.0.0.jar"
+            test -f "${jar_path}"
+            trivy rootfs \
+              --cache-dir "${TRIVY_CACHE_DIR}" \
+              --skip-db-update \
+              --skip-java-db-update \
+              --scanners vuln \
+              --list-all-pkgs \
+              --format json \
+              --output "reports/trivy/trivy-${mod}.json" \
+              "${jar_path}"
+          done
+
+      - name: Verify dependency inventory coverage and enforce Critical/High policy
+        shell: python3 {0}
+        run: |
+          import json, os, re, zipfile
+          from datetime import datetime, timedelta, timezone
+
+          def parse_trivy_ts(raw_value, field_name, db_label):
+              if not isinstance(raw_value, str) or not raw_value.strip():
+                  raise SystemExit(f"Missing or invalid {db_label} metadata timestamp '{field_name}': {raw_value!r}")
+              norm = raw_value.strip()
+              if norm.endswith("Z"):
+                  norm = norm[:-1] + "+00:00"
+              norm = re.sub(r"\.(\d{6})\d+([+-]\d{2}:\d{2})$", r".\1\2", norm)
+              try:
+                  dt = datetime.fromisoformat(norm)
+              except ValueError as exc:
+                  raise SystemExit(f"Unparseable {db_label} metadata timestamp '{field_name}={raw_value}': {exc}") from exc
+              if dt.tzinfo is None:
+                  raise SystemExit(f"{db_label} metadata timestamp '{field_name}' must include timezone: {raw_value!r}")
+              return dt.astimezone(timezone.utc)
+
+          cache_dir = os.environ["TRIVY_CACHE_DIR"]
+          now_utc = datetime.now(timezone.utc)
+          db_freshness = {}
+          for label, meta_rel, expected_ver in (("vuln-db", "db/metadata.json", 2), ("java-db", "java-db/metadata.json", 1)):
+              meta_path = os.path.join(cache_dir, meta_rel)
+              if not os.path.isfile(meta_path):
+                  raise SystemExit(f"Missing Trivy {label} metadata at {meta_path}")
+              with open(meta_path, encoding="utf-8") as fh:
+                  meta = json.load(fh)
+              if not isinstance(meta, dict):
+                  raise SystemExit(f"Invalid Trivy {label} metadata JSON root in {meta_path}")
+              if meta.get("Version") != expected_ver:
+                  raise SystemExit(f"Unexpected Trivy {label} Version={meta.get('Version')!r} (expected {expected_ver})")
+              updated_at = parse_trivy_ts(meta.get("UpdatedAt"), "UpdatedAt", label)
+              next_update = parse_trivy_ts(meta.get("NextUpdate"), "NextUpdate", label)
+              downloaded_at = parse_trivy_ts(meta.get("DownloadedAt"), "DownloadedAt", label) if "DownloadedAt" in meta else None
+              if updated_at > next_update:
+                  raise SystemExit(f"Corrupt Trivy {label} window: UpdatedAt ({updated_at}) > NextUpdate ({next_update})")
+              if updated_at > now_utc + timedelta(minutes=5):
+                  raise SystemExit(f"Invalid future Trivy {label} UpdatedAt ({updated_at}) > now ({now_utc})")
+              if now_utc > next_update:
+                  raise SystemExit(f"Stale Trivy {label}: current UTC {now_utc.isoformat()} exceeds NextUpdate {next_update.isoformat()}")
+              db_freshness[label] = {
+                  "version": expected_ver,
+                  "updatedAt": meta["UpdatedAt"],
+                  "nextUpdate": meta["NextUpdate"],
+                  "downloadedAt": meta.get("DownloadedAt"),
+                  "isFresh": True,
+              }
+              print(f"Trivy {label}: Version={expected_ver} UpdatedAt={meta['UpdatedAt']} NextUpdate={meta['NextUpdate']} fresh=True")
+
+          with open("reports/trivy/trivy-pom-scan.json", encoding="utf-8") as fh:
+              pom_data = json.load(fh)
+          pom_results = [r for r in (pom_data.get("Results") or []) if r.get("Type") == "pom"]
+          pom_targets = {str(r.get("Target", "")).replace("\\", "/") for r in pom_results}
+          expected_poms = {
+              "pom.xml",
+              "user-service/pom.xml",
+              "catalog-service/pom.xml",
+              "inventory-service/pom.xml",
+              "order-service/pom.xml",
+              "payment-service/pom.xml",
+              "notification-service/pom.xml",
+              "gateway-service/pom.xml",
+          }
+          missing_poms = sorted(expected_poms - pom_targets)
+          pom_pkgs = sum(len(r.get("Packages") or []) for r in pom_results)
+          pom_vulns = [v for r in pom_results for v in (r.get("Vulnerabilities") or [])]
+          if missing_poms or pom_pkgs < 700:
+              raise SystemExit(f"Incomplete POM inventory coverage: missing={missing_poms}, targets={sorted(pom_targets)}, pkgs={pom_pkgs}")
+
+          modules = [
+              "user-service", "catalog-service", "inventory-service",
+              "order-service", "payment-service", "notification-service", "gateway-service",
+          ]
+          jar_vulns = []
+          jar_pkg_total = 0
+          for mod in modules:
+              jar_path = f"backend/{mod}/target/{mod}-1.0.0.jar"
+              with zipfile.ZipFile(jar_path) as zf:
+                  boot_lib_paths = {n for n in zf.namelist() if n.startswith("BOOT-INF/lib/") and n.endswith(".jar")}
+              scan_path = f"reports/trivy/trivy-{mod}.json"
+              with open(scan_path, encoding="utf-8") as fh:
+                  jdata = json.load(fh)
+              jresults = jdata.get("Results") or []
+              jpkgs = sum(len(r.get("Packages") or []) for r in jresults)
+              prefix = f"{mod}-1.0.0.jar/"
+              scanned_lib_paths = set()
+              for r in jresults:
+                  for p in (r.get("Packages") or []):
+                      fp = p.get("FilePath") or ""
+                      if "BOOT-INF/lib/" in fp:
+                          scanned_lib_paths.add(fp.split(prefix, 1)[-1])
+              missing_libs = sorted(boot_lib_paths - scanned_lib_paths)
+              if len(boot_lib_paths) < 80 or missing_libs:
+                  raise SystemExit(
+                      f"JAR inventory mismatch for {mod}: BOOT-INF/lib={len(boot_lib_paths)}, TrivyPkgs={jpkgs}, Missing={missing_libs[:5]}"
+                  )
+              jar_pkg_total += jpkgs
+              for r in jresults:
+                  jar_vulns.extend(r.get("Vulnerabilities") or [])
+              print(f"{mod}: BOOT-INF/lib={len(boot_lib_paths)}, MatchedLibs={len(scanned_lib_paths)}, TrivyPkgs={jpkgs}, Vulns={sum(len(r.get('Vulnerabilities') or []) for r in jresults)}")
+
+          all_vulns = pom_vulns + jar_vulns
+          counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0}
+          unique_cves = set()
+          for v in all_vulns:
+              sev = v.get("Severity", "UNKNOWN").upper()
+              counts[sev] = counts.get(sev, 0) + 1
+              unique_cves.add(v.get("VulnerabilityID"))
+
+          summary = {
+              "pomTargets": len(pom_results),
+              "pomPackages": pom_pkgs,
+              "jarPackagesTotal": jar_pkg_total,
+              "uniqueCves": len(unique_cves),
+              "occurrences": len(all_vulns),
+              "severityCounts": counts,
+              "dbFreshness": db_freshness,
+              "scopeNote": "trivy fs on POMs covers compile/runtime dependencies; Maven <scope>test</scope> dependencies are out of Trivy POM scope.",
+          }
+          with open("reports/trivy/trivy-summary.json", "w", encoding="utf-8") as fh:
+              json.dump(summary, fh, indent=2)
+          print("Trivy summary:", json.dumps(summary))
+
+          if counts["CRITICAL"] > 0 or counts["HIGH"] > 0:
+              raise SystemExit(f"Failing security gate due to Critical/High vulnerabilities: {counts}")
+
+      - name: Upload Trivy JSON vulnerability reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-trivy-reports
+          path: reports/trivy/*.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  frontend-npm-audit:
+    name: Frontend Lockfile Security Audit (npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend lockfile dependencies cleanly
+        working-directory: frontend
+        run: npm ci --ignore-scripts
+
+      - name: Run npm audit and evaluate severity gate cleanly
+        working-directory: frontend
+        run: |
+          mkdir -p ../reports/npm-audit
+          set +e
+          npm audit --json --audit-level=info > ../reports/npm-audit/frontend-npm-audit.json 2> ../reports/npm-audit/npm-audit.stderr.log
+          export AUDIT_EXIT=$?
+          npm audit --omit=dev --json --audit-level=info > ../reports/npm-audit/frontend-npm-audit-prod.json 2> ../reports/npm-audit/npm-audit-prod.stderr.log
+          export PROD_AUDIT_EXIT=$?
+          set -e
+          echo "AUDIT_EXIT=${AUDIT_EXIT} PROD_AUDIT_EXIT=${PROD_AUDIT_EXIT}"
+
+          python3 - <<'PY'
+          import json, os
+
+          REQUIRED_KEYS = ("info", "low", "moderate", "high", "critical", "total")
+
+          def validate_audit_report(report_path, raw_exit, label):
+              if raw_exit is None:
+                  raise SystemExit(f"[{label}] Missing process exit code.")
+              if not os.path.isfile(report_path) or os.path.getsize(report_path) == 0:
+                  raise SystemExit(f"[{label}] Missing or empty npm audit JSON report at {report_path} (exit={raw_exit}).")
+              try:
+                  with open(report_path, encoding="utf-8") as fh:
+                      data = json.load(fh)
+              except Exception as exc:
+                  raise SystemExit(f"[{label}] Invalid JSON in {report_path} (exit={raw_exit}): {exc}") from exc
+
+              if not isinstance(data, dict) or "error" in data:
+                  raise SystemExit(f"[{label}] npm audit reported execution/registry error (exit={raw_exit}): {data.get('error') if isinstance(data, dict) else data}")
+              if data.get("auditReportVersion") != 2 or not isinstance(data.get("metadata"), dict):
+                  raise SystemExit(f"[{label}] Unsupported or incomplete npm audit report format: version={data.get('auditReportVersion')}")
+
+              vulns = data["metadata"].get("vulnerabilities")
+              if not isinstance(vulns, dict):
+                  raise SystemExit(f"[{label}] Missing metadata.vulnerabilities map.")
+
+              missing = [k for k in REQUIRED_KEYS if k not in vulns]
+              if missing:
+                  raise SystemExit(f"[{label}] Missing required vulnerability fields: {missing}")
+
+              counts = {}
+              for k in REQUIRED_KEYS:
+                  val = vulns[k]
+                  if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+                      raise SystemExit(f"[{label}] Invalid count for '{k}': {val!r}")
+                  counts[k] = val
+
+              sev_sum = sum(counts[k] for k in ("info", "low", "moderate", "high", "critical"))
+              if sev_sum != counts["total"]:
+                  raise SystemExit(f"[{label}] Inconsistent severity total: sum={sev_sum} vs total={counts['total']}")
+
+              if raw_exit not in (0, 1):
+                  raise SystemExit(f"[{label}] Unexpected npm audit exit code {raw_exit} (expected 0 or 1)")
+              if raw_exit == 0 and counts["total"] > 0:
+                  raise SystemExit(f"[{label}] Inconsistent audit result: exit=0 despite total={counts['total']} vulnerabilities")
+              if raw_exit == 1 and counts["total"] == 0:
+                  raise SystemExit(f"[{label}] Unexpected exit=1 despite zero reported vulnerabilities (possible execution/network error)")
+
+              return {
+                  "auditReportVersion": data["auditReportVersion"],
+                  "exitCode": raw_exit,
+                  "vulnerabilities": counts,
+                  "dependencies": data["metadata"].get("dependencies"),
+              }
+
+          full_exit = int(os.environ["AUDIT_EXIT"]) if "AUDIT_EXIT" in os.environ else None
+          prod_exit = int(os.environ["PROD_AUDIT_EXIT"]) if "PROD_AUDIT_EXIT" in os.environ else None
+          full = validate_audit_report("../reports/npm-audit/frontend-npm-audit.json", full_exit, "full")
+          prod = validate_audit_report("../reports/npm-audit/frontend-npm-audit-prod.json", prod_exit, "prod")
+
+          summary = {"full": full, "production": prod}
+          with open("../reports/npm-audit/frontend-npm-audit-summary.json", "w", encoding="utf-8") as out:
+              json.dump(summary, out, indent=2)
+          print("Frontend npm audit:", json.dumps(summary))
+
+          if full["vulnerabilities"]["critical"] > 0 or full["vulnerabilities"]["high"] > 0:
+              raise SystemExit(f"Failing npm audit gate on full Critical/High findings: {full['vulnerabilities']}")
+          if prod["vulnerabilities"]["critical"] > 0 or prod["vulnerabilities"]["high"] > 0:
+              raise SystemExit(f"Failing npm audit gate on production Critical/High findings: {prod['vulnerabilities']}")
+          PY
+
+      - name: Upload frontend npm audit reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-npm-audit-reports
+          path: reports/npm-audit/*
+          if-no-files-found: warn
+          retention-days: 14
