@@ -62,6 +62,7 @@ describe('StorefrontLayout', () => {
     await fixture.whenStable();
     expect(menuBtn.getAttribute('aria-expanded')).toBe('true');
     expect(bagBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector('.brevik-drawer-pane [role="dialog"]')).toBeTruthy();
 
     bagBtn.click();
     await fixture.whenStable();
@@ -69,7 +70,9 @@ describe('StorefrontLayout', () => {
     await fixture.whenStable();
     expect(menuBtn.getAttribute('aria-expanded')).toBe('false');
     expect(bagBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelector('.brevik-drawer-pane [role="dialog"]')).toBeTruthy();
 
     fixture.destroy();
+    expect(document.querySelector('.brevik-drawer-pane')).toBeNull();
   });
 });

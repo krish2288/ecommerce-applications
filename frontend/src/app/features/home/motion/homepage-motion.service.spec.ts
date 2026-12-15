@@ -1,6 +1,6 @@
 import { Component, provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { vi } from 'vitest';
+import { afterEach, vi } from 'vitest';
 import {
   GSAP_PLUGIN_LOADER,
   HomepageMotionService,
@@ -20,6 +20,10 @@ import {
 class MotionHostComponent {}
 
 describe('HomepageMotionService', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   function createFakeGsap() {
     const revertSpy = vi.fn();
     const refreshSpy = vi.fn();
@@ -87,45 +91,60 @@ describe('HomepageMotionService', () => {
 
   it('registers ScrollTrigger, binds matchMedia, and reverts all contexts cleanly on destroy', async () => {
     const mocks = createFakeGsap();
-    Object.defineProperty(window, 'matchMedia', {
-      writable: true,
-      value: vi.fn().mockImplementation((q: string) => ({
+    const originalDescriptor = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((q: string) => ({
         matches: false,
         media: q,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(() => false),
       })),
-    });
-
-    await TestBed.configureTestingModule({
-      imports: [MotionHostComponent],
-      providers: [
-        provideZonelessChangeDetection(),
-        {
-          provide: GSAP_PLUGIN_LOADER,
-          useValue: async () => ({
-            gsap: mocks.fakeGsap,
-            ScrollTrigger: mocks.fakeScrollTrigger,
-          }),
-        },
-      ],
-    }).compileComponents();
-
-    const fixture = TestBed.createComponent(MotionHostComponent);
-    const service = fixture.debugElement.injector.get(HomepageMotionService);
-    await service.init(fixture.nativeElement as HTMLElement);
-
-    expect(mocks.registerPluginSpy).toHaveBeenCalledWith(mocks.fakeScrollTrigger);
-    expect(mocks.mmAddSpy).toHaveBeenCalledWith(
-      '(prefers-reduced-motion: no-preference)',
-      expect.any(Function),
     );
 
-    // Second refresh does not duplicate already-bound cards
-    service.refreshDynamicSections(fixture.nativeElement as HTMLElement);
-    expect(mocks.refreshSpy).toHaveBeenCalled();
+    try {
+      const mql = window.matchMedia('(forced-colors: active)');
+      expect(typeof mql.addListener).toBe('function');
+      expect(typeof mql.removeListener).toBe('function');
 
-    fixture.destroy();
-    expect(mocks.revertSpy).toHaveBeenCalledTimes(1);
+      await TestBed.configureTestingModule({
+        imports: [MotionHostComponent],
+        providers: [
+          provideZonelessChangeDetection(),
+          {
+            provide: GSAP_PLUGIN_LOADER,
+            useValue: async () => ({
+              gsap: mocks.fakeGsap,
+              ScrollTrigger: mocks.fakeScrollTrigger,
+            }),
+          },
+        ],
+      }).compileComponents();
+
+      const fixture = TestBed.createComponent(MotionHostComponent);
+      const service = fixture.debugElement.injector.get(HomepageMotionService);
+      await service.init(fixture.nativeElement as HTMLElement);
+
+      expect(mocks.registerPluginSpy).toHaveBeenCalledWith(mocks.fakeScrollTrigger);
+      expect(mocks.mmAddSpy).toHaveBeenCalledWith(
+        '(prefers-reduced-motion: no-preference)',
+        expect.any(Function),
+      );
+
+      // Second refresh does not duplicate already-bound cards
+      service.refreshDynamicSections(fixture.nativeElement as HTMLElement);
+      expect(mocks.refreshSpy).toHaveBeenCalled();
+
+      fixture.destroy();
+      expect(mocks.revertSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(Object.getOwnPropertyDescriptor(window, 'matchMedia')).toEqual(originalDescriptor);
   });
 });
