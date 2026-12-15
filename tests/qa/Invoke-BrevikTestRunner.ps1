@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('backend-unit', 'backend-mysql', 'frontend-unit', 'frontend-build', 'smoke', 'e2e', 'all')]
+    [ValidateSet('backend-unit', 'backend-mysql', 'frontend-unit', 'frontend-build', 'smoke', 'e2e', 'recovery', 'all')]
     [string]$Mode = 'all',
     [switch]$SkipPackaging,
     [int]$MysqlPort = 3307,
@@ -63,6 +63,7 @@ $runRecord = [ordered]@{
     frontendBuild  = $null
     smoke          = $null
     e2e            = $null
+    recovery       = $null
     cleanupStatus  = 'NOT_NEEDED'
     failureMessage = $null
 }
@@ -101,6 +102,7 @@ $needFrontendUnit = $Mode -in @('frontend-unit', 'all')
 $needFrontendBuild = $Mode -in @('frontend-build', 'all')
 $needSmoke = $Mode -in @('smoke', 'all')
 $needE2e = $Mode -eq 'e2e'
+$needRecovery = $Mode -eq 'recovery'
 
 $overallSw = [System.Diagnostics.Stopwatch]::StartNew()
 $runnerRuntimeDir = Join-Path $repoRoot 'tests\qa\.runtime\runner-active'
@@ -294,65 +296,70 @@ try {
         }
     }
 
-    # 6. Permanent Playwright Cross-Service E2E Suite (-Mode e2e)
-    if ($needE2e) {
+    # 6. Permanent Playwright Cross-Service E2E / Failure-Recovery Suites (-Mode e2e | -Mode recovery)
+    if ($needE2e -or $needRecovery) {
+        $suiteKey = if ($needRecovery) { 'recovery' } else { 'e2e' }
+        $doneStatus = if ($needRecovery) { 'STOPPED_AFTER_RECOVERY' } else { 'STOPPED_AFTER_E2E' }
         $e2eDir = Join-Path $repoRoot 'tests\e2e'
         $pwPkg = Join-Path $e2eDir 'node_modules\@playwright\test\package.json'
         if (-not (Test-Path -LiteralPath $pwPkg)) {
             throw "Missing @playwright/test in '$e2eDir'. Run 'npm.cmd install --ignore-scripts' inside tests\e2e first."
         }
-        $e2eJson = Join-Path $ReportDir 'e2e-results.json'
-        Remove-Item -LiteralPath $e2eJson -Force -ErrorAction SilentlyContinue
-        $runRecord.commands.Add("Start-BrevikQaStack.ps1 (all services) + tests\e2e: npx.cmd playwright test") | Out-Null
+        $pwJson = Join-Path $ReportDir "$suiteKey-results.json"
+        Remove-Item -LiteralPath $pwJson -Force -ErrorAction SilentlyContinue
+        $runRecord.commands.Add("Start-BrevikQaStack.ps1 (all services) + tests\e2e ($suiteKey): npx.cmd playwright test") | Out-Null
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         try {
             & (Join-Path $PSScriptRoot 'Start-BrevikQaStack.ps1') `
                 -MysqlPort $MysqlPort -KafkaPort $KafkaPort -KafkaControllerPort $KafkaControllerPort `
                 -GatewayPort $GatewayPort -SpaPort $SpaPort -RuntimeDir $runnerRuntimeDir -BuildIfMissing
-            if ($LASTEXITCODE -ne 0) { throw "Failed to start QA stack for E2E suite." }
+            if ($LASTEXITCODE -ne 0) { throw "Failed to start QA stack for $suiteKey suite." }
 
             $prevSpa = $env:BREVIK_SPA_PORT
             $prevRt = $env:BREVIK_QA_RUNTIME_DIR
             $prevJson = $env:BREVIK_E2E_JSON
+            $prevSuite = $env:BREVIK_PW_SUITE
             $npxCmd = Join-Path $nodeToolchain.BinDir 'npx.cmd'
-            $e2eBox = @{ exitCode = 1 }
+            $pwBox = @{ exitCode = 1 }
             Push-Location $e2eDir
             try {
                 $env:BREVIK_SPA_PORT = [string]$SpaPort
                 $env:BREVIK_QA_RUNTIME_DIR = $runnerRuntimeDir
-                $env:BREVIK_E2E_JSON = $e2eJson
+                $env:BREVIK_E2E_JSON = $pwJson
+                $env:BREVIK_PW_SUITE = $suiteKey
                 Invoke-WithToolchainEnv -NodeBinDir $nodeToolchain.BinDir -ScriptBlock {
                     & $npxCmd playwright test
-                    $e2eBox.exitCode = $LASTEXITCODE
+                    $pwBox.exitCode = $LASTEXITCODE
                 }
             } finally {
                 $env:BREVIK_SPA_PORT = $prevSpa
                 $env:BREVIK_QA_RUNTIME_DIR = $prevRt
                 $env:BREVIK_E2E_JSON = $prevJson
+                $env:BREVIK_PW_SUITE = $prevSuite
                 Pop-Location
             }
-            $e2eExit = [int]$e2eBox.exitCode
-            if (-not (Test-Path -LiteralPath $e2eJson)) {
-                throw "Playwright JSON report not generated at $e2eJson (exit $e2eExit)"
+            $pwExit = [int]$pwBox.exitCode
+            if (-not (Test-Path -LiteralPath $pwJson)) {
+                throw "Playwright JSON report not generated at $pwJson (exit $pwExit)"
             }
-            $e2eData = Get-Content -LiteralPath $e2eJson -Raw | ConvertFrom-Json
-            $e2eStats = $e2eData.stats
-            $ePassed = [int]$e2eStats.expected
-            $eFailed = [int]$e2eStats.unexpected
-            $eSkipped = [int]$e2eStats.skipped
-            $eFlaky = [int]$e2eStats.flaky
-            $eTotal = $ePassed + $eFailed + $eSkipped + $eFlaky
-            if ($e2eExit -ne 0 -or $eTotal -lt 1 -or $ePassed -lt 1 -or $eFailed -gt 0 -or $eSkipped -gt 0 -or $eFlaky -gt 0) {
-                throw "Playwright E2E gate failed: exit=$e2eExit total=$eTotal passed=$ePassed failed=$eFailed skipped=$eSkipped flaky=$eFlaky"
+            $pwData = Get-Content -LiteralPath $pwJson -Raw | ConvertFrom-Json
+            $pwStats = $pwData.stats
+            $pPassed = [int]$pwStats.expected
+            $pFailed = [int]$pwStats.unexpected
+            $pSkipped = [int]$pwStats.skipped
+            $pFlaky = [int]$pwStats.flaky
+            $pTotal = $pPassed + $pFailed + $pSkipped + $pFlaky
+            if ($pwExit -ne 0 -or $pTotal -lt 1 -or $pPassed -lt 1 -or $pFailed -gt 0 -or $pSkipped -gt 0 -or $pFlaky -gt 0) {
+                throw "Playwright $suiteKey gate failed: exit=$pwExit total=$pTotal passed=$pPassed failed=$pFailed skipped=$pSkipped flaky=$pFlaky"
             }
             $sw.Stop()
-            $runRecord.e2e = [ordered]@{
+            $runRecord[$suiteKey] = [ordered]@{
                 status = 'PASS'; durationSeconds = [math]::Round($sw.Elapsed.TotalSeconds, 2)
-                passed = $ePassed; failed = $eFailed; skipped = $eSkipped; flaky = $eFlaky; total = $eTotal
+                passed = $pPassed; failed = $pFailed; skipped = $pSkipped; flaky = $pFlaky; total = $pTotal
             }
         } finally {
-            Invoke-QaRunnerCleanup -StageLabel 'QA E2E stack' -DoneStatus 'STOPPED_AFTER_E2E' `
-                -PreserveLogs:($null -eq $runRecord.e2e) -StagePassed:($null -ne $runRecord.e2e)
+            Invoke-QaRunnerCleanup -StageLabel "QA $suiteKey stack" -DoneStatus $doneStatus `
+                -PreserveLogs:($null -eq $runRecord[$suiteKey]) -StagePassed:($null -ne $runRecord[$suiteKey])
         }
     }
 
@@ -397,6 +404,10 @@ try {
     if ($runRecord.e2e) {
         $ee = $runRecord.e2e
         $lines.Add("- **Playwright Cross-Service E2E:** $($ee.status) ($($ee.passed)/$($ee.total) scenarios, $($ee.skipped) skipped, $($ee.flaky) flaky, $($ee.durationSeconds)s)") | Out-Null
+    }
+    if ($runRecord.recovery) {
+        $rc = $runRecord.recovery
+        $lines.Add("- **Failure & Recovery Suite:** $($rc.status) ($($rc.passed)/$($rc.total) scenarios, $($rc.skipped) skipped, $($rc.flaky) flaky, $($rc.durationSeconds)s)") | Out-Null
     }
     if ($runRecord.failureMessage) {
         $lines.Add("- **Failure Detail:** $($runRecord.failureMessage)") | Out-Null

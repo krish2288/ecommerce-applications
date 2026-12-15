@@ -47,8 +47,11 @@ export async function waitForCondition(checkFn, { timeoutMs = 20_000, intervalMs
 
 function resolveQaRuntimeDir() {
   const explicit = process.env.BREVIK_QA_RUNTIME_DIR;
-  if (explicit && fs.existsSync(path.join(explicit, 'qa-env.json'))) {
-    return explicit;
+  if (explicit) {
+    if (fs.existsSync(path.join(explicit, 'qa-env.json'))) {
+      return explicit;
+    }
+    throw new Error(`Explicit BREVIK_QA_RUNTIME_DIR '${explicit}' is missing qa-env.json.`);
   }
   for (const name of ['runner-active', 'active']) {
     const candidate = path.join(REPO_ROOT, 'tests', 'qa', '.runtime', name);
@@ -105,6 +108,61 @@ export function queryQaMysqlRows(sql) {
     .split(/\r?\n/)
     .filter(Boolean)
     .map((line) => line.split('\t'));
+}
+
+export function controlQaService(action, target) {
+  const runtimeDir = resolveQaRuntimeDir();
+  const scriptPath = path.join(REPO_ROOT, 'tests', 'qa', 'Invoke-QaServiceControl.ps1');
+  const resultFile = path.join(runtimeDir, 'last-control.txt');
+  fs.rmSync(resultFile, { force: true });
+  execFileSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      scriptPath,
+      '-Action',
+      action,
+      '-Target',
+      target,
+      '-RuntimeDir',
+      runtimeDir,
+      '-ResultFile',
+      resultFile,
+    ],
+    {
+      stdio: 'ignore',
+      timeout: 110_000,
+    },
+  );
+  if (!fs.existsSync(resultFile)) {
+    throw new Error(`Service control did not produce status file for ${action} ${target}`);
+  }
+  return fs.readFileSync(resultFile, 'utf8').replace(/^\uFEFF/, '').trim();
+}
+
+export async function withQaOutage(target, fn) {
+  let stopped = false;
+  let restarted = false;
+  const restart = () => {
+    if (!stopped || restarted) {
+      return '';
+    }
+    const startOut = controlQaService('start', target);
+    restarted = true;
+    return startOut;
+  };
+  try {
+    stopped = true;
+    const stopOut = controlQaService('stop', target);
+    return await fn({ stopOut, restart });
+  } finally {
+    if (stopped && !restarted) {
+      controlQaService('start', target);
+    }
+  }
 }
 
 export async function registerCustomerViaApi(request, label = 'cust') {
@@ -189,7 +247,13 @@ export async function createProductWithStockViaAdminApi(request, adminToken, { n
   return prod;
 }
 
-export async function createAndPayOrderViaApi(request, customerToken, productId, quantity = 1) {
+export async function createReservedOrderViaApi(
+  request,
+  customerToken,
+  productId,
+  quantity = 1,
+  { timeoutMs = 25_000 } = {},
+) {
   const hdrs = { authorization: `Bearer ${customerToken}` };
   const orderKey = uniqueTag('ord');
   const orderRes = await request.post(`${BASE_URL}/api/orders`, {
@@ -204,7 +268,7 @@ export async function createAndPayOrderViaApi(request, customerToken, productId,
   }
   const createdOrder = (await orderRes.json()).data;
 
-  const reservedOrder = await waitForCondition(
+  return waitForCondition(
     async () => {
       const r = await request.get(`${BASE_URL}/api/orders/${createdOrder.id}`, { headers: hdrs });
       if (r.status() !== 200) return null;
@@ -212,8 +276,13 @@ export async function createAndPayOrderViaApi(request, customerToken, productId,
       if (o?.inventoryStatus === 'RESERVED') return o;
       return null;
     },
-    { timeoutMs: 25_000, intervalMs: 400, label: `Order #${createdOrder.id} RESERVED` },
+    { timeoutMs, intervalMs: 400, label: `Order #${createdOrder.id} RESERVED` },
   );
+}
+
+export async function createAndPayOrderViaApi(request, customerToken, productId, quantity = 1) {
+  const hdrs = { authorization: `Bearer ${customerToken}` };
+  const reservedOrder = await createReservedOrderViaApi(request, customerToken, productId, quantity);
 
   const payKey = uniqueTag('pay');
   const payRes = await request.post(`${BASE_URL}/api/payments`, {

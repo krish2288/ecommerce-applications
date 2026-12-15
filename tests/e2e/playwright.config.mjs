@@ -35,14 +35,23 @@ function resolveBrowserExecutable() {
 }
 
 const spaPort = process.env.BREVIK_SPA_PORT || '4200';
+const isRecoverySuite = process.env.BREVIK_PW_SUITE === 'recovery';
 const jsonOut =
   process.env.BREVIK_E2E_JSON ||
-  path.resolve(import.meta.dirname, '..', 'qa', '.runtime', 'reports', 'e2e-results.json');
+  path.resolve(
+    import.meta.dirname,
+    '..',
+    'qa',
+    '.runtime',
+    'reports',
+    isRecoverySuite ? 'recovery-results.json' : 'e2e-results.json',
+  );
 
 export default defineConfig({
-  testDir: import.meta.dirname,
+  testDir: isRecoverySuite ? path.join(import.meta.dirname, 'recovery') : import.meta.dirname,
   testMatch: /.*\.spec\.mjs$/,
-  timeout: 75_000,
+  testIgnore: isRecoverySuite ? [] : ['**/recovery/**'],
+  timeout: isRecoverySuite ? 210_000 : 75_000,
   expect: {
     timeout: 15_000,
   },

@@ -214,8 +214,80 @@ function Register-TrackedProcess {
         commandMatch      = $CommandMatch
         port              = $Port
     }
-    $Registry.Add($entry) | Out-Null
+    $idx = -1
+    for ($i = 0; $i -lt $Registry.Count; $i++) {
+        if ([string]$Registry[$i].name -eq $Name) { $idx = $i; break }
+    }
+    if ($idx -ge 0) {
+        $Registry[$idx] = $entry
+    } else {
+        $Registry.Add($entry) | Out-Null
+    }
     $Registry | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $RegistryPath -Encoding UTF8
+}
+
+function Get-BrevikQaServiceDefs {
+    param([int]$GatewayPort = 8080)
+    return @{
+        user         = @{ port = 8081; tier = 1; heap = '112m'; jar = 'backend\user-service\target\user-service-1.0.0.jar'; schema = 'ecommerce_user_qa' }
+        catalog      = @{ port = 8082; tier = 1; heap = '128m'; jar = 'backend\catalog-service\target\catalog-service-1.0.0.jar'; schema = 'ecommerce_catalog_qa' }
+        inventory    = @{ port = 8083; tier = 1; heap = '144m'; jar = 'backend\inventory-service\target\inventory-service-1.0.0.jar'; schema = 'ecommerce_inventory_qa'; needsKafka = $true }
+        notification = @{ port = 8086; tier = 1; heap = '128m'; jar = 'backend\notification-service\target\notification-service-1.0.0.jar'; schema = 'ecommerce_notification_qa'; needsKafka = $true }
+        order        = @{ port = 8084; tier = 2; heap = '144m'; jar = 'backend\order-service\target\order-service-1.0.0.jar'; schema = 'ecommerce_order_qa'; needsKafka = $true }
+        payment      = @{ port = 8085; tier = 2; heap = '144m'; jar = 'backend\payment-service\target\payment-service-1.0.0.jar'; schema = 'ecommerce_payment_qa'; needsKafka = $true }
+        gateway      = @{ port = $GatewayPort; tier = 3; heap = '112m'; jar = 'backend\gateway-service\target\gateway-service-1.0.0.jar'; schema = $null }
+    }
+}
+
+function Get-BrevikQaServiceEnv {
+    param(
+        [Parameter(Mandatory)][hashtable]$ServiceDefs,
+        [Parameter(Mandatory)][int]$MysqlPort,
+        [Parameter(Mandatory)][string]$DbUser,
+        [Parameter(Mandatory)][string]$DbPass,
+        [Parameter(Mandatory)][string]$JwtSecret,
+        [Parameter(Mandatory)][string]$InternalSecret,
+        [Parameter(Mandatory)][int]$KafkaPort,
+        [Parameter(Mandatory)][int]$GatewayPort,
+        [Parameter(Mandatory)][int]$SpaPort,
+        [bool]$NeedKafka = $true
+    )
+    return @{
+        MYSQL_HOST                           = '127.0.0.1'
+        MYSQL_PORT                           = [string]$MysqlPort
+        MYSQL_APP_USER                       = $DbUser
+        MYSQL_APP_PASSWORD                   = $DbPass
+        MYSQL_USER_DB                        = 'ecommerce_user_qa'
+        MYSQL_CATALOG_DB                     = 'ecommerce_catalog_qa'
+        MYSQL_INVENTORY_DB                   = 'ecommerce_inventory_qa'
+        MYSQL_ORDER_DB                       = 'ecommerce_order_qa'
+        MYSQL_PAYMENT_DB                     = 'ecommerce_payment_qa'
+        MYSQL_NOTIFICATION_DB                = 'ecommerce_notification_qa'
+        JWT_SECRET                           = $JwtSecret
+        INTERNAL_SERVICE_SECRET              = $InternalSecret
+        KAFKA_BOOTSTRAP_SERVERS              = "127.0.0.1:$KafkaPort"
+        OUTBOX_RETRY_DELAY_MS                = '1500'
+        OUTBOX_SCHEDULING_ENABLED            = if ($NeedKafka) { 'true' } else { 'false' }
+        PAYMENT_SIMULATED_GATEWAY_ENABLED    = 'true'
+        PAYMENT_SIMULATED_DEFAULT_OUTCOME    = 'SUCCEEDED'
+        NOTIFICATION_SIMULATED_ENABLED       = 'true'
+        NOTIFICATION_SIMULATED_DEFAULT_OUTCOME = 'SENT'
+        USER_SERVICE_URL                     = "http://127.0.0.1:$($ServiceDefs.user.port)"
+        CATALOG_SERVICE_URL                  = "http://127.0.0.1:$($ServiceDefs.catalog.port)"
+        INVENTORY_SERVICE_URL                = "http://127.0.0.1:$($ServiceDefs.inventory.port)"
+        ORDER_SERVICE_URL                    = "http://127.0.0.1:$($ServiceDefs.order.port)"
+        PAYMENT_SERVICE_URL                  = "http://127.0.0.1:$($ServiceDefs.payment.port)"
+        NOTIFICATION_SERVICE_URL             = "http://127.0.0.1:$($ServiceDefs.notification.port)"
+        USER_SERVICE_PORT                    = [string]$ServiceDefs.user.port
+        CATALOG_SERVICE_PORT                 = [string]$ServiceDefs.catalog.port
+        INVENTORY_SERVICE_PORT               = [string]$ServiceDefs.inventory.port
+        ORDER_SERVICE_PORT                   = [string]$ServiceDefs.order.port
+        PAYMENT_SERVICE_PORT                 = [string]$ServiceDefs.payment.port
+        NOTIFICATION_SERVICE_PORT            = [string]$ServiceDefs.notification.port
+        GATEWAY_SERVICE_PORT                 = [string]$GatewayPort
+        CORS_ALLOWED_ORIGINS                 = "http://localhost:$SpaPort,http://127.0.0.1:$SpaPort"
+        GATEWAY_DOCS_PUBLIC                  = 'false'
+    }
 }
 
 function Invoke-MysqlTool {

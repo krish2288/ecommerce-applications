@@ -34,7 +34,8 @@ Execute selectable verification modes via one entry point (`tests\qa\Invoke-Brev
 - `frontend-build`: Angular production `ng build`
 - `smoke`: Full isolated stack startup -> API & RBAC smoke checks (`tests/qa/smoke-check.mjs`) -> safe shutdown
 - `e2e`: Full isolated stack startup -> Playwright cross-service browser suite (`tests/e2e/*.spec.mjs`, 6 scenarios) -> safe shutdown (requires one-time `npm.cmd install --ignore-scripts` inside `tests/e2e`, plus local Chrome/Edge, `%LOCALAPPDATA%\ms-playwright` Chromium, or `npx.cmd playwright install chromium` on fresh headless hosts)
-- `all`: Complete end-to-end execution of `backend-unit`, `backend-mysql`, `frontend-unit`, `frontend-build`, and `smoke` (`671` automated tests + build + `6` smoke checks; excludes browser `e2e` unless run via `-Mode e2e`)
+- `recovery`: Full isolated stack startup -> Playwright & API failure-injection / recovery suite (`tests/e2e/recovery/*.spec.mjs`, using `tests/qa/Invoke-QaServiceControl.ps1`) -> safe shutdown (never alters host `3306`; restores stopped QA processes safely via session-tracked PIDs)
+- `all`: Complete end-to-end execution of `backend-unit`, `backend-mysql`, `frontend-unit`, `frontend-build`, and `smoke` (`671` automated tests + build + `6` smoke checks; excludes browser `e2e` and `recovery` unless invoked via `-Mode e2e` or `-Mode recovery`)
 
 Examples:
 ```powershell
@@ -42,6 +43,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\qa\Invoke-BrevikTest
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\qa\Invoke-BrevikTestRunner.ps1 -Mode backend-mysql
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\qa\Invoke-BrevikTestRunner.ps1 -Mode smoke
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\qa\Invoke-BrevikTestRunner.ps1 -Mode e2e
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\qa\Invoke-BrevikTestRunner.ps1 -Mode recovery
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\qa\Invoke-BrevikTestRunner.ps1 -Mode all
 ```
 

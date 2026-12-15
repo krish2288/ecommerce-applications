@@ -26,15 +26,7 @@ if (Test-Path -LiteralPath $RuntimeDir) {
     throw "ACTIVE_SESSION_EXISTS: '$RuntimeDir' already exists. Run tests\qa\Stop-BrevikQaStack.ps1 first."
 }
 
-$serviceDefs = @{
-    user         = @{ port = 8081; tier = 1; heap = '112m'; jar = 'backend\user-service\target\user-service-1.0.0.jar'; schema = 'ecommerce_user_qa' }
-    catalog      = @{ port = 8082; tier = 1; heap = '128m'; jar = 'backend\catalog-service\target\catalog-service-1.0.0.jar'; schema = 'ecommerce_catalog_qa' }
-    inventory    = @{ port = 8083; tier = 1; heap = '144m'; jar = 'backend\inventory-service\target\inventory-service-1.0.0.jar'; schema = 'ecommerce_inventory_qa'; needsKafka = $true }
-    notification = @{ port = 8086; tier = 1; heap = '128m'; jar = 'backend\notification-service\target\notification-service-1.0.0.jar'; schema = 'ecommerce_notification_qa'; needsKafka = $true }
-    order        = @{ port = 8084; tier = 2; heap = '144m'; jar = 'backend\order-service\target\order-service-1.0.0.jar'; schema = 'ecommerce_order_qa'; needsKafka = $true }
-    payment      = @{ port = 8085; tier = 2; heap = '144m'; jar = 'backend\payment-service\target\payment-service-1.0.0.jar'; schema = 'ecommerce_payment_qa'; needsKafka = $true }
-    gateway      = @{ port = $GatewayPort; tier = 3; heap = '112m'; jar = 'backend\gateway-service\target\gateway-service-1.0.0.jar'; schema = $null }
-}
+$serviceDefs = Get-BrevikQaServiceDefs -GatewayPort $GatewayPort
 
 $selected = if ($DbOnly) { @() } else {
     $norm = $Services | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ } | Select-Object -Unique
@@ -259,42 +251,9 @@ log4j.appender.stdout.layout.ConversionPattern=[%d] %p %m%n
     }
 
     # 6. Start selected Spring Boot services in dependency tiers
-    $baseServiceEnv = @{
-        MYSQL_HOST                         = '127.0.0.1'
-        MYSQL_PORT                         = [string]$MysqlPort
-        MYSQL_APP_USER                     = $dbUser
-        MYSQL_APP_PASSWORD                 = $dbPass
-        MYSQL_USER_DB                      = 'ecommerce_user_qa'
-        MYSQL_CATALOG_DB                   = 'ecommerce_catalog_qa'
-        MYSQL_INVENTORY_DB                 = 'ecommerce_inventory_qa'
-        MYSQL_ORDER_DB                     = 'ecommerce_order_qa'
-        MYSQL_PAYMENT_DB                   = 'ecommerce_payment_qa'
-        MYSQL_NOTIFICATION_DB              = 'ecommerce_notification_qa'
-        JWT_SECRET                         = $jwtSecret
-        INTERNAL_SERVICE_SECRET            = $internalSecret
-        KAFKA_BOOTSTRAP_SERVERS            = "127.0.0.1:$KafkaPort"
-        OUTBOX_RETRY_DELAY_MS              = '1500'
-        OUTBOX_SCHEDULING_ENABLED          = if ($needKafka) { 'true' } else { 'false' }
-        PAYMENT_SIMULATED_GATEWAY_ENABLED  = 'true'
-        PAYMENT_SIMULATED_DEFAULT_OUTCOME  = 'SUCCEEDED'
-        NOTIFICATION_SIMULATED_ENABLED     = 'true'
-        NOTIFICATION_SIMULATED_DEFAULT_OUTCOME = 'SENT'
-        USER_SERVICE_URL                   = "http://127.0.0.1:$($serviceDefs.user.port)"
-        CATALOG_SERVICE_URL                = "http://127.0.0.1:$($serviceDefs.catalog.port)"
-        INVENTORY_SERVICE_URL              = "http://127.0.0.1:$($serviceDefs.inventory.port)"
-        ORDER_SERVICE_URL                  = "http://127.0.0.1:$($serviceDefs.order.port)"
-        PAYMENT_SERVICE_URL                = "http://127.0.0.1:$($serviceDefs.payment.port)"
-        NOTIFICATION_SERVICE_URL           = "http://127.0.0.1:$($serviceDefs.notification.port)"
-        USER_SERVICE_PORT                  = [string]$serviceDefs.user.port
-        CATALOG_SERVICE_PORT               = [string]$serviceDefs.catalog.port
-        INVENTORY_SERVICE_PORT             = [string]$serviceDefs.inventory.port
-        ORDER_SERVICE_PORT                 = [string]$serviceDefs.order.port
-        PAYMENT_SERVICE_PORT               = [string]$serviceDefs.payment.port
-        NOTIFICATION_SERVICE_PORT          = [string]$serviceDefs.notification.port
-        GATEWAY_SERVICE_PORT               = [string]$GatewayPort
-        CORS_ALLOWED_ORIGINS               = "http://localhost:$SpaPort,http://127.0.0.1:$SpaPort"
-        GATEWAY_DOCS_PUBLIC                = 'false'
-    }
+    $baseServiceEnv = Get-BrevikQaServiceEnv -ServiceDefs $serviceDefs -MysqlPort $MysqlPort `
+        -DbUser $dbUser -DbPass $dbPass -JwtSecret $jwtSecret -InternalSecret $internalSecret `
+        -KafkaPort $KafkaPort -GatewayPort $GatewayPort -SpaPort $SpaPort -NeedKafka $needKafka
 
     $savedEnv = @{}
     foreach ($k in $baseServiceEnv.Keys) {
