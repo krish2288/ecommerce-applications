@@ -35,7 +35,9 @@ function resolveBrowserExecutable() {
 }
 
 const spaPort = process.env.BREVIK_SPA_PORT || '4200';
-const isRecoverySuite = process.env.BREVIK_PW_SUITE === 'recovery';
+const suite = process.env.BREVIK_PW_SUITE || 'e2e';
+const isRecoverySuite = suite === 'recovery';
+const isSecuritySuite = suite === 'security';
 const jsonOut =
   process.env.BREVIK_E2E_JSON ||
   path.resolve(
@@ -44,14 +46,22 @@ const jsonOut =
     'qa',
     '.runtime',
     'reports',
-    isRecoverySuite ? 'recovery-results.json' : 'e2e-results.json',
+    isRecoverySuite
+      ? 'recovery-results.json'
+      : isSecuritySuite
+        ? 'security-results.json'
+        : 'e2e-results.json',
   );
 
 export default defineConfig({
-  testDir: isRecoverySuite ? path.join(import.meta.dirname, 'recovery') : import.meta.dirname,
+  testDir: isRecoverySuite
+    ? path.join(import.meta.dirname, 'recovery')
+    : isSecuritySuite
+      ? path.join(import.meta.dirname, 'security')
+      : import.meta.dirname,
   testMatch: /.*\.spec\.mjs$/,
-  testIgnore: isRecoverySuite ? [] : ['**/recovery/**'],
-  timeout: isRecoverySuite ? 210_000 : 75_000,
+  testIgnore: isRecoverySuite || isSecuritySuite ? [] : ['**/recovery/**', '**/security/**'],
+  timeout: isRecoverySuite ? 210_000 : isSecuritySuite ? 150_000 : 75_000,
   expect: {
     timeout: 15_000,
   },

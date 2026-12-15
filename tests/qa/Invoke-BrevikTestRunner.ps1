@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('backend-unit', 'backend-mysql', 'frontend-unit', 'frontend-build', 'smoke', 'e2e', 'recovery', 'all')]
+    [ValidateSet('backend-unit', 'backend-mysql', 'frontend-unit', 'frontend-build', 'smoke', 'e2e', 'recovery', 'security', 'all')]
     [string]$Mode = 'all',
     [switch]$SkipPackaging,
     [int]$MysqlPort = 3307,
@@ -64,6 +64,7 @@ $runRecord = [ordered]@{
     smoke          = $null
     e2e            = $null
     recovery       = $null
+    security       = $null
     cleanupStatus  = 'NOT_NEEDED'
     failureMessage = $null
 }
@@ -103,6 +104,7 @@ $needFrontendBuild = $Mode -in @('frontend-build', 'all')
 $needSmoke = $Mode -in @('smoke', 'all')
 $needE2e = $Mode -eq 'e2e'
 $needRecovery = $Mode -eq 'recovery'
+$needSecurity = $Mode -eq 'security'
 
 $overallSw = [System.Diagnostics.Stopwatch]::StartNew()
 $runnerRuntimeDir = Join-Path $repoRoot 'tests\qa\.runtime\runner-active'
@@ -296,10 +298,10 @@ try {
         }
     }
 
-    # 6. Permanent Playwright Cross-Service E2E / Failure-Recovery Suites (-Mode e2e | -Mode recovery)
-    if ($needE2e -or $needRecovery) {
-        $suiteKey = if ($needRecovery) { 'recovery' } else { 'e2e' }
-        $doneStatus = if ($needRecovery) { 'STOPPED_AFTER_RECOVERY' } else { 'STOPPED_AFTER_E2E' }
+    # 6. Permanent Playwright Cross-Service Suites (-Mode e2e | -Mode recovery | -Mode security)
+    if ($needE2e -or $needRecovery -or $needSecurity) {
+        $suiteKey = if ($needRecovery) { 'recovery' } elseif ($needSecurity) { 'security' } else { 'e2e' }
+        $doneStatus = if ($needRecovery) { 'STOPPED_AFTER_RECOVERY' } elseif ($needSecurity) { 'STOPPED_AFTER_SECURITY' } else { 'STOPPED_AFTER_E2E' }
         $e2eDir = Join-Path $repoRoot 'tests\e2e'
         $pwPkg = Join-Path $e2eDir 'node_modules\@playwright\test\package.json'
         if (-not (Test-Path -LiteralPath $pwPkg)) {
@@ -408,6 +410,10 @@ try {
     if ($runRecord.recovery) {
         $rc = $runRecord.recovery
         $lines.Add("- **Failure & Recovery Suite:** $($rc.status) ($($rc.passed)/$($rc.total) scenarios, $($rc.skipped) skipped, $($rc.flaky) flaky, $($rc.durationSeconds)s)") | Out-Null
+    }
+    if ($runRecord.security) {
+        $sc = $runRecord.security
+        $lines.Add("- **Security & Financial Safety Suite:** $($sc.status) ($($sc.passed)/$($sc.total) scenarios, $($sc.skipped) skipped, $($sc.flaky) flaky, $($sc.durationSeconds)s)") | Out-Null
     }
     if ($runRecord.failureMessage) {
         $lines.Add("- **Failure Detail:** $($runRecord.failureMessage)") | Out-Null

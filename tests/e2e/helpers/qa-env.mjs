@@ -84,10 +84,14 @@ function resolveMysqlExe() {
   return 'mysql.exe';
 }
 
-export function queryQaMysqlRows(sql) {
+export function loadQaEnv() {
   const runtimeDir = resolveQaRuntimeDir();
   const rawJson = fs.readFileSync(path.join(runtimeDir, 'qa-env.json'), 'utf8').replace(/^\uFEFF/, '');
-  const envCfg = JSON.parse(rawJson);
+  return JSON.parse(rawJson);
+}
+
+export function queryQaMysqlRows(sql) {
+  const envCfg = loadQaEnv();
   const port = Number(envCfg.mysqlPort);
   if (!Number.isSafeInteger(port) || port <= 0 || port === 3306) {
     throw new Error(`Refusing MySQL query against non-isolated port: ${envCfg.mysqlPort}`);
@@ -310,4 +314,44 @@ export async function createAndPayOrderViaApi(request, customerToken, productId,
   );
 
   return { order: settledOrder, payment };
+}
+
+function toBase64Url(input) {
+  return Buffer.from(input).toString('base64url');
+}
+
+export function mintSignedJwt({
+  subject,
+  email,
+  role,
+  expiresInSeconds = 300,
+  secretOverrideB64 = null,
+}) {
+  const secretB64 = secretOverrideB64 || loadQaEnv().jwtSecret;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = toBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const claims = {
+    ...(subject !== undefined ? { sub: String(subject) } : {}),
+    ...(email !== undefined ? { email } : {}),
+    ...(role !== undefined ? { role } : {}),
+    iat: nowSec,
+    exp: nowSec + expiresInSeconds,
+  };
+  const payload = toBase64Url(JSON.stringify(claims));
+  const unsigned = `${header}.${payload}`;
+  const signature = crypto
+    .createHmac('sha256', Buffer.from(String(secretB64).trim(), 'base64'))
+    .update(unsigned)
+    .digest('base64url');
+  return `${unsigned}.${signature}`;
+}
+
+export function tamperJwtPayload(token, patchClaims) {
+  const parts = String(token).split('.');
+  if (parts.length !== 3) {
+    throw new Error('Expected a 3-part compact JWT');
+  }
+  const existing = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  const updated = toBase64Url(JSON.stringify({ ...existing, ...patchClaims }));
+  return `${parts[0]}.${updated}.${parts[2]}`;
 }
