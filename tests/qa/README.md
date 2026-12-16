@@ -1,4 +1,4 @@
-# BREVIK Reusable Isolated QA Infrastructure & Test Runner
+# Reusable Isolated QA Infrastructure & Test Runner
 
 Maintains an isolated native QA environment on Windows without Docker, without touching development MySQL (`3306`), and with strict session-scoped PID and directory lifecycle guards.
 
@@ -7,14 +7,14 @@ Maintains an isolated native QA environment on Windows without Docker, without t
 - **Java 17+** (`BREVIK_JAVA_EXE` override supported; auto-discovers `JAVA_HOME`, `D:\dev-tools\java`, `C:\Program Files\Java`)
 - **Node.js v22.22+ / v24 LTS** with `npm.cmd` (`BREVIK_NODE_EXE` override supported; auto-discovers `D:\dev-tools\node`, `C:\Program Files\nodejs`)
 - **MySQL 8.0 Server binaries** (`mysqld.exe`, `mysql.exe`, `mysqladmin.exe` — `BREVIK_MYSQL_BIN` override supported)
-- **Maven Wrapper** (`backend\mvnw.cmd`, resolves Apache Kafka `3.6.2` KRaft classpath automatically from `order-service` test dependencies on first run)
+- **Maven Wrapper** (`backend\mvnw.cmd`, resolves Apache Kafka `4.2.2` KRaft classpath automatically from `order-service` test dependencies on first run)
 
 ## 2. Isolated Topology & Port Mapping
 - **Angular SPA Proxy (`tests/qa/spa-proxy.mjs`):** `127.0.0.1:4200` (proxies `/api/**` to Gateway `8080`)
 - **Gateway Service:** `8080` (`CORS` restricted to `4200`, `GATEWAY_DOCS_PUBLIC=false` by default)
 - **User / Catalog / Inventory / Order / Payment / Notification Services:** `8081`–`8086` (`-Xms32m`, `-Xmx112m..144m`, `-XX:+UseSerialGC` tuned for 8 GB hosts)
 - **Native MySQL 8 QA Instance:** `127.0.0.1:3307` (`ecommerce_*_qa` schemas, ephemeral random password via `MYSQL_PWD`)
-- **Native Kafka 3.6.2 KRaft:** broker `19092`, controller `19093` (started only when Kafka-enabled services run and `-SkipKafka` is not set)
+- **Native Kafka 4.2.2 KRaft:** broker `19092`, controller `19093` (started only when Kafka-enabled services run and `-SkipKafka` is not set)
 
 ## 3. Starting the QA Stack
 Start the full isolated stack (automatically builds missing JARs/dist if `-BuildIfMissing` is supplied):

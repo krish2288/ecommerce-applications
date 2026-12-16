@@ -1,4 +1,4 @@
-name: BREVIK Live QA & Security Scans
+name: QA & Security Checks
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   live-qa:
-    name: Live Isolated QA Stack (24 Smoke, E2E, Recovery & Security)
+    name: Live Integration Tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -47,11 +47,17 @@ jobs:
           docker --version
           docker pull mysql:8.0
 
-      - name: Build 7 Spring Boot executable JARs (skip redundant unit run covered by ci.yml)
+      - name: Package backend services and prepare Kafka classpath
         run: |
+          mkdir -p reports/live-qa
           sed -i 's/\r$//' backend/mvnw
           chmod +x backend/mvnw
           ./backend/mvnw -f backend/pom.xml -B package -DskipTests
+          ./backend/mvnw -f backend/pom.xml -B -pl order-service \
+            org.apache.maven.plugins:maven-dependency-plugin:3.10.0:build-classpath \
+            "-Dmdep.outputFile=${{ github.workspace }}/reports/live-qa/kafka-classpath.txt" \
+            -DincludeScope=test
+          test -s "${{ github.workspace }}/reports/live-qa/kafka-classpath.txt"
 
       - name: Install frontend dependencies cleanly and build production SPA bundle
         working-directory: frontend
@@ -66,8 +72,14 @@ jobs:
           npm ci --ignore-scripts
           ./node_modules/.bin/playwright install --with-deps chromium
 
-      - name: Run 24 isolated live QA scenarios (Smoke 6, E2E 6, Recovery 6, Security 6)
-        run: node tests/qa/linux-qa-stack.mjs run --suite all --report-dir reports/live-qa
+      - name: Run QA orchestration and security gate tests
+        run: node --test tests/qa/linux-qa-stack.test.mjs
+
+      - name: Run 24 isolated live integration checks
+        env:
+          BREVIK_KAFKA_CP_FILE: ${{ github.workspace }}/reports/live-qa/kafka-classpath.txt
+          BREVIK_REQUIRE_PREPARED_KAFKA_CP: '1'
+        run: node tests/qa/linux-qa-stack.mjs run --suite all --report-dir reports/live-qa --kafka-cp-file "${{ github.workspace }}/reports/live-qa/kafka-classpath.txt"
 
       - name: Clean up any interrupted marker-verified QA sessions
         if: always()
@@ -111,7 +123,7 @@ jobs:
           retention-days: 7
 
   backend-trivy-scan:
-    name: Backend Trivy POM & Executable JAR Vulnerability Scan
+    name: Backend Dependency Security Scan
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -324,7 +336,7 @@ jobs:
           retention-days: 14
 
   frontend-npm-audit:
-    name: Frontend Lockfile Security Audit (npm audit)
+    name: Frontend Dependency Security Scan
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

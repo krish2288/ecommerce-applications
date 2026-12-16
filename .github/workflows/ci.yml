@@ -1,4 +1,4 @@
-name: BREVIK CI
+name: Continuous Integration
 
 on:
   push:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   backend-build:
-    name: Backend Build & Standard Tests (Java 17)
+    name: Backend Build & Tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -100,7 +100,7 @@ jobs:
               raise SystemExit(f"Expected >= 170 standard tests, observed {total_tests}")
 
   backend-mysql-concurrency:
-    name: Real MySQL 8.0 Concurrency Tests (41)
+    name: Database Concurrency Tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -222,7 +222,7 @@ jobs:
               raise SystemExit(f"Expected >= 41 MySQL concurrency tests, observed {total}")
 
   frontend:
-    name: Frontend Vitest & Angular Build (Node 24)
+    name: Frontend Build & Tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
