@@ -86,30 +86,7 @@ jobs:
         run: node tests/qa/linux-qa-stack.mjs cleanup-ci
 
       - name: Verify machine-readable 24/24 live QA completion gates
-        shell: python3 {0}
-        run: |
-          import json, os
-
-          summary_path = "reports/live-qa/ci-qa-summary.json"
-          if not os.path.isfile(summary_path):
-              raise SystemExit(f"Missing QA summary file: {summary_path}")
-
-          with open(summary_path, encoding="utf-8") as fh:
-              summary = json.load(fh)
-
-          expected_suites = ("smoke", "e2e", "recovery", "security")
-          for s in expected_suites:
-              entry = summary.get("suites", {}).get(s)
-              if not entry or entry.get("status") != "PASS":
-                  raise SystemExit(f"Suite {s} failed or missing: {entry}")
-              if entry.get("passed") != 6 or entry.get("failed") != 0 or entry.get("skipped") != 0:
-                  raise SystemExit(f"Unexpected counts in suite {s}: {entry}")
-              if not os.path.isfile(entry.get("report", "")):
-                  raise SystemExit(f"Missing machine-readable report for {s}: {entry.get('report')}")
-
-          if summary.get("totalPassed") != 24 or summary.get("totalFailed") != 0 or summary.get("totalSkipped") != 0:
-              raise SystemExit(f"Expected 24/24 live checks, got: {summary}")
-          print("Verified 24/24 live QA checks (6 smoke + 6 e2e + 6 recovery + 6 security).")
+        run: python3 tests/qa/validate-qa-summary.py reports/live-qa/ci-qa-summary.json
 
       - name: Upload bounded QA reports and failure logs (no secrets or data dirs)
         if: always()

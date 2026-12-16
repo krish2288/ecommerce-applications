@@ -1,24 +1,42 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, test } from 'node:test';
+import util from 'node:util';
+import {
+  canVerifyStoppedSessionTarget,
+  controlQaService,
+  inspectRecoveryTargetState,
+  parseControlResult,
+  withQaOutage,
+} from '../e2e/helpers/qa-env.mjs';
 import {
   acquireControlLock,
+  assertSafePathWithinDir,
+  buildQaSummary,
   evaluateConsolidatedTeardown,
   evaluateDockerOwnership,
   evaluateOwnedProcessIdentity,
+  inspectLinuxProcessState,
+  isProcessAlive,
   parseProcNetTcpListeners,
+  parseProcStat,
   resolveExpectedKafkaVersion,
   resolveKafkaClasspath,
   SAFE_STOP_STATUSES,
   sanitizeDiagnosticText,
+  sanitizeErrorObject,
   spawnTrackedProcess,
   stopStackUnlocked,
+  stopTrackedEntry,
+  summarizePlaywrightReport,
+  validateAttemptId,
   validateKafkaClasspath,
+  validateRuntimeSession,
   WHOLE_STACK_STOP_STATUSES,
   withRuntimeLock,
 } from './linux-qa-stack.mjs';
@@ -697,6 +715,913 @@ describe('Linux kernel flock & multiprocess integration tests', () => {
         ),
         /CONTROL_LOCK_LOST/,
       );
+    });
+  });
+});
+
+function makeSyntheticStat(pid, comm, state, ppid, startTimeTicks) {
+  // POSIX /proc/[pid]/stat has 20 space-separated fields from state(3) through starttime(22)
+  const middle = Array(17).fill('0').join(' ');
+  return `${pid} (${comm}) ${state} ${ppid} ${middle} ${startTimeTicks} 0`;
+}
+
+describe('Phase 11.2 Step 2.3 — Linux Zombie Lifecycle, Control Diagnostics & Accurate Suite Accounting', () => {
+  const skipNonLinux = process.platform !== 'linux' ? 'Requires Linux /proc & signal lifecycle' : false;
+  test('parseProcStat & inspectLinuxProcessState distinguish zombie/dead tasks from running processes', () => {
+    const zombieStat = makeSyntheticStat(4242, 'java (kafka worker)', 'Z', 1000, '987654');
+    const parsed = parseProcStat(zombieStat);
+    assert.deepEqual(parsed, {
+      state: 'Z',
+      ppid: 1000,
+      startTimeTicks: '987654',
+      isTerminatedState: true,
+    });
+
+    const zombieInfo = inspectLinuxProcessState(4242, {
+      readStat: () => zombieStat,
+      signalAlive: () => true,
+    });
+    assert.equal(zombieInfo.exists, true);
+    assert.equal(zombieInfo.isZombie, true);
+    assert.equal(zombieInfo.isTerminated, true);
+    assert.equal(zombieInfo.alive, false);
+    assert.equal(isProcessAlive(4242, { readStat: () => zombieStat, signalAlive: () => true }), false);
+
+    const runningStat = makeSyntheticStat(4243, 'java', 'S', 1000, '987655');
+    const runningInfo = inspectLinuxProcessState(4243, {
+      readStat: () => runningStat,
+      signalAlive: () => true,
+    });
+    assert.equal(runningInfo.isZombie, false);
+    assert.equal(runningInfo.isTerminated, false);
+    assert.equal(runningInfo.alive, true);
+    assert.equal(isProcessAlive(4243, { readStat: () => runningStat }), true);
+
+    const deadInfo = inspectLinuxProcessState(4244, {
+      readStat: () => null,
+      signalAlive: () => {
+        const err = new Error('ESRCH');
+        err.code = 'ESRCH';
+        return { alive: false, absent: true, state: 'MISSING' };
+      },
+    });
+    assert.equal(deadInfo.exists, false);
+    assert.equal(deadInfo.alive, false);
+
+    // EPERM fallback when /proc cannot be read must remain fail-closed (never report MISSING)
+    const epermInfo = inspectLinuxProcessState(4245, {
+      readStat: () => null,
+      signalAlive: () => ({ alive: true, absent: false, state: 'EPERM' }),
+    });
+    assert.equal(epermInfo.exists, true);
+    assert.equal(epermInfo.alive, true);
+    assert.equal(epermInfo.state, 'EPERM');
+  });
+
+  test('evaluateOwnedProcessIdentity treats owned zombie with empty cmdline as EXITED while still catching PID reuse and live unverified tasks', () => {
+    const entry = { pid: 7777, startTimeTicks: '55500', commandMatch: '/qa/ci-recovery' };
+
+    const zombieMatch = evaluateOwnedProcessIdentity(entry, {
+      readStat: () => makeSyntheticStat(7777, 'java', 'Z', 900, '55500'),
+      readCmdline: () => '',
+    });
+    assert.equal(zombieMatch, 'EXITED');
+
+    // Race between first stat read (S) and empty cmdline read (now Z) refreshes state and returns EXITED
+    let readCount = 0;
+    const raceToZombie = evaluateOwnedProcessIdentity(entry, {
+      readStat: () => {
+        readCount += 1;
+        return makeSyntheticStat(7777, 'java', readCount === 1 ? 'S' : 'Z', 900, '55500');
+      },
+      readCmdline: () => '',
+    });
+    assert.equal(raceToZombie, 'EXITED');
+    assert.equal(readCount, 2);
+
+    const zombieReusedPid = evaluateOwnedProcessIdentity(entry, {
+      readStat: () => makeSyntheticStat(7777, 'python3', 'Z', 900, '99999'),
+      readCmdline: () => '',
+    });
+    assert.equal(zombieReusedPid, 'SKIPPED_PID_REUSED');
+
+    const liveMissingCmdline = evaluateOwnedProcessIdentity(entry, {
+      readStat: () => makeSyntheticStat(7777, 'java', 'S', 900, '55500'),
+      readCmdline: () => '',
+    });
+    assert.equal(liveMissingCmdline, 'SKIPPED_IDENTITY_UNVERIFIED');
+  });
+
+  test('stopTrackedEntry enforces port release on zombies, handles SIGTERM-to-zombie transition, and supports idempotent repeat stop', async () => {
+    const baseEntry = { name: 'kafka', kind: 'process', pid: 8888, port: 19092, startTimeTicks: '12345', commandMatch: '/qa/kraft' };
+
+    // 1) Zombie + released port -> ALREADY_EXITED
+    const exitedOk = await stopTrackedEntry(baseEntry, null, {
+      requirePortReleased: true,
+      evalIdentityFn: () => evaluateOwnedProcessIdentity(baseEntry, {
+        readStat: () => makeSyntheticStat(8888, 'java', 'Z', 500, '12345'),
+        readCmdline: () => '',
+        signalAlive: () => true,
+      }),
+      waitPortReleasedFn: async () => true,
+    });
+    assert.equal(exitedOk, 'ALREADY_EXITED');
+
+    // 2) Zombie + lingering port listener -> fail-closed STOP_ERROR
+    const exitedPortBusy = await stopTrackedEntry(baseEntry, null, {
+      requirePortReleased: true,
+      evalIdentityFn: () => evaluateOwnedProcessIdentity(baseEntry, {
+        readStat: () => makeSyntheticStat(8888, 'java', 'Z', 500, '12345'),
+        readCmdline: () => '',
+        signalAlive: () => true,
+      }),
+      waitPortReleasedFn: async () => false,
+    });
+    assert.match(exitedPortBusy, /^STOP_ERROR: port 19092 still listening/);
+
+    // 3) Live service receives SIGTERM -> transitions to zombie -> STOPPED_GRACEFUL; repeat -> ALREADY_EXITED
+    let zombieNow = false;
+    const readers = {
+      readStat: () => makeSyntheticStat(8888, 'java', zombieNow ? 'Z' : 'S', 500, '12345'),
+      readCmdline: () => (zombieNow ? '' : 'java -cp ... /qa/kraft'),
+      signalAlive: () => true,
+    };
+    const stoppedGraceful = await stopTrackedEntry(baseEntry, null, {
+      requirePortReleased: true,
+      evalIdentityFn: (e) => evaluateOwnedProcessIdentity(e, readers),
+      isAliveFn: (p) => isProcessAlive(p, readers),
+      waitPortReleasedFn: async () => true,
+      killFn: () => {
+        zombieNow = true;
+      },
+    });
+    assert.equal(stoppedGraceful, 'STOPPED_GRACEFUL');
+
+    const repeatStop = await stopTrackedEntry(baseEntry, null, {
+      requirePortReleased: true,
+      evalIdentityFn: (e) => evaluateOwnedProcessIdentity(e, readers),
+      waitPortReleasedFn: async () => true,
+    });
+    assert.equal(repeatStop, 'ALREADY_EXITED');
+  });
+
+  test('summarizePlaywrightReport & buildQaSummary accurately separate failed, explicitly skipped, serial notExecuted, and unstarted suites', () => {
+    const recoveryReport = {
+      stats: { expected: 0, unexpected: 2, skipped: 4, flaky: 0 },
+      suites: [
+        {
+          specs: [
+            { tests: [{ status: 'unexpected', annotations: [], results: [{ status: 'failed' }] }] },
+            { tests: [{ status: 'skipped', annotations: [] }] },
+            { tests: [{ status: 'skipped', annotations: [] }] },
+          ],
+        },
+        {
+          specs: [
+            { tests: [{ status: 'unexpected', annotations: [], results: [{ status: 'failed' }] }] },
+            { tests: [{ status: 'skipped', annotations: [] }] },
+            { tests: [{ status: 'skipped', annotations: [] }] },
+          ],
+        },
+      ],
+    };
+    const recMetrics = summarizePlaywrightReport(recoveryReport, 6);
+    assert.equal(recMetrics.status, 'FAIL');
+    assert.equal(recMetrics.passed, 0);
+    assert.equal(recMetrics.failed, 2);
+    assert.equal(recMetrics.skipped, 0);
+    assert.equal(recMetrics.notExecuted, 4);
+    assert.equal(recMetrics.infraFailed, 0);
+
+    // Playwright test.fail() sets status='expected' even when finalResult.status==='failed' -> must fail gate!
+    const expectedFailReport = {
+      suites: [
+        {
+          specs: [
+            { tests: [{ status: 'expected', annotations: [], results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', annotations: [], results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', annotations: [], results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', annotations: [], results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', annotations: [], results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', annotations: [{ type: 'fail' }], results: [{ status: 'failed' }] }] },
+          ],
+        },
+      ],
+    };
+    const expectedFailMetrics = summarizePlaywrightReport(expectedFailReport, 6);
+    assert.equal(expectedFailMetrics.status, 'FAIL');
+    assert.equal(expectedFailMetrics.passed, 5);
+    assert.equal(expectedFailMetrics.failed, 1);
+
+    // Stats-only report without per-test results cannot certify PASS
+    const statsOnlyMetrics = summarizePlaywrightReport({ stats: { expected: 6, unexpected: 0, skipped: 0, flaky: 0 } }, 6);
+    assert.equal(statsOnlyMetrics.status, 'FAIL');
+    assert.equal(statsOnlyMetrics.infraFailed, 1);
+
+    // Explicit test.skip() stays counted as skipped (and still fails the strict 6/6 gate)
+    const explicitSkipReport = {
+      suites: [
+        {
+          specs: [
+            { tests: [{ status: 'expected', annotations: [], results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', annotations: [], results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', annotations: [], results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', annotations: [], results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', annotations: [], results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'skipped', annotations: [{ type: 'skip', description: 'intentional' }] }] },
+          ],
+        },
+      ],
+    };
+    const skipMetrics = summarizePlaywrightReport(explicitSkipReport, 6);
+    assert.equal(skipMetrics.status, 'FAIL');
+    assert.equal(skipMetrics.passed, 5);
+    assert.equal(skipMetrics.skipped, 1);
+    assert.equal(skipMetrics.notExecuted, 0);
+
+    // Reproduce Run 49687893059 multi-suite accounting: smoke 6/6, e2e 6/6, recovery failed 2 / notExecuted 4, security unstarted
+    const summary = buildQaSummary(['smoke', 'e2e', 'recovery', 'security'], {
+      smoke: { status: 'PASS', passed: 6, failed: 0, skipped: 0, notExecuted: 0, flaky: 0, infraFailed: 0, total: 6 },
+      e2e: { status: 'PASS', passed: 6, failed: 0, skipped: 0, notExecuted: 0, flaky: 0, infraFailed: 0, total: 6 },
+      recovery: { ...recMetrics, status: 'FAIL', error: 'stop failed' },
+    });
+    assert.equal(summary.overallStatus, 'FAIL');
+    assert.equal(summary.totalPassed, 12);
+    assert.equal(summary.totalFailed, 2);
+    assert.equal(summary.totalSkipped, 0);
+    assert.equal(summary.totalNotExecuted, 10);
+    assert.equal(summary.totalExpected, 24);
+    assert.equal(summary.suites.security.status, 'NOT_STARTED');
+    assert.equal(summary.suites.security.notExecuted, 6);
+
+    // Unknown or missing test status record triggers infraFailed instead of silent acceptance
+    const unknownRecord = summarizePlaywrightReport({
+      suites: [
+        {
+          specs: [
+            { tests: [{ status: 'expected', results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'expected', results: [{ status: 'passed' }] }] },
+            { tests: [{ status: 'weird_unknown' }] },
+          ],
+        },
+      ],
+    }, 6);
+    assert.equal(unknownRecord.status, 'FAIL');
+    assert.equal(unknownRecord.infraFailed, 1);
+
+    // Malformed report triggers infraFailed
+    const broken = summarizePlaywrightReport(null, 6);
+    assert.equal(broken.valid, false);
+    assert.equal(broken.infraFailed, 1);
+    assert.equal(broken.notExecuted, 6);
+  });
+
+  test('qa-env controlQaService & withQaOutage expose redacted diagnostics, reject stale results, and avoid masking primary errors', async () => {
+    await withTempDir(async (tmp) => {
+      const rtDir = path.join(tmp, 'rt');
+      fs.mkdirSync(path.join(rtDir, 'logs'), { recursive: true });
+      const resultFile = path.join(rtDir, 'logs', 'control-result-stop-kafka-att01.txt');
+
+      // 1) Mismatched result header fails validation cleanly
+      assert.throws(
+        () => controlQaService('stop', 'kafka', {
+          runtimeDir: rtDir,
+          resultFile,
+          attemptId: 'att01',
+          platform: 'linux',
+          execFn: () => {
+            fs.writeFileSync(resultFile, 'QA_CONTROL_START target=inventory pid=123 port=8083 attempt=att01\n', 'utf8');
+          },
+        }),
+        /result header mismatch/i,
+      );
+
+      // 2) Current attempt diagnostic surfaces sanitized stderr & diag JSON without retaining raw cause/stderr/secrets
+      const attemptDiagPath = path.join(rtDir, 'logs', 'control-stop-kafka-att02.diag.json');
+      assert.throws(
+        () => controlQaService('stop', 'kafka', {
+          runtimeDir: rtDir,
+          attemptId: 'att02',
+          platform: 'linux',
+          execFn: () => {
+            fs.writeFileSync(
+              attemptDiagPath,
+              JSON.stringify({ attemptId: 'att02', pid: 901, port: 19092, stopStatus: 'UNSAFE', preState: { state: 'Z' }, postState: { state: 'Z' }, error: 'bad' }),
+              'utf8',
+            );
+            const err = new Error('Command failed');
+            err.status = 1;
+            err.stderr = 'https://qauser:TopSecretPass!@127.0.0.1:8080/fail Authorization: Digest username="qa", response="digestResp99" Authorization: Bearer abc.def.ghi password=leak';
+            throw err;
+          },
+        }),
+        (err) => {
+          assert.match(err.message, /QA service control failed \(stop kafka, attempt=att02, status=1/);
+          assert.match(err.message, /<REDACTED>/);
+          assert.doesNotMatch(err.message, /TopSecretPass|digestResp99|abc\.def\.ghi|leak/);
+          assert.match(err.message, /"stopStatus":"UNSAFE"/);
+          assert.equal(err.cause, undefined);
+          assert.equal(err.stderr, undefined);
+          return true;
+        },
+      );
+
+      // 2b) Does not create nonexistent explicit runtimeDir when checking before controller
+      const missingDir = path.join(tmp, 'never-created-rt');
+      assert.throws(() => controlQaService('stop', 'kafka', { runtimeDir: missingDir, platform: 'linux' }), /QA_SESSION_INVALID/);
+      assert.equal(fs.existsSync(missingDir), false);
+
+      // 3) withQaOutage does NOT call start when stop throws AND service is still running/unverified
+      const calls = [];
+      await assert.rejects(
+        withQaOutage('kafka', async () => {}, {
+          runtimeDir: rtDir,
+          checkTargetStopped: async () => false,
+          controlFn: (action, target) => {
+            calls.push(`${action}:${target}`);
+            if (action === 'stop') throw new Error('stop broke');
+            return '';
+          },
+        }),
+        /stop broke/,
+      );
+      assert.deepEqual(calls, ['stop:kafka']);
+
+      // 4) withQaOutage passes selected runtimeDir to stop, restart(), and recovery start; rejected checkTargetStopped keeps stop error
+      const routedCalls = [];
+      await withQaOutage(
+        'inventory',
+        async ({ restart }) => {
+          restart();
+        },
+        {
+          runtimeDir: rtDir,
+          controlFn: (action, target, opts) => {
+            routedCalls.push({ action, target, runtimeDir: opts?.runtimeDir });
+            return action === 'stop'
+              ? 'QA_CONTROL_STOP target=inventory status=STOPPED_GRACEFUL port=8083'
+              : 'QA_CONTROL_START target=inventory pid=555 port=8083';
+          },
+        },
+      );
+      assert.deepEqual(routedCalls, [
+        { action: 'stop', target: 'inventory', runtimeDir: rtDir },
+        { action: 'start', target: 'inventory', runtimeDir: rtDir },
+      ]);
+
+      await assert.rejects(
+        withQaOutage('inventory', async () => {}, {
+          runtimeDir: rtDir,
+          checkTargetStopped: async () => {
+            throw new Error('probe crashed');
+          },
+          controlFn: () => {
+            throw new Error('original stop error');
+          },
+        }),
+        /original stop error/,
+      );
+
+      // 4b) withQaOutage DOES recover when stop failed on acknowledgment AFTER verified service exit, preserving stop error
+      const recoverCalls = [];
+      await assert.rejects(
+        withQaOutage('inventory', async () => {}, {
+          runtimeDir: rtDir,
+          checkTargetStopped: async () => true,
+          controlFn: (action, target, opts) => {
+            recoverCalls.push({ action, target, requireStopped: Boolean(opts?.requireStopped) });
+            if (action === 'stop') throw new Error('ack write ENOSPC');
+            return 'QA_CONTROL_START target=inventory pid=555 port=8083';
+          },
+        }),
+        /ack write ENOSPC/,
+      );
+      assert.deepEqual(recoverCalls, [
+        { action: 'stop', target: 'inventory', requireStopped: false },
+        { action: 'start', target: 'inventory', requireStopped: true },
+      ]);
+
+      // 5) canVerifyStoppedSessionTarget verifies full valid marker + matching sessionId + EXITED + released port
+      const sid = 'a1b2c3d4e5f6';
+      fs.writeFileSync(path.join(rtDir, '.brevik-qa-marker'), `brevik-qa-runtime\ncreated=2026-12-16T00:00:00Z\nsessionId=${sid}\n`, 'utf8');
+      fs.writeFileSync(
+        path.join(rtDir, 'qa-env.json'),
+        JSON.stringify({ sessionId: sid, mysqlPort: 3307, kafkaPort: 19092, gatewayPort: 8080, spaPort: 4200 }),
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(rtDir, 'pids.json'),
+        JSON.stringify([{ name: 'inventory', kind: 'process', sessionId: sid, pid: 888, port: 8083, startTimeTicks: '100', commandMatch: '/qa/inv' }]),
+        'utf8',
+      );
+      assert.equal(
+        await canVerifyStoppedSessionTarget('inventory', rtDir, {
+          evalIdentityFn: () => 'EXITED',
+          isPortOpenFn: async () => false,
+        }),
+        true,
+      );
+      assert.equal(
+        await canVerifyStoppedSessionTarget('inventory', rtDir, {
+          evalIdentityFn: () => 'OWNED',
+          isPortOpenFn: async () => true,
+        }),
+        false,
+      );
+
+      // 6) withQaOutage preserves falsy rejection (undefined) after successful restart & never masks primary error
+      let restartedUndefined = false;
+      await assert.rejects(
+        withQaOutage(
+          'inventory',
+          async () => {
+            throw undefined;
+          },
+          {
+            runtimeDir: rtDir,
+            controlFn: (action) => {
+              if (action === 'start') restartedUndefined = true;
+              return action === 'stop'
+                ? 'QA_CONTROL_STOP target=inventory status=STOPPED_GRACEFUL port=8083'
+                : 'QA_CONTROL_START target=inventory pid=556 port=8083';
+            },
+          },
+        ),
+        (thrown) => thrown === undefined,
+      );
+      assert.equal(restartedUndefined, true);
+
+      await assert.rejects(
+        withQaOutage(
+          'inventory',
+          async () => {
+            throw new Error('primary assertion failed');
+          },
+          {
+            runtimeDir: rtDir,
+            controlFn: (action) => {
+              if (action === 'stop') return 'QA_CONTROL_STOP target=inventory status=STOPPED_GRACEFUL port=8083';
+              throw new Error('restart timed out');
+            },
+          },
+        ),
+        /primary assertion failed; QA_OUTAGE_RECOVERY_FAILED \(start inventory\): restart timed out/,
+      );
+    });
+  });
+
+  test('F-01: complete diagnostic error sanitization leaves zero secrets across stacks, nested causes, properties, util.inspect, and Playwright output', async () => {
+    await withTempDir(async (tmp) => {
+      const rtDir = path.join(tmp, 'rt-sec');
+      fs.mkdirSync(path.join(rtDir, 'logs'), { recursive: true });
+      const sid = 'cafe12345678';
+      const dbPass = 'DbPassSecret77!';
+      const jwtSecret = 'JwtSigningSecret88!!';
+      const internalSecret = 'InternalSvcSecret99!';
+      const urlSecret = 'UrlCredPass55!';
+      const headerToken = 'TokHeaderSecret66';
+      const keyValSecret = 'KvPass44!';
+      const envSecret = 'EnvTokenSecret33';
+
+      fs.writeFileSync(path.join(rtDir, '.brevik-qa-marker'), `brevik-qa-runtime\ncreated=2026-12-16T00:00:00Z\nsessionId=${sid}\n`, 'utf8');
+      fs.writeFileSync(
+        path.join(rtDir, 'qa-env.json'),
+        JSON.stringify({ sessionId: sid, dbPass, jwtSecret, internalSecret, mysqlPort: 3307, kafkaPort: 19092, gatewayPort: 8080, spaPort: 4200 }),
+        'utf8',
+      );
+      fs.writeFileSync(path.join(rtDir, 'pids.json'), '[]', 'utf8');
+
+      const prevEnvVal = process.env.QA_SYNTHETIC_API_TOKEN;
+      process.env.QA_SYNTHETIC_API_TOKEN = envSecret;
+      try {
+        const innerCause = new Error(`Root cause: ${jwtSecret} internal=${internalSecret}`);
+        innerCause.stdout = `inner-out https://qa:${urlSecret}@127.0.0.1:8080/secret`;
+        Object.defineProperty(innerCause, 'hiddenSecret', { value: dbPass, enumerable: false });
+
+        const diagFile = path.join(rtDir, 'logs', 'control-stop-kafka-sec01.diag.json');
+        let capturedErr = null;
+        try {
+          controlQaService('stop', 'kafka', {
+            runtimeDir: rtDir,
+            attemptId: 'sec01',
+            platform: 'linux',
+            execFn: () => {
+              fs.writeFileSync(
+                diagFile,
+                JSON.stringify({ attemptId: 'sec01', sessionId: sid, pid: 99, port: 19092, stopStatus: 'UNSAFE', error: `failed pwd=${keyValSecret} ${dbPass}` }),
+                'utf8',
+              );
+              const subErr = new Error(`Command failed: https://u:${urlSecret}@host ${dbPass} ${envSecret}`);
+              subErr.status = 1;
+              subErr.signal = 'SIGTERM';
+              subErr.cause = innerCause;
+              subErr.stdout = `stdout bearer ${headerToken}`;
+              subErr.stderr = `Authorization: Bearer ${headerToken}\npassword=${keyValSecret}\n${jwtSecret}\n${internalSecret}\n${envSecret}`;
+              subErr.output = [null, subErr.stdout, subErr.stderr];
+              Object.defineProperty(subErr, 'rawEnv', { value: `SECRET=${dbPass}`, enumerable: false });
+              throw subErr;
+            },
+          });
+        } catch (err) {
+          capturedErr = err;
+        }
+
+        assert.ok(capturedErr instanceof Error);
+        assert.match(capturedErr.message, /stop kafka.*attempt=sec01.*status=1/);
+        assert.equal(capturedErr.status, 1);
+        assert.equal(capturedErr.signal, 'SIGTERM');
+        assert.equal(capturedErr.action, 'stop');
+        assert.equal(capturedErr.target, 'kafka');
+        assert.equal(capturedErr.attemptId, 'sec01');
+
+        // Verify nested sanitized cause preserves safe context without leaking secrets
+        const nested = sanitizeErrorObject(
+          Object.assign(new Error(`Outer https://u:${urlSecret}@127.0.0.1:8080/p`), {
+            cause: innerCause,
+            stdout: `leak ${jwtSecret}`,
+            stderr: `Authorization: Bearer ${headerToken}`,
+          }),
+          { extraSecrets: [dbPass, jwtSecret, internalSecret] },
+        );
+
+        const forbidden = [dbPass, jwtSecret, internalSecret, urlSecret, headerToken, keyValSecret, envSecret];
+        const inspectOut = util.inspect(capturedErr, { showHidden: true, depth: 5 });
+        const nestedInspectOut = util.inspect(nested, { showHidden: true, depth: 5 });
+        const serializedPlaywright = JSON.stringify({
+          message: capturedErr.message,
+          stack: capturedErr.stack,
+          ownProps: Object.getOwnPropertyNames(capturedErr).map((k) => [k, capturedErr[k]]),
+          nestedMessage: nested.message,
+          nestedCauseMsg: nested.cause?.message,
+          nestedCauseStack: nested.cause?.stack,
+        });
+        const diagContent = fs.readFileSync(diagFile, 'utf8');
+
+        for (const secret of forbidden) {
+          assert.equal(capturedErr.message.includes(secret), false, `Secret leaked in message`);
+          assert.equal((capturedErr.stack || '').includes(secret), false, `Secret leaked in stack`);
+          assert.equal(inspectOut.includes(secret), false, `Secret leaked in util.inspect`);
+          assert.equal(nestedInspectOut.includes(secret), false, `Secret leaked in nested util.inspect`);
+          assert.equal(serializedPlaywright.includes(secret), false, `Secret leaked in Playwright JSON`);
+        }
+        assert.equal(diagContent.includes('UNSAFE'), true);
+      } finally {
+        if (prevEnvVal === undefined) delete process.env.QA_SYNTHETIC_API_TOKEN;
+        else process.env.QA_SYNTHETIC_API_TOKEN = prevEnvVal;
+      }
+    });
+  });
+
+  test('F-02: verified session ownership enforces marker format, session matching, target ports, listener checks, and replacement defense', async () => {
+    await withTempDir(async (tmp) => {
+      const rtDir = path.join(tmp, 'rt-f02');
+      fs.mkdirSync(rtDir, { recursive: true });
+      const sid = '11223344aabb';
+      const writeValid = ({ markerBody, envObj, pids } = {}) => {
+        fs.writeFileSync(
+          path.join(rtDir, '.brevik-qa-marker'),
+          markerBody ?? `brevik-qa-runtime\ncreated=2026-12-16T01:00:00Z\nsessionId=${sid}\n`,
+          'utf8',
+        );
+        fs.writeFileSync(
+          path.join(rtDir, 'qa-env.json'),
+          JSON.stringify(envObj ?? { sessionId: sid, mysqlPort: 3307, kafkaPort: 19092, gatewayPort: 8080, spaPort: 4200 }),
+          'utf8',
+        );
+        fs.writeFileSync(
+          path.join(rtDir, 'pids.json'),
+          JSON.stringify(pids ?? [{ name: 'inventory', kind: 'process', sessionId: sid, pid: 500, port: 8083, startTimeTicks: '100', commandMatch: rtDir }]),
+          'utf8',
+        );
+      };
+
+      // Missing marker
+      const missingRes = await inspectRecoveryTargetState('inventory', rtDir, { requireSessionId: true });
+      assert.equal(missingRes.verifiedStopped, false);
+      assert.equal(missingRes.reason, 'INVALID_MARKER');
+
+      // Valid owned stopped target
+      writeValid();
+      const okRes = await inspectRecoveryTargetState('inventory', rtDir, {
+        requireSessionId: true,
+        expectedSessionId: sid,
+        evalIdentityFn: () => 'EXITED',
+        isPortOpenFn: async () => false,
+      });
+      assert.equal(okRes.verifiedStopped, true);
+      assert.equal(okRes.reason, 'VERIFIED_STOPPED');
+
+      // Malformed marker (bad header & missing sessionId)
+      writeValid({ markerBody: `wrong-header\ncreated=2026-12-16T01:00:00Z\nsessionId=${sid}\n` });
+      assert.equal((await inspectRecoveryTargetState('inventory', rtDir, { requireSessionId: true })).reason, 'INVALID_MARKER');
+      writeValid({ markerBody: 'brevik-qa-runtime\ncreated=2026-12-16T01:00:00Z\n' });
+      assert.equal((await inspectRecoveryTargetState('inventory', rtDir, { requireSessionId: true })).reason, 'INVALID_MARKER');
+
+      // Session identity mismatch (marker vs env, entry vs env, expectedSessionId replacement)
+      writeValid({ markerBody: 'brevik-qa-runtime\ncreated=2026-12-16T01:00:00Z\nsessionId=deadbeef0000\n' });
+      assert.equal((await inspectRecoveryTargetState('inventory', rtDir, { requireSessionId: true })).reason, 'SESSION_MISMATCH');
+
+      writeValid({
+        pids: [{ name: 'inventory', kind: 'process', sessionId: 'other99999999', pid: 500, port: 8083, startTimeTicks: '100', commandMatch: rtDir }],
+      });
+      assert.equal((await inspectRecoveryTargetState('inventory', rtDir, { requireSessionId: true })).reason, 'SESSION_MISMATCH');
+
+      writeValid();
+      assert.equal(
+        (await inspectRecoveryTargetState('inventory', rtDir, { requireSessionId: true, expectedSessionId: 'replaced0000' })).reason,
+        'SESSION_MISMATCH',
+      );
+
+      // Invalid / missing / reserved 3306 / mismatched port metadata
+      for (const badPort of [undefined, 0, -1, 'not-a-port', 3306, 9999]) {
+        writeValid({
+          pids: [{ name: 'inventory', kind: 'process', sessionId: sid, pid: 500, port: badPort, startTimeTicks: '100', commandMatch: rtDir }],
+        });
+        const badPortRes = await inspectRecoveryTargetState('inventory', rtDir, {
+          requireSessionId: true,
+          evalIdentityFn: () => 'EXITED',
+          isPortOpenFn: async () => false,
+        });
+        assert.equal(badPortRes.verifiedStopped, false);
+        assert.equal(badPortRes.reason, 'INVALID_TARGET_METADATA');
+      }
+
+      // Unexpected target identities
+      writeValid();
+      assert.equal(
+        (await inspectRecoveryTargetState('inventory', rtDir, { requireSessionId: true, evalIdentityFn: () => 'SKIPPED_PID_REUSED', isPortOpenFn: async () => false })).reason,
+        'PID_REUSED',
+      );
+      assert.equal(
+        (await inspectRecoveryTargetState('inventory', rtDir, { requireSessionId: true, evalIdentityFn: () => 'SKIPPED_IDENTITY_UNVERIFIED', isPortOpenFn: async () => false })).reason,
+        'IDENTITY_UNVERIFIED',
+      );
+      assert.equal(
+        (await inspectRecoveryTargetState('inventory', rtDir, { requireSessionId: true, evalIdentityFn: () => 'OWNED', isPortOpenFn: async () => false })).reason,
+        'STILL_RUNNING',
+      );
+
+      // Occupied listener after termination
+      assert.equal(
+        (await inspectRecoveryTargetState('inventory', rtDir, { requireSessionId: true, evalIdentityFn: () => 'EXITED', isPortOpenFn: async () => true })).reason,
+        'PORT_OCCUPIED',
+      );
+
+      // validateRuntimeSession direct check rejects symlinked marker/env
+      assert.throws(() => validateRuntimeSession(path.join(tmp, 'nonexistent'), { requireSessionId: true }), /QA_SESSION_INVALID/);
+    });
+  });
+
+  test('F-03: per-attempt result/diag files stay isolated under concurrency and reject unsafe or malformed artifacts', async () => {
+    await withTempDir(async (tmp) => {
+      const rtDir = path.join(tmp, 'rt-f03');
+      fs.mkdirSync(path.join(rtDir, 'logs'), { recursive: true });
+      const sid = 'fedcba987654';
+
+      // Path containment & attemptId validation
+      assert.throws(() => assertSafePathWithinDir(path.join(tmp, 'outside.txt'), rtDir, 'result-file'), /UNSAFE_FILE_PATH/);
+      assert.throws(() => validateAttemptId('../bad'), /INVALID_ATTEMPT_ID/);
+
+      // Two concurrent/interleaved control calls for same target & different targets do NOT clobber each other
+      const [outA, outB, outC] = await Promise.all([
+        Promise.resolve().then(() => controlQaService('stop', 'kafka', {
+          runtimeDir: rtDir,
+          attemptId: 'conc_a1',
+          expectedSessionId: sid,
+          platform: 'linux',
+          execFn: (_cmd, args) => {
+            const rf = args[args.indexOf('--result-file') + 1];
+            fs.writeFileSync(rf, `QA_CONTROL_STOP target=kafka status=STOPPED_GRACEFUL port=19092 session=${sid} attempt=conc_a1\n`, 'utf8');
+          },
+        })),
+        Promise.resolve().then(() => controlQaService('stop', 'kafka', {
+          runtimeDir: rtDir,
+          attemptId: 'conc_a2',
+          expectedSessionId: sid,
+          platform: 'linux',
+          execFn: (_cmd, args) => {
+            const rf = args[args.indexOf('--result-file') + 1];
+            fs.writeFileSync(rf, `QA_CONTROL_STOP target=kafka status=ALREADY_EXITED port=19092 session=${sid} attempt=conc_a2\n`, 'utf8');
+          },
+        })),
+        Promise.resolve().then(() => controlQaService('start', 'inventory', {
+          runtimeDir: rtDir,
+          attemptId: 'conc_b1',
+          expectedSessionId: sid,
+          platform: 'linux',
+          execFn: (_cmd, args) => {
+            const rf = args[args.indexOf('--result-file') + 1];
+            fs.writeFileSync(rf, `QA_CONTROL_START target=inventory pid=444 port=8083 session=${sid} attempt=conc_b1\n`, 'utf8');
+          },
+        })),
+      ]);
+      assert.match(outA, /attempt=conc_a1/);
+      assert.match(outB, /attempt=conc_a2/);
+      assert.match(outC, /attempt=conc_b1/);
+      assert.equal(fs.readdirSync(path.join(rtDir, 'logs')).filter((f) => f.startsWith('control-result-')).length, 0);
+
+      // Reject pre-existing custom result file, missing result file, malformed tokens, mismatched session/attempt
+      const existingCustom = path.join(rtDir, 'logs', 'custom.txt');
+      fs.writeFileSync(existingCustom, 'stale', 'utf8');
+      assert.throws(() => controlQaService('stop', 'kafka', { runtimeDir: rtDir, resultFile: existingCustom, platform: 'linux', execFn: () => {} }), /STALE_RESULT_FILE/);
+      assert.throws(() => controlQaService('stop', 'kafka', { runtimeDir: rtDir, attemptId: 'miss01', platform: 'linux', execFn: () => {} }), /did not produce status file/);
+      assert.throws(() => parseControlResult('QA_CONTROL_STOP target=kafka status=BAD port=8083', { action: 'stop', target: 'kafka' }), /invalid port|unsafe stop status/i);
+      assert.throws(() => parseControlResult('QA_CONTROL_STOP target=kafka status=STOPPED_GRACEFUL port=19092 attempt=other', { action: 'stop', target: 'kafka', expectedAttemptId: 'mine', requireAttempt: true }), /attempt mismatch/i);
+      assert.throws(() => parseControlResult(`QA_CONTROL_STOP target=kafka status=STOPPED_GRACEFUL port=19092 session=wrong attempt=m1`, { action: 'stop', target: 'kafka', expectedAttemptId: 'm1', expectedSessionId: sid, requireAttempt: true, requireSession: true }), /session mismatch/i);
+    });
+  });
+
+  test('F-04: real workflow summary validator rejects missing fields, booleans, floats, strings, duplicates, and flaky/total mismatches', async () => {
+    await withTempDir(async (tmp) => {
+      const validatorPath = path.join(import.meta.dirname, 'validate-qa-summary.py');
+      const repFiles = {};
+      for (const s of ['smoke', 'e2e', 'recovery', 'security']) {
+        const rp = path.join(tmp, `${s}.json`);
+        fs.writeFileSync(rp, '{}', 'utf8');
+        repFiles[s] = rp;
+      }
+      const makeValidSummary = () => ({
+        timestamp: '2026-12-16T01:00:00Z',
+        suites: Object.fromEntries(
+          ['smoke', 'e2e', 'recovery', 'security'].map((s) => [
+            s,
+            { status: 'PASS', passed: 6, failed: 0, skipped: 0, notExecuted: 0, flaky: 0, infraFailed: 0, total: 6, report: repFiles[s] },
+          ]),
+        ),
+        totalPassed: 24,
+        totalFailed: 0,
+        totalSkipped: 0,
+        totalNotExecuted: 0,
+        totalFlaky: 0,
+        totalInfraFailed: 0,
+        totalExpected: 24,
+        overallStatus: 'PASS',
+      });
+      const pythonCmd = ['python3', 'python'].find((exe) => {
+        const probe = spawnSync(exe, ['--version'], { encoding: 'utf8' });
+        return !probe.error && probe.status === 0;
+      });
+      assert.ok(pythonCmd, 'Python 3 interpreter is required to test validate-qa-summary.py');
+      const runPyValidator = (rawJsonText) => {
+        const p = path.join(tmp, `summary-${Math.random().toString(36).slice(2)}.json`);
+        fs.writeFileSync(p, rawJsonText, 'utf8');
+        const res = spawnSync(pythonCmd, [validatorPath, p], { encoding: 'utf8' });
+        assert.equal(res.error, undefined, `Python launch failed: ${res.error?.message}`);
+        return res;
+      };
+
+      // Positive 24/24 pass
+      const passRes = runPyValidator(JSON.stringify(makeValidSummary()));
+      assert.equal(passRes.status, 0, passRes.stderr);
+
+      // Missing field (notExecuted omitted instead of explicit 0)
+      const missingField = makeValidSummary();
+      delete missingField.suites.recovery.notExecuted;
+      assert.notEqual(runPyValidator(JSON.stringify(missingField)).status, 0);
+
+      // Boolean used where integer required
+      const boolCount = makeValidSummary();
+      boolCount.suites.e2e.flaky = false;
+      assert.notEqual(runPyValidator(JSON.stringify(boolCount)).status, 0);
+
+      // Float (literal 6.0 and 6.5) & numeric string & negative & null
+      const floatLiteralJson = JSON.stringify(makeValidSummary()).replace('"passed":6', '"passed":6.0');
+      assert.notEqual(runPyValidator(floatLiteralJson).status, 0);
+      const floatCount = makeValidSummary();
+      floatCount.suites.smoke.passed = 6.5;
+      assert.notEqual(runPyValidator(JSON.stringify(floatCount)).status, 0);
+
+      const strCount = makeValidSummary();
+      strCount.totalPassed = '24';
+      assert.notEqual(runPyValidator(JSON.stringify(strCount)).status, 0);
+
+      const negCount = makeValidSummary();
+      negCount.suites.security.skipped = -1;
+      assert.notEqual(runPyValidator(JSON.stringify(negCount)).status, 0);
+
+      const nullVal = makeValidSummary();
+      nullVal.totalFlaky = null;
+      assert.notEqual(runPyValidator(JSON.stringify(nullVal)).status, 0);
+
+      // Duplicate JSON key
+      const dupJson = JSON.stringify(makeValidSummary()).replace('"smoke":{', '"smoke":{"status":"FAIL"},"smoke":{');
+      assert.notEqual(runPyValidator(dupJson).status, 0);
+
+      // Missing required suite & aggregate totalFlaky mismatch
+      const missingSuite = makeValidSummary();
+      delete missingSuite.suites.security;
+      assert.notEqual(runPyValidator(JSON.stringify(missingSuite)).status, 0);
+
+      const badFlaky = makeValidSummary();
+      badFlaky.totalFlaky = 1;
+      assert.notEqual(runPyValidator(JSON.stringify(badFlaky)).status, 0);
+
+      // Missing report file
+      const missingReport = makeValidSummary();
+      missingReport.suites.e2e.report = path.join(tmp, 'does-not-exist.json');
+      assert.notEqual(runPyValidator(JSON.stringify(missingReport)).status, 0);
+    });
+  });
+
+  test('Linux integration: real subprocess zombie + SIGTERM stop + sanitized diag CLI behavior against real /proc', { skip: skipNonLinux }, async () => {
+    await withTempDir(async (tmp) => {
+      const rtDir = path.join(tmp, 'ci-linux-z');
+      fs.mkdirSync(path.join(rtDir, 'logs'), { recursive: true });
+      const sid = 'beef12345678';
+      fs.writeFileSync(path.join(rtDir, '.brevik-qa-marker'), `brevik-qa-runtime\ncreated=${new Date().toISOString()}\nsessionId=${sid}\n`, 'utf8');
+
+      // Child binds ephemeral loopback port 0 itself and reports the assigned port over stdout
+      const uniqueCmdTag = `brevik-zombie-test-${Date.now()}`;
+      const childScript = `
+        import net from 'node:net';
+        const s = net.createServer().listen(0, '127.0.0.1', () => {
+          process.stdout.write('PORT=' + s.address().port + '\\n');
+        });
+        process.on('SIGTERM', () => s.close(() => process.exit(0)));
+        setInterval(() => {}, 1000);
+      `;
+      const serverChild = spawn(process.execPath, ['--input-type=module', '-e', childScript, uniqueCmdTag], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      try {
+        const port = await new Promise((resolve, reject) => {
+          let buf = '';
+          const deadline = setTimeout(() => reject(new Error('Fake child failed to report listening port')), 5000);
+          serverChild.stdout.on('data', (chunk) => {
+            buf += chunk.toString('utf8');
+            const m = /PORT=(\d+)/.exec(buf);
+            if (m) {
+              clearTimeout(deadline);
+              resolve(Number(m[1]));
+            }
+          });
+          serverChild.once('exit', (c) => {
+            clearTimeout(deadline);
+            reject(new Error(`Fake child exited before reporting port: ${c}`));
+          });
+        });
+
+        const stat = parseProcStat(fs.readFileSync(`/proc/${serverChild.pid}/stat`, 'utf8'));
+        const ctrlPort = port < 65535 ? port + 1 : port - 1;
+        fs.writeFileSync(
+          path.join(rtDir, 'qa-env.json'),
+          JSON.stringify({ sessionId: sid, mysqlPort: 3307, kafkaPort: port, kafkaControllerPort: ctrlPort, gatewayPort: 8080, spaPort: 4200, kafkaEnabled: true }),
+          'utf8',
+        );
+        fs.writeFileSync(
+          path.join(rtDir, 'pids.json'),
+          JSON.stringify([{ name: 'kafka', kind: 'process', sessionId: sid, pid: serverChild.pid, port, startTimeTicks: stat.startTimeTicks, commandMatch: uniqueCmdTag }]),
+          'utf8',
+        );
+
+        const linuxStackPath = path.join(import.meta.dirname, 'linux-qa-stack.mjs');
+        const rf1 = path.join(rtDir, 'logs', 'control-result-1.txt');
+        const rf2 = path.join(rtDir, 'logs', 'control-result-2.txt');
+        // Running child receives SIGTERM via real control CLI subprocess -> STOPPED_GRACEFUL even while un-reaped zombie in this test parent!
+        const res1 = spawnSync(
+          process.execPath,
+          [linuxStackPath, 'control', '--action', 'stop', '--target', 'kafka', '--runtime-dir', rtDir, '--result-file', rf1, '--expected-session-id', sid, '--attempt-id', 'linz1'],
+          { encoding: 'utf8' },
+        );
+        assert.equal(res1.status, 0, `First stop failed: ${res1.stderr}`);
+        assert.match(fs.readFileSync(rf1, 'utf8'), /QA_CONTROL_STOP target=kafka status=STOPPED_GRACEFUL/);
+
+        // Repeating stop while child is STILL an un-reaped zombie returns ALREADY_EXITED cleanly
+        const res2 = spawnSync(
+          process.execPath,
+          [linuxStackPath, 'control', '--action', 'stop', '--target', 'kafka', '--runtime-dir', rtDir, '--result-file', rf2, '--expected-session-id', sid, '--attempt-id', 'linz2'],
+          { encoding: 'utf8' },
+        );
+        assert.equal(res2.status, 0, `Second stop failed: ${res2.stderr}`);
+        assert.match(fs.readFileSync(rf2, 'utf8'), /QA_CONTROL_STOP target=kafka status=ALREADY_EXITED/);
+
+        // Mismatched expected-session-id must fail closed with SESSION_MISMATCH
+        const resMismatch = spawnSync(
+          process.execPath,
+          [linuxStackPath, 'control', '--action', 'stop', '--target', 'kafka', '--runtime-dir', rtDir, '--expected-session-id', 'dead00000000', '--attempt-id', 'linz_bad'],
+          { encoding: 'utf8' },
+        );
+        assert.notEqual(resMismatch.status, 0);
+        assert.match(resMismatch.stderr, /SESSION_MISMATCH/);
+
+        // Failing stop writes redacted attempt diagnostic JSON + [qa-control-diag] stderr
+        const resErr = spawnSync(
+          process.execPath,
+          [linuxStackPath, 'control', '--action', 'stop', '--target', 'order', '--runtime-dir', rtDir, '--attempt-id', 'linz3'],
+          { encoding: 'utf8' },
+        );
+        assert.notEqual(resErr.status, 0);
+        assert.match(resErr.stderr, /\[qa-control-diag\].*TARGET_NOT_TRACKED/);
+        assert.ok(fs.existsSync(path.join(rtDir, 'logs', 'control-stop-order-linz3.diag.json')));
+      } finally {
+        try {
+          serverChild.kill('SIGKILL');
+        } catch {}
+      }
     });
   });
 });

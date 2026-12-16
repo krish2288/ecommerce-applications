@@ -2,6 +2,18 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  assertSafePathWithinDir,
+  evaluateOwnedProcessIdentity,
+  extractSessionSecrets,
+  getExpectedTargetPort,
+  isPortOpen,
+  isValidTargetPort,
+  sanitizeDiagnosticText,
+  sanitizeErrorObject,
+  validateAttemptId,
+  validateRuntimeSession,
+} from '../../qa/linux-qa-stack.mjs';
 
 export const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 export const BASE_URL = `http://127.0.0.1:${process.env.BREVIK_SPA_PORT || '4200'}`;
@@ -117,84 +129,372 @@ export function queryQaMysqlRows(sql) {
     .map((line) => line.split('\t'));
 }
 
-export function controlQaService(action, target) {
-  const runtimeDir = resolveQaRuntimeDir();
-  const resultFile = path.join(runtimeDir, 'last-control.txt');
-  fs.rmSync(resultFile, { force: true });
-  if (process.platform === 'win32') {
-    const scriptPath = path.join(REPO_ROOT, 'tests', 'qa', 'Invoke-QaServiceControl.ps1');
-    execFileSync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        scriptPath,
-        '-Action',
-        action,
-        '-Target',
-        target,
-        '-RuntimeDir',
-        runtimeDir,
-        '-ResultFile',
-        resultFile,
-      ],
-      {
-        stdio: 'ignore',
-        timeout: 110_000,
-      },
-    );
-  } else if (process.platform === 'linux') {
-    const linuxController = path.join(REPO_ROOT, 'tests', 'qa', 'linux-qa-stack.mjs');
-    execFileSync(
-      process.execPath,
-      [
-        linuxController,
-        'control',
-        '--action',
-        action,
-        '--target',
-        target,
-        '--runtime-dir',
-        runtimeDir,
-        '--result-file',
-        resultFile,
-      ],
-      {
-        stdio: 'ignore',
-        timeout: 140_000,
-      },
-    );
-  } else {
-    throw new Error(`Unsupported QA control platform '${process.platform}'. Supported: win32, linux.`);
+const CONTROL_STOP_SAFE_STATUSES = new Set(['ALREADY_EXITED', 'ALREADY_STOPPED', 'STOPPED_GRACEFUL', 'STOPPED_FORCE', 'STOPPED_DOCKER_FALLBACK']);
+
+function readSessionSecrets(runtimeDir) {
+  try {
+    const envPath = path.join(runtimeDir, 'qa-env.json');
+    if (!fs.existsSync(envPath)) return [];
+    const envData = JSON.parse(fs.readFileSync(envPath, 'utf8'));
+    return extractSessionSecrets(envData);
+  } catch {
+    return [];
   }
-  if (!fs.existsSync(resultFile)) {
-    throw new Error(`Service control did not produce status file for ${action} ${target}`);
-  }
-  return fs.readFileSync(resultFile, 'utf8').replace(/^\uFEFF/, '').trim();
 }
 
-export async function withQaOutage(target, fn) {
+function readControlFailureContext(runtimeDir, diagFile, err, extraSecrets = []) {
+  const parts = [];
+  if (err?.stderr) {
+    const cleanErr = sanitizeDiagnosticText(String(err.stderr), { maxBytes: 1200, keepTail: true, extraSecrets });
+    if (cleanErr.trim()) parts.push(`stderr=${cleanErr.trim()}`);
+  }
+  if (err?.stdout) {
+    const cleanOut = sanitizeDiagnosticText(String(err.stdout), { maxBytes: 600, keepTail: true, extraSecrets });
+    if (cleanOut.trim()) parts.push(`stdout=${cleanOut.trim()}`);
+  }
+  try {
+    if (diagFile && fs.existsSync(diagFile)) {
+      const diag = JSON.parse(fs.readFileSync(diagFile, 'utf8'));
+      const summary = {
+        attemptId: diag.attemptId || null,
+        sessionId: diag.sessionId || null,
+        pid: diag.pid,
+        port: diag.port,
+        stopStatus: diag.stopStatus,
+        preState: diag.preState?.state || null,
+        postState: diag.postState?.state || null,
+        error: diag.error,
+      };
+      parts.push(`diag=${sanitizeDiagnosticText(JSON.stringify(summary), { maxBytes: 600, extraSecrets })}`);
+    }
+  } catch {
+    // Ignore unreadable diagnostic artifact
+  }
+  if (parts.length === 0) {
+    parts.push(`message=${sanitizeDiagnosticText(err instanceof Error ? err.message : String(err), { maxBytes: 600, extraSecrets })}`);
+  }
+  return parts.join(' | ');
+}
+
+export function parseControlResult(resultText, { action, target, expectedAttemptId = '', expectedSessionId = '', requireAttempt = false, requireSession = false } = {}) {
+  const trimmed = String(resultText ?? '').replace(/^\uFEFF/, '').trim();
+  if (!trimmed) {
+    throw new Error(`Service control produced empty status file for ${action} ${target}.`);
+  }
+  const tokens = trimmed.split(/\s+/);
+  const expectedHeader = `QA_CONTROL_${String(action).toUpperCase()}`;
+  if (tokens[0] !== expectedHeader) {
+    throw new Error(`Service control result header mismatch: expected '${expectedHeader}', got '${sanitizeDiagnosticText(tokens[0], { maxBytes: 80 })}'.`);
+  }
+  const fields = new Map();
+  for (const tok of tokens.slice(1)) {
+    const eq = tok.indexOf('=');
+    if (eq <= 0 || eq === tok.length - 1) {
+      throw new Error(`Malformed control result token '${sanitizeDiagnosticText(tok, { maxBytes: 80 })}'.`);
+    }
+    const k = tok.slice(0, eq);
+    const v = tok.slice(eq + 1);
+    if (fields.has(k)) {
+      throw new Error(`Duplicate control result field '${k}'.`);
+    }
+    fields.set(k, v);
+  }
+  if (fields.get('target') !== target) {
+    throw new Error(`Service control target mismatch: expected '${target}', got '${fields.get('target') ?? 'missing'}'.`);
+  }
+  const port = Number(fields.get('port'));
+  if (!isValidTargetPort(port)) {
+    throw new Error(`Service control invalid port '${fields.get('port') ?? 'missing'}'.`);
+  }
+  if (action === 'stop') {
+    const status = fields.get('status') || '';
+    if (!CONTROL_STOP_SAFE_STATUSES.has(status)) {
+      throw new Error(`Service control unsafe stop status '${status}'.`);
+    }
+  } else if (action === 'start') {
+    const pid = Number(fields.get('pid'));
+    const validPid = target === 'mysql' ? pid === 0 : Number.isSafeInteger(pid) && pid > 0;
+    if (!validPid) {
+      throw new Error(`Service control invalid start PID '${fields.get('pid') ?? 'missing'}'.`);
+    }
+  }
+  const gotAttempt = fields.get('attempt') || '';
+  if (requireAttempt && !gotAttempt) {
+    throw new Error(`Service control missing attempt identifier for ${action} ${target}.`);
+  }
+  if (expectedAttemptId && gotAttempt && gotAttempt !== expectedAttemptId) {
+    throw new Error(`Service control attempt mismatch: expected '${expectedAttemptId}', got '${gotAttempt}'.`);
+  }
+  const gotSession = fields.get('session') || '';
+  if (requireSession && !gotSession) {
+    throw new Error(`Service control missing session identifier for ${action} ${target}.`);
+  }
+  if (expectedSessionId && gotSession && gotSession !== expectedSessionId) {
+    throw new Error(`Service control session mismatch: expected '${expectedSessionId}', got '${gotSession}'.`);
+  }
+  return { raw: trimmed, fields };
+}
+
+export async function inspectRecoveryTargetState(target, runtimeDir, opts = {}) {
+  let session;
+  try {
+    session = validateRuntimeSession(runtimeDir, {
+      platform: opts.platform,
+      requireSessionId: opts.requireSessionId ?? (opts.platform ?? process.platform) === 'linux',
+      expectedSessionId: opts.expectedSessionId || '',
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const reason = msg.startsWith('SESSION_MISMATCH:') || msg.startsWith('QA_SESSION_MISMATCH:')
+      ? 'SESSION_MISMATCH'
+      : 'INVALID_MARKER';
+    return { verifiedStopped: false, reason, detail: msg, sessionId: '' };
+  }
+
+  const entry = session.registry.find((e) => e?.name === target) || null;
+  if (!entry || entry.kind === 'docker') {
+    return { verifiedStopped: false, reason: 'INVALID_TARGET_METADATA', detail: 'Missing or non-process target entry.', sessionId: session.sessionId };
+  }
+  if (entry.sessionId && session.sessionId && entry.sessionId !== session.sessionId) {
+    return { verifiedStopped: false, reason: 'SESSION_MISMATCH', detail: 'Target entry belongs to another session.', sessionId: session.sessionId };
+  }
+  const expectedPort = getExpectedTargetPort(target, session.envData);
+  const entryPort = Number(entry.port);
+  if (!isValidTargetPort(entryPort) || !isValidTargetPort(expectedPort) || entryPort !== expectedPort) {
+    return { verifiedStopped: false, reason: 'INVALID_TARGET_METADATA', detail: `Invalid target port ${entry.port}`, sessionId: session.sessionId };
+  }
+  const evalFn = opts.evalIdentityFn || ((e) => evaluateOwnedProcessIdentity(e, opts.readers));
+  const idStatus = evalFn(entry);
+  if (idStatus === 'OWNED') {
+    return { verifiedStopped: false, reason: 'STILL_RUNNING', detail: 'Target process is still alive.', sessionId: session.sessionId };
+  }
+  if (idStatus === 'SKIPPED_PID_REUSED') {
+    return { verifiedStopped: false, reason: 'PID_REUSED', detail: 'Target PID was reused.', sessionId: session.sessionId };
+  }
+  if (idStatus !== 'EXITED') {
+    return { verifiedStopped: false, reason: 'IDENTITY_UNVERIFIED', detail: `Unverified identity: ${idStatus}`, sessionId: session.sessionId };
+  }
+  const open = await (opts.isPortOpenFn ? opts.isPortOpenFn(entryPort) : isPortOpen(entryPort));
+  if (open) {
+    return { verifiedStopped: false, reason: 'PORT_OCCUPIED', detail: `Port ${entryPort} still open.`, sessionId: session.sessionId };
+  }
+  return { verifiedStopped: true, reason: 'VERIFIED_STOPPED', detail: 'Owned process exited and port released.', sessionId: session.sessionId };
+}
+
+export async function canVerifyStoppedSessionTarget(target, runtimeDir, opts = {}) {
+  try {
+    const res = await inspectRecoveryTargetState(target, runtimeDir, opts);
+    return res.verifiedStopped;
+  } catch {
+    return false;
+  }
+}
+
+export function controlQaService(action, target, opts = {}) {
+  if (!['stop', 'start'].includes(action)) {
+    throw new Error(`Invalid QA control action '${action}'.`);
+  }
+  if (!['catalog', 'inventory', 'order', 'payment', 'notification', 'kafka', 'mysql'].includes(target)) {
+    throw new Error(`Invalid QA control target '${target}'.`);
+  }
+  const runtimeDir = opts.runtimeDir || resolveQaRuntimeDir();
+  const attemptId = opts.attemptId !== undefined ? validateAttemptId(String(opts.attemptId)) : crypto.randomBytes(8).toString('hex');
+  const expectedSessionId = typeof opts.expectedSessionId === 'string' ? opts.expectedSessionId.trim() : '';
+  const logsDir = path.join(runtimeDir, 'logs');
+  const defaultResultFile = path.join(logsDir, `control-result-${action}-${target}-${attemptId}.txt`);
+  const resultFile = opts.resultFile
+    ? assertSafePathWithinDir(opts.resultFile, runtimeDir, 'result-file')
+    : defaultResultFile;
+  const diagFile = path.join(logsDir, `control-${action}-${target}-${attemptId}.diag.json`);
+  const execFn = opts.execFn || execFileSync;
+  const platform = opts.platform || process.platform;
+  const extraSecrets = readSessionSecrets(runtimeDir);
+
+  if (!opts.execFn) {
+    if (!fs.existsSync(runtimeDir) || !fs.existsSync(path.join(runtimeDir, '.brevik-qa-marker'))) {
+      throw new Error(`QA_SESSION_INVALID: Missing verified QA runtime directory '${runtimeDir}'.`);
+    }
+    if (!fs.existsSync(logsDir)) {
+      fs.mkdirSync(logsDir, { recursive: true });
+    }
+  }
+  if (opts.resultFile && fs.existsSync(resultFile)) {
+    throw new Error(`STALE_RESULT_FILE: Custom result file '${resultFile}' already exists before attempt '${attemptId}'.`);
+  }
+
+  let cmd;
+  let args;
+  let timeout;
+  if (platform === 'win32') {
+    cmd = 'powershell.exe';
+    args = [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      path.join(REPO_ROOT, 'tests', 'qa', 'Invoke-QaServiceControl.ps1'),
+      '-Action',
+      action,
+      '-Target',
+      target,
+      '-RuntimeDir',
+      runtimeDir,
+      '-ResultFile',
+      resultFile,
+    ];
+    timeout = 110_000;
+  } else if (platform === 'linux') {
+    cmd = process.execPath;
+    args = [
+      path.join(REPO_ROOT, 'tests', 'qa', 'linux-qa-stack.mjs'),
+      'control',
+      '--action',
+      action,
+      '--target',
+      target,
+      '--runtime-dir',
+      runtimeDir,
+      '--result-file',
+      resultFile,
+      '--attempt-id',
+      attemptId,
+      ...(expectedSessionId ? ['--expected-session-id', expectedSessionId] : []),
+      ...(opts.requireStopped ? ['--require-stopped'] : []),
+    ];
+    timeout = 140_000;
+  } else {
+    throw new Error(`Unsupported QA control platform '${platform}'. Supported: win32, linux.`);
+  }
+
+  try {
+    try {
+      execFn(cmd, args, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout,
+      });
+    } catch (err) {
+      const context = readControlFailureContext(runtimeDir, diagFile, err, extraSecrets);
+      const safeErr = new Error(
+        `QA service control failed (${action} ${target}, attempt=${attemptId}, status=${err?.status ?? 'err'}, signal=${err?.signal ?? 'none'}): ${context}`,
+      );
+      safeErr.status = err?.status;
+      safeErr.signal = err?.signal;
+      safeErr.code = err?.code;
+      safeErr.action = action;
+      safeErr.target = target;
+      safeErr.attemptId = attemptId;
+      throw sanitizeErrorObject(safeErr, { extraSecrets });
+    }
+
+    if (!fs.existsSync(resultFile)) {
+      throw sanitizeErrorObject(
+        new Error(`Service control did not produce status file for ${action} ${target} (attempt=${attemptId}) at '${resultFile}'.`),
+        { extraSecrets },
+      );
+    }
+    const resultText = fs.readFileSync(resultFile, 'utf8');
+    const parsed = parseControlResult(resultText, {
+      action,
+      target,
+      expectedAttemptId: attemptId,
+      expectedSessionId,
+      requireAttempt: platform === 'linux' && !opts.allowLegacyResult,
+      requireSession: Boolean(expectedSessionId) && platform === 'linux' && !opts.allowLegacyResult,
+    });
+    return parsed.raw;
+  } finally {
+    if (!opts.keepResultFile) {
+      try {
+        fs.rmSync(resultFile, { force: true });
+      } catch {
+        // Never mask primary control outcome or error on result cleanup failure
+      }
+    }
+  }
+}
+
+export async function withQaOutage(target, fn, opts = {}) {
+  const controlFn = opts.controlFn || controlQaService;
+  const runtimeDir = opts.runtimeDir || (() => {
+    try {
+      return resolveQaRuntimeDir();
+    } catch {
+      return '';
+    }
+  })();
+  const extraSecrets = runtimeDir ? readSessionSecrets(runtimeDir) : [];
+  let expectedSessionId = typeof opts.expectedSessionId === 'string' ? opts.expectedSessionId.trim() : '';
+  if (!expectedSessionId && runtimeDir && process.platform === 'linux') {
+    try {
+      expectedSessionId = validateRuntimeSession(runtimeDir, { requireSessionId: true }).sessionId;
+    } catch {
+      expectedSessionId = '';
+    }
+  }
+  const sharedControlOpts = {
+    ...(runtimeDir ? { runtimeDir } : {}),
+    ...(expectedSessionId ? { expectedSessionId } : {}),
+  };
   let stopped = false;
+  let needsVerifiedRecovery = false;
   let restarted = false;
+  let hasPrimaryErr = false;
+  let primaryErr = null;
+  let result;
   const restart = () => {
     if (!stopped || restarted) {
       return '';
     }
-    const startOut = controlQaService('start', target);
+    const startOut = controlFn('start', target, Object.keys(sharedControlOpts).length > 0 ? sharedControlOpts : undefined);
     restarted = true;
     return startOut;
   };
   try {
+    const stopOut = controlFn('stop', target, Object.keys(sharedControlOpts).length > 0 ? sharedControlOpts : undefined);
     stopped = true;
-    const stopOut = controlQaService('stop', target);
-    return await fn({ stopOut, restart });
-  } finally {
-    if (stopped && !restarted) {
-      controlQaService('start', target);
+    result = await fn({ stopOut, restart });
+  } catch (err) {
+    hasPrimaryErr = true;
+    primaryErr = sanitizeErrorObject(err, { extraSecrets });
+    if (!stopped && runtimeDir) {
+      const checkFn = opts.checkTargetStopped || ((t, rt) => canVerifyStoppedSessionTarget(t, rt, { expectedSessionId }));
+      let verified = false;
+      try {
+        verified = Boolean(await checkFn(target, runtimeDir));
+      } catch {
+        verified = false;
+      }
+      if (verified) {
+        stopped = true;
+        needsVerifiedRecovery = true;
+      }
     }
   }
+  if (stopped && !restarted) {
+    try {
+      const recoveryOpts = {
+        ...sharedControlOpts,
+        ...(needsVerifiedRecovery ? { requireStopped: true } : {}),
+      };
+      controlFn('start', target, Object.keys(recoveryOpts).length > 0 ? recoveryOpts : undefined);
+      restarted = true;
+    } catch (restartErr) {
+      const safeRestart = sanitizeErrorObject(restartErr, { extraSecrets });
+      if (hasPrimaryErr) {
+        const pMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+        const rMsg = safeRestart instanceof Error ? safeRestart.message : String(safeRestart);
+        const combined = new Error(`${pMsg}; QA_OUTAGE_RECOVERY_FAILED (start ${target}): ${rMsg}`);
+        combined.cause = primaryErr;
+        throw sanitizeErrorObject(combined, { extraSecrets });
+      }
+      throw safeRestart;
+    }
+  }
+  if (hasPrimaryErr) {
+    throw primaryErr;
+  }
+  return result;
 }
 
 export async function registerCustomerViaApi(request, label = 'cust') {

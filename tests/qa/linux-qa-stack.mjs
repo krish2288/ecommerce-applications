@@ -91,7 +91,7 @@ function assertIsolatedPorts(mysqlPort, otherPorts) {
   }
 }
 
-async function isPortOpen(port, host = '127.0.0.1') {
+export async function isPortOpen(port, host = '127.0.0.1') {
   return new Promise((resolve) => {
     const sock = net.createConnection({ port, host });
     const done = (open) => {
@@ -148,17 +148,77 @@ function sleep(ms, signal = null) {
   });
 }
 
-function readProcStartTimeTicks(pid) {
-  try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-    const rparen = stat.lastIndexOf(')');
-    if (rparen < 0) return null;
-    const fields = stat.slice(rparen + 2).trim().split(/\s+/);
-    // Field index 19 after comm corresponds to POSIX /proc/[pid]/stat field 22 (starttime)
-    return fields[19] || null;
-  } catch {
-    return null;
+export function parseProcStat(statContent) {
+  if (typeof statContent !== 'string' || !statContent) return null;
+  const rparen = statContent.lastIndexOf(')');
+  if (rparen < 0) return null;
+  const fields = statContent.slice(rparen + 2).trim().split(/\s+/);
+  if (fields.length < 20) return null;
+  const state = fields[0] || '';
+  const ppid = Number.parseInt(fields[1], 10);
+  // Field index 19 after comm corresponds to POSIX /proc/[pid]/stat field 22 (starttime)
+  const startTimeTicks = fields[19] || null;
+  return {
+    state,
+    ppid: Number.isSafeInteger(ppid) ? ppid : 0,
+    startTimeTicks,
+    isTerminatedState: state === 'Z' || state === 'X' || state === 'x',
+  };
+}
+
+export function inspectLinuxProcessState(pid, readers = {}) {
+  const numericPid = Number(pid);
+  if (!Number.isSafeInteger(numericPid) || numericPid <= 0) {
+    return { exists: false, state: 'MISSING', startTimeTicks: null, ppid: 0, isZombie: false, isTerminated: true, alive: false };
   }
+  const readStat = readers.readStat || ((p) => {
+    try {
+      return fs.readFileSync(`/proc/${p}/stat`, 'utf8');
+    } catch {
+      return null;
+    }
+  });
+  const statRaw = readStat(numericPid);
+  const parsed = statRaw ? parseProcStat(statRaw) : null;
+  if (parsed) {
+    return {
+      exists: true,
+      state: parsed.state,
+      startTimeTicks: parsed.startTimeTicks,
+      ppid: parsed.ppid,
+      isZombie: parsed.state === 'Z',
+      isTerminated: parsed.isTerminatedState,
+      alive: !parsed.isTerminatedState,
+    };
+  }
+  const signalAlive = readers.signalAlive || ((p) => {
+    try {
+      process.kill(p, 0);
+      return { alive: true, absent: false, state: 'UNKNOWN' };
+    } catch (err) {
+      if (err?.code === 'ESRCH') {
+        return { alive: false, absent: true, state: 'MISSING' };
+      }
+      return { alive: true, absent: false, state: err?.code || 'EPERM' };
+    }
+  });
+  const sigRes = signalAlive(numericPid);
+  const normalized = typeof sigRes === 'object' && sigRes !== null
+    ? { alive: Boolean(sigRes.alive), absent: Boolean(sigRes.absent), state: sigRes.state || (sigRes.alive ? 'UNKNOWN' : 'MISSING') }
+    : { alive: Boolean(sigRes), absent: !sigRes, state: sigRes ? 'UNKNOWN' : 'MISSING' };
+  return {
+    exists: !normalized.absent,
+    state: normalized.state,
+    startTimeTicks: null,
+    ppid: 0,
+    isZombie: false,
+    isTerminated: normalized.absent,
+    alive: normalized.alive,
+  };
+}
+
+function readProcStartTimeTicks(pid) {
+  return inspectLinuxProcessState(pid).startTimeTicks;
 }
 
 function readProcCmdline(pid) {
@@ -169,13 +229,8 @@ function readProcCmdline(pid) {
   }
 }
 
-function isProcessAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+export function isProcessAlive(pid, readers = {}) {
+  return inspectLinuxProcessState(pid, readers).alive;
 }
 
 function resolveJavaExe() {
@@ -241,7 +296,7 @@ export function sanitizeDiagnosticText(rawText, opts = {}) {
   const keepTail = Boolean(opts.keepTail);
   let text = String(rawText ?? '');
   text = text.replace(/(https?:\/\/)([^:@\s/]+(?::[^@\s/]+)?@)/gi, '$1<REDACTED>@');
-  text = text.replace(/((?:proxy-)?authorization\s*:\s*)(?:bearer|basic|token|digest)?[^\r\n]*/gi, '$1<REDACTED>');
+  text = text.replace(/((?:proxy-)?authorization\s*:\s*)(?:(?:bearer|basic|token)\s+\S+|digest\s+[^\r\n|;]+|[^\r\n|;]+)/gi, '$1<REDACTED>');
   text = text.replace(/\b(bearer\s+)[A-Za-z0-9._\-+=]+/gi, '$1<REDACTED>');
   text = text.replace(
     /([A-Za-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|pwd|credential)\b\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s;|&]+)/gi,
@@ -268,6 +323,77 @@ export function sanitizeDiagnosticText(rawText, opts = {}) {
     return `${marker}${buf.subarray(buf.length - keep).toString('utf8')}`;
   }
   return `${buf.subarray(0, keep).toString('utf8')}${marker}`;
+}
+
+export function extractSessionSecrets(envData) {
+  if (!envData || typeof envData !== 'object') return [];
+  return [envData.dbPass, envData.jwtSecret, envData.internalSecret].filter((v) => typeof v === 'string' && v.length >= 6);
+}
+
+export function sanitizeErrorObject(err, opts = {}, depth = 0) {
+  if (err === null || err === undefined) return err;
+  if (typeof err === 'string') {
+    return sanitizeDiagnosticText(err, { maxBytes: opts.maxBytes ?? 2048, keepTail: false, envMap: opts.envMap, extraSecrets: opts.extraSecrets });
+  }
+  if (typeof err !== 'object') return err;
+  const msg = sanitizeDiagnosticText(err.message ?? String(err), { maxBytes: opts.maxBytes ?? 2048, keepTail: false, envMap: opts.envMap, extraSecrets: opts.extraSecrets });
+  const safeErr = new Error(msg);
+  safeErr.name = typeof err.name === 'string' && err.name ? err.name : 'Error';
+  for (const key of ['code', 'status', 'signal', 'timedOut', 'action', 'target', 'attemptId']) {
+    const val = err[key];
+    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+      safeErr[key] = typeof val === 'string'
+        ? sanitizeDiagnosticText(val, { maxBytes: 256, envMap: opts.envMap, extraSecrets: opts.extraSecrets })
+        : val;
+    }
+  }
+  if (err.suiteMetrics && typeof err.suiteMetrics === 'object') {
+    safeErr.suiteMetrics = { ...err.suiteMetrics };
+  }
+  if (typeof err.stack === 'string') {
+    const cleanStack = sanitizeDiagnosticText(err.stack, { maxBytes: 4096, envMap: opts.envMap, extraSecrets: opts.extraSecrets });
+    Object.defineProperty(safeErr, 'stack', { value: cleanStack, configurable: true, writable: true, enumerable: false });
+  }
+  if (err.cause !== undefined && depth < 2) {
+    const cleanCause = sanitizeErrorObject(err.cause, opts, depth + 1);
+    Object.defineProperty(safeErr, 'cause', { value: cleanCause, configurable: true, writable: true, enumerable: false });
+  }
+  return safeErr;
+}
+
+export function assertSafePathWithinDir(targetPath, baseDir, label = 'path') {
+  const absBase = path.resolve(baseDir);
+  const absTarget = path.resolve(targetPath);
+  const realBase = fs.existsSync(absBase) ? fs.realpathSync(absBase) : absBase;
+  const parent = path.dirname(absTarget);
+  const realParent = fs.existsSync(parent) ? fs.realpathSync(parent) : parent;
+  const resolvedTarget = path.join(realParent, path.basename(absTarget));
+  const rel = path.relative(realBase, resolvedTarget);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error(`UNSAFE_FILE_PATH: ${label} '${targetPath}' must reside inside '${baseDir}'.`);
+  }
+  return absTarget;
+}
+
+export function validateAttemptId(attemptId) {
+  if (typeof attemptId !== 'string' || !/^[A-Za-z0-9_-]{4,64}$/.test(attemptId)) {
+    throw new Error('INVALID_ATTEMPT_ID: Attempt identifier must be 4-64 alphanumeric/underscore/hyphen characters.');
+  }
+  return attemptId;
+}
+
+export function isValidTargetPort(port) {
+  const n = Number(port);
+  return Number.isSafeInteger(n) && n >= 1024 && n <= 65535 && n !== 3306;
+}
+
+export function getExpectedTargetPort(target, envData) {
+  if (!envData || typeof envData !== 'object') return null;
+  if (target === 'mysql') return Number(envData.mysqlPort);
+  if (target === 'kafka') return Number(envData.kafkaPort);
+  const gatewayPort = Number(envData.gatewayPort || DEFAULTS.gatewayPort);
+  const defs = getServiceDefs(gatewayPort);
+  return defs[target] ? Number(defs[target].port) : null;
 }
 
 const REQUIRED_KAFKA_ARTIFACTS = ['kafka_2.13', 'kafka-clients', 'kafka-server', 'kafka-raft'];
@@ -665,7 +791,7 @@ async function ensureKafkaReadyAndTopics(javaExe, kafkaCp, runtimeDir, kafkaPort
   throw new Error(`Failed Kafka Admin readiness/topic init on 127.0.0.1:${kafkaPort}: ${lastErr?.stderr || lastErr?.message}`);
 }
 
-async function launchKafkaProcess({ javaExe, kafkaCp, runtimeDir, kafkaPort, registry, pidFile, lockSignal = null }) {
+async function launchKafkaProcess({ javaExe, kafkaCp, runtimeDir, kafkaPort, registry, pidFile, lockSignal = null, sessionId = null }) {
   const kraftConf = path.join(runtimeDir, 'conf', 'kraft-server.properties');
   const entry = await spawnTrackedProcess(registry, pidFile, {
     name: 'kafka',
@@ -677,6 +803,7 @@ async function launchKafkaProcess({ javaExe, kafkaCp, runtimeDir, kafkaPort, reg
     errLog: path.join(runtimeDir, 'logs', 'kafka.err.log'),
     commandMatch: kraftConf,
     port: kafkaPort,
+    sessionId,
   });
   try {
     const deadline = Date.now() + 35_000;
@@ -699,7 +826,7 @@ async function launchKafkaProcess({ javaExe, kafkaCp, runtimeDir, kafkaPort, reg
   }
 }
 
-async function launchServiceProcess({ name, def, runtimeDir, javaExe, serviceEnv, registry, pidFile }) {
+async function launchServiceProcess({ name, def, runtimeDir, javaExe, serviceEnv, registry, pidFile, sessionId = null }) {
   const jarFull = path.join(REPO_ROOT, def.jar);
   return spawnTrackedProcess(registry, pidFile, {
     name,
@@ -721,14 +848,22 @@ async function launchServiceProcess({ name, def, runtimeDir, javaExe, serviceEnv
     errLog: path.join(runtimeDir, 'logs', `${name}.err.log`),
     commandMatch: runtimeDir,
     port: def.port,
+    sessionId,
   });
 }
 
+function writeTextAtomic(filePath, content, mode = undefined) {
+  const tmpPath = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmpPath, content, mode !== undefined ? { encoding: 'utf8', mode } : 'utf8');
+    fs.renameSync(tmpPath, filePath);
+  } finally {
+    fs.rmSync(tmpPath, { force: true });
+  }
+}
+
 function writeJsonAtomic(filePath, data, mode = undefined) {
-  const tmpPath = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(2).toString('hex')}`;
-  const content = JSON.stringify(data, null, 2);
-  fs.writeFileSync(tmpPath, content, mode ? { encoding: 'utf8', mode } : 'utf8');
-  fs.renameSync(tmpPath, filePath);
+  writeTextAtomic(filePath, JSON.stringify(data, null, 2), mode);
 }
 
 function signalLockHolderGroup(child, sig) {
@@ -944,20 +1079,22 @@ export async function withRuntimeLock(runtimeDir, fn, opts = {}) {
 
 export function evaluateOwnedProcessIdentity(entry, readers = {}) {
   const pid = Number(entry?.pid);
-  const isAlive = readers.isAlive || isProcessAlive;
-  const readStartTicks = readers.readStartTicks || readProcStartTimeTicks;
-  const readCmdline = readers.readCmdline || readProcCmdline;
-
   if (!Number.isSafeInteger(pid) || pid <= 0) {
     return 'SKIPPED_IDENTITY_UNVERIFIED';
   }
-  if (!isAlive(pid)) {
+  const useProcStat = Boolean(readers.readStat || (!readers.readStartTicks && !readers.isAlive));
+  const procState = useProcStat ? inspectLinuxProcessState(pid, readers) : null;
+  if (procState && !procState.exists) {
     return 'EXITED';
   }
+  const isAlive = readers.isAlive || (procState ? () => procState.alive : isProcessAlive);
+  const readStartTicks = readers.readStartTicks || (procState ? () => procState.startTimeTicks : readProcStartTimeTicks);
+  const readCmdline = readers.readCmdline || readProcCmdline;
+
   const expectedTicks = typeof entry?.startTimeTicks === 'string' ? entry.startTimeTicks.trim() : '';
   const commandMatch = typeof entry?.commandMatch === 'string' ? entry.commandMatch : '';
   if (!expectedTicks || !commandMatch) {
-    return 'SKIPPED_IDENTITY_UNVERIFIED';
+    return isAlive(pid) ? 'SKIPPED_IDENTITY_UNVERIFIED' : 'EXITED';
   }
   const actualTicks = readStartTicks(pid);
   if (!actualTicks) {
@@ -966,8 +1103,25 @@ export function evaluateOwnedProcessIdentity(entry, readers = {}) {
   if (actualTicks !== expectedTicks) {
     return 'SKIPPED_PID_REUSED';
   }
+  // Kernel frees mm_struct/cmdline on zombie (Z) or dead (X) tasks; starttime match proves prior ownership.
+  if ((procState && procState.isTerminated) || !isAlive(pid)) {
+    return 'EXITED';
+  }
   const cmdline = readCmdline(pid);
   if (!cmdline) {
+    if (useProcStat) {
+      const refreshedState = inspectLinuxProcessState(pid, readers);
+      if (!refreshedState.exists) {
+        return 'EXITED';
+      }
+      if (refreshedState.startTimeTicks && refreshedState.startTimeTicks !== expectedTicks) {
+        return 'SKIPPED_PID_REUSED';
+      }
+      if (refreshedState.isTerminated) {
+        return 'EXITED';
+      }
+      return 'SKIPPED_IDENTITY_UNVERIFIED';
+    }
     return isAlive(pid) ? 'SKIPPED_IDENTITY_UNVERIFIED' : 'EXITED';
   }
   if (!cmdline.includes(commandMatch)) {
@@ -1115,6 +1269,7 @@ export async function spawnTrackedProcess(registry, pidFile, opts) {
     startTimeTicks,
     commandMatch,
     port,
+    ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
     startedAt: new Date().toISOString(),
   };
   const nextRegistry = [...registry.filter((e) => e.name !== name), entry];
@@ -1185,7 +1340,20 @@ export function evaluateDockerOwnership(entry, inspectResult) {
   return inspectResult.info?.State?.Running ? 'OWNED_RUNNING' : 'OWNED_STOPPED';
 }
 
-export async function stopTrackedEntry(entry, envData, { removeContainer = false, requirePortReleased = true, assertLockHeld = null, lockSignal = null } = {}) {
+export async function stopTrackedEntry(
+  entry,
+  envData,
+  {
+    removeContainer = false,
+    requirePortReleased = true,
+    assertLockHeld = null,
+    lockSignal = null,
+    evalIdentityFn = evaluateOwnedProcessIdentity,
+    isAliveFn = isProcessAlive,
+    waitPortReleasedFn = waitPortReleased,
+    killFn = (p, sig) => process.kill(p, sig),
+  } = {},
+) {
   if (entry?.kind === 'unresolved_process') {
     return entry.reason || 'UNRESOLVED_PROCESS_IDENTITY';
   }
@@ -1279,10 +1447,10 @@ export async function stopTrackedEntry(entry, envData, { removeContainer = false
   }
 
   const pid = Number(entry?.pid);
-  const preStatus = evaluateOwnedProcessIdentity(entry);
+  const preStatus = evalIdentityFn(entry);
   if (preStatus === 'EXITED') {
     if (!requirePortReleased) return 'ALREADY_EXITED';
-    const released = await waitPortReleased(entry.port, 1000);
+    const released = await waitPortReleasedFn(entry.port, 1000);
     return released ? 'ALREADY_EXITED' : `STOP_ERROR: port ${entry.port} still listening after PID ${pid} exited`;
   }
   if (preStatus !== 'OWNED') {
@@ -1290,15 +1458,15 @@ export async function stopTrackedEntry(entry, envData, { removeContainer = false
   }
 
   try {
-    process.kill(pid, 'SIGTERM');
+    killFn(pid, 'SIGTERM');
   } catch {
     // Re-check liveness below
   }
 
   const gracefulDeadline = Date.now() + 8000;
   while (Date.now() < gracefulDeadline) {
-    if (!isProcessAlive(pid)) {
-      if (!requirePortReleased || (await waitPortReleased(entry.port, 2500))) {
+    if (!isAliveFn(pid)) {
+      if (!requirePortReleased || (await waitPortReleasedFn(entry.port, 2500))) {
         return 'STOPPED_GRACEFUL';
       }
       return `STOP_ERROR: port ${entry.port} still listening after PID ${pid} exited`;
@@ -1307,9 +1475,9 @@ export async function stopTrackedEntry(entry, envData, { removeContainer = false
   }
 
   assertLockHeld?.();
-  const killStatus = evaluateOwnedProcessIdentity(entry);
+  const killStatus = evalIdentityFn(entry);
   if (killStatus === 'EXITED') {
-    if (!requirePortReleased || (await waitPortReleased(entry.port, 2500))) {
+    if (!requirePortReleased || (await waitPortReleasedFn(entry.port, 2500))) {
       return 'STOPPED_GRACEFUL';
     }
     return `STOP_ERROR: port ${entry.port} still listening after PID ${pid} exited`;
@@ -1320,20 +1488,20 @@ export async function stopTrackedEntry(entry, envData, { removeContainer = false
 
   assertLockHeld?.();
   try {
-    process.kill(pid, 'SIGKILL');
+    killFn(pid, 'SIGKILL');
   } catch {
     // Check exit below
   }
   const forceDeadline = Date.now() + 5000;
   while (Date.now() < forceDeadline) {
-    if (!isProcessAlive(pid)) break;
+    if (!isAliveFn(pid)) break;
     await sleep(150, lockSignal);
   }
-  if (isProcessAlive(pid)) {
+  if (isAliveFn(pid)) {
     return `STOP_ERROR: PID ${pid} (${entry.name}) refused to terminate`;
   }
   if (requirePortReleased) {
-    const released = await waitPortReleased(entry.port, 2500);
+    const released = await waitPortReleasedFn(entry.port, 2500);
     if (!released) {
       return `STOP_ERROR: port ${entry.port} still listening after stopping ${entry.name}`;
     }
@@ -1341,17 +1509,72 @@ export async function stopTrackedEntry(entry, envData, { removeContainer = false
   return 'STOPPED_FORCE';
 }
 
-function readRuntimeState(runtimeDir) {
-  const marker = path.join(runtimeDir, MARKER_NAME);
+export function validateRuntimeSession(runtimeDir, opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const requireSessionId = opts.requireSessionId ?? platform === 'linux';
+  const expectedSessionId = typeof opts.expectedSessionId === 'string' ? opts.expectedSessionId.trim() : '';
+
+  const markerPath = path.join(runtimeDir, MARKER_NAME);
   const envPath = path.join(runtimeDir, 'qa-env.json');
   const pidFile = path.join(runtimeDir, 'pids.json');
-  if (!fs.existsSync(marker) || !fs.existsSync(envPath) || !fs.existsSync(pidFile)) {
+  if (!fs.existsSync(markerPath) || !fs.existsSync(envPath) || !fs.existsSync(pidFile)) {
     throw new Error(`QA_SESSION_INVALID: Missing marker/env/pids inside '${runtimeDir}'. Refusing unowned action.`);
   }
-  const envData = JSON.parse(fs.readFileSync(envPath, 'utf8'));
-  const registry = JSON.parse(fs.readFileSync(pidFile, 'utf8'));
+  for (const reqFile of [markerPath, envPath, pidFile]) {
+    const lst = fs.lstatSync(reqFile);
+    if (lst.isSymbolicLink() || !lst.isFile()) {
+      throw new Error(`QA_SESSION_INVALID: '${reqFile}' must be a regular file.`);
+    }
+  }
+
+  const markerText = fs.readFileSync(markerPath, 'utf8').replace(/^\uFEFF/, '');
+  const markerLines = markerText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (markerLines[0] !== 'brevik-qa-runtime') {
+    throw new Error(`QA_MARKER_INVALID: Unexpected marker header in '${markerPath}'.`);
+  }
+  const createdLine = markerLines.find((l) => l.startsWith('created='));
+  const createdVal = createdLine ? createdLine.slice('created='.length).trim() : '';
+  if (!createdVal || Number.isNaN(Date.parse(createdVal))) {
+    throw new Error(`QA_MARKER_INVALID: Missing or invalid created timestamp in '${markerPath}'.`);
+  }
+  const sessionLine = markerLines.find((l) => l.startsWith('sessionId='));
+  const markerSessionId = sessionLine ? sessionLine.slice('sessionId='.length).trim() : '';
+
+  let envData;
+  let registry;
+  try {
+    envData = JSON.parse(fs.readFileSync(envPath, 'utf8'));
+    registry = JSON.parse(fs.readFileSync(pidFile, 'utf8'));
+  } catch (err) {
+    throw new Error(`QA_SESSION_INVALID: Unreadable qa-env.json or pids.json inside '${runtimeDir}': ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!envData || typeof envData !== 'object' || Array.isArray(envData)) {
+    throw new Error(`QA_SESSION_INVALID: Malformed qa-env.json inside '${runtimeDir}'.`);
+  }
+  if (!Array.isArray(registry)) {
+    throw new Error(`QA_SESSION_INVALID: Malformed pids.json inside '${runtimeDir}'.`);
+  }
+
   assertIsolatedPorts(Number(envData.mysqlPort), [Number(envData.kafkaPort), Number(envData.gatewayPort), Number(envData.spaPort)]);
-  return { envPath, pidFile, envData, registry };
+
+  const envSessionId = typeof envData.sessionId === 'string' ? envData.sessionId.trim() : '';
+  if (requireSessionId || expectedSessionId || markerSessionId || envSessionId) {
+    if (!markerSessionId || !/^[a-f0-9]{8,64}$/i.test(markerSessionId)) {
+      throw new Error(`QA_MARKER_INVALID: Missing or malformed sessionId in '${markerPath}'.`);
+    }
+    if (!envSessionId || markerSessionId !== envSessionId) {
+      throw new Error(`QA_SESSION_MISMATCH: Marker sessionId '${markerSessionId}' does not match qa-env sessionId '${envSessionId}'.`);
+    }
+    if (expectedSessionId && envSessionId !== expectedSessionId) {
+      throw new Error(`SESSION_MISMATCH: Active session '${envSessionId}' does not match expected '${expectedSessionId}'.`);
+    }
+  }
+
+  return { markerPath, envPath, pidFile, envData, registry, sessionId: envSessionId || markerSessionId || '' };
+}
+
+function readRuntimeState(runtimeDir, expectedSessionId = '') {
+  return validateRuntimeSession(runtimeDir, { requireSessionId: true, expectedSessionId });
 }
 
 async function startStack(opts) {
@@ -1551,7 +1774,7 @@ async function startStack(opts) {
     });
 
     lockCtx.assertLockHeld();
-    await launchKafkaProcess({ javaExe, kafkaCp, runtimeDir, kafkaPort, registry, pidFile, lockSignal: lockCtx.lockSignal });
+    await launchKafkaProcess({ javaExe, kafkaCp, runtimeDir, kafkaPort, registry, pidFile, lockSignal: lockCtx.lockSignal, sessionId });
 
     // 3. Start Spring Boot microservices in tiers
     const serviceEnv = buildServiceEnv(defs, envData);
@@ -1560,7 +1783,7 @@ async function startStack(opts) {
       const started = [];
       for (const [svc, def] of tierEntries) {
         lockCtx.assertLockHeld();
-        const entry = await launchServiceProcess({ name: svc, def, runtimeDir, javaExe, serviceEnv, registry, pidFile });
+        const entry = await launchServiceProcess({ name: svc, def, runtimeDir, javaExe, serviceEnv, registry, pidFile, sessionId });
         started.push({ name: svc, pid: entry.pid, port: def.port });
       }
       for (const item of started) {
@@ -1600,6 +1823,7 @@ async function startStack(opts) {
       errLog: path.join(logsDir, 'spa.err.log'),
       commandMatch: proxyScript,
       port: spaPort,
+      sessionId,
     });
     await waitHttpHealth(`http://127.0.0.1:${spaPort}/`, 'spa', spaEntry.pid, false, 15_000, lockCtx.lockSignal);
       lockCtx.assertLockHeld();
@@ -1634,12 +1858,13 @@ async function startStack(opts) {
           rollbackErr = stopErr;
         }
       }
+      const sessionSecrets = [dbPass, jwtSecret, internalSecret];
       if (rollbackErr) {
         const primaryMsg = err instanceof Error ? err.message : String(err);
         const stopMsg = rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr);
-        throw new Error(`${primaryMsg}; ROLLBACK_CLEANUP_INCOMPLETE: ${stopMsg}`, { cause: err });
+        throw sanitizeErrorObject(new Error(`${primaryMsg}; ROLLBACK_CLEANUP_INCOMPLETE: ${stopMsg}`, { cause: err }), { extraSecrets: sessionSecrets });
       }
-      throw err;
+      throw sanitizeErrorObject(err, { extraSecrets: sessionSecrets });
     }
   });
 }
@@ -1748,106 +1973,507 @@ async function stopStack(opts) {
   return withRuntimeLock(runtimeDir, (lockCtx) => stopStackUnlocked(opts, lockCtx));
 }
 
+function readBoundedTail(filePath, maxBytes = 1500, extraSecrets = []) {
+  try {
+    if (!fs.existsSync(filePath)) return '';
+    const raw = fs.readFileSync(filePath, 'utf8');
+    return sanitizeDiagnosticText(raw, { maxBytes, keepTail: true, extraSecrets });
+  } catch {
+    return '';
+  }
+}
+
+function pruneControlDiagnostics(logsDir, maxFiles = 24) {
+  try {
+    const entries = fs
+      .readdirSync(logsDir)
+      .filter((name) => name.startsWith('control-') && name.endsWith('.diag.json'))
+      .map((name) => {
+        const full = path.join(logsDir, name);
+        return { full, mtimeMs: fs.statSync(full).mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const stale of entries.slice(maxFiles)) {
+      fs.rmSync(stale.full, { force: true });
+    }
+  } catch {
+    // Best-effort diagnostic retention cap
+  }
+}
+
+function writeControlDiagnostic({
+  runtimeDir,
+  action,
+  target,
+  attemptId = '',
+  sessionId = '',
+  entry = null,
+  port = 0,
+  preState = null,
+  postState = null,
+  stopStatus = null,
+  error = null,
+  extraSecrets = [],
+}) {
+  try {
+    const logsDir = path.join(runtimeDir, 'logs');
+    fs.mkdirSync(logsDir, { recursive: true, mode: 0o700 });
+    const fileName = attemptId ? `control-${action}-${target}-${attemptId}.diag.json` : `control-${action}-${target}.diag.json`;
+    const diagPath = path.join(logsDir, fileName);
+    const logCandidates = target === 'kafka'
+      ? [path.join(logsDir, 'kafka.err.log'), path.join(logsDir, 'kafka.out.log')]
+      : [path.join(logsDir, `${target}.err.log`), path.join(logsDir, `${target}.out.log`)];
+    const logTails = {};
+    for (const lp of logCandidates) {
+      const tail = readBoundedTail(lp, 1200, extraSecrets);
+      if (tail) logTails[path.basename(lp)] = tail;
+    }
+    const diag = {
+      timestamp: new Date().toISOString(),
+      action,
+      target,
+      attemptId: attemptId || null,
+      sessionId: sessionId || null,
+      pid: entry?.pid ? Number(entry.pid) : null,
+      port: Number(port || entry?.port || 0) || null,
+      preState,
+      postState,
+      stopStatus,
+      error: error ? sanitizeDiagnosticText(error instanceof Error ? error.message : String(error), { maxBytes: 1024, extraSecrets }) : null,
+      logTails,
+    };
+    writeTextAtomic(diagPath, `${JSON.stringify(diag, null, 2)}\n`, 0o600);
+    pruneControlDiagnostics(logsDir, 24);
+    return { diagPath, diag };
+  } catch {
+    return null;
+  }
+}
+
 async function controlTarget(opts) {
   assertLinuxRuntime('control');
   const action = opts.action;
   const target = opts.target;
   const runtimeDir = path.resolve(opts['runtime-dir'] || path.join(RUNTIME_PARENT, 'active'));
-  const resultFile = opts['result-file'];
+  const rawResultFile = opts['result-file'];
+  const expectedSessionId = typeof opts['expected-session-id'] === 'string' ? opts['expected-session-id'].trim() : '';
+  const attemptId = opts['attempt-id'] !== undefined ? validateAttemptId(String(opts['attempt-id'])) : '';
+  const requireStopped = opts['require-stopped'] === 'true' || opts['require-stopped'] === true;
+
   if (!['stop', 'start'].includes(action)) throw new Error(`Invalid control action '${action}'.`);
   if (!['catalog', 'inventory', 'order', 'payment', 'notification', 'kafka', 'mysql'].includes(target)) {
     throw new Error(`Invalid control target '${target}'.`);
   }
+  const resultFile = rawResultFile ? assertSafePathWithinDir(rawResultFile, runtimeDir, 'result-file') : '';
 
   return withRuntimeLock(runtimeDir, async (lockCtx) => {
     lockCtx.assertLockHeld();
-    const { pidFile, envData, registry } = readRuntimeState(runtimeDir);
+    const { pidFile, envData, registry, sessionId } = readRuntimeState(runtimeDir, expectedSessionId);
+    const extraSecrets = extractSessionSecrets(envData);
     const defs = getServiceDefs(Number(envData.gatewayPort));
-
-    if (action === 'stop') {
-      const entry = registry.find((e) => e.name === target);
-      if (!entry) throw new Error(`TARGET_NOT_TRACKED: No active PID entry for '${target}'.`);
-      lockCtx.assertLockHeld();
-      const status = await stopTrackedEntry(entry, envData, {
-        removeContainer: false,
-        requirePortReleased: true,
-        assertLockHeld: () => lockCtx.assertLockHeld(),
-        lockSignal: lockCtx.lockSignal,
-      });
-      if (!SAFE_STOP_STATUSES.has(status)) {
-        throw new Error(`UNSAFE_STOP_STATUS: Stopping '${target}' returned '${status}'.`);
-      }
-      const msg = `QA_CONTROL_STOP target=${target} status=${status} port=${entry.port}`;
-      if (resultFile) fs.writeFileSync(resultFile, `${msg}\n`, 'utf8');
-      console.log(msg);
-      return;
+    const expectedPort = getExpectedTargetPort(target, envData);
+    let activeEntry = registry.find((e) => e.name === target) || null;
+    if (activeEntry?.sessionId && sessionId && activeEntry.sessionId !== sessionId) {
+      throw sanitizeErrorObject(
+        new Error(`SESSION_MISMATCH: Tracked entry for '${target}' belongs to session '${activeEntry.sessionId}', expected '${sessionId}'.`),
+        { extraSecrets },
+      );
     }
+    const preStartPid = activeEntry?.pid ?? null;
+    let preState = activeEntry?.pid ? inspectLinuxProcessState(activeEntry.pid) : null;
+    let stopStatus = null;
+    const suffix = `${sessionId ? ` session=${sessionId}` : ''}${attemptId ? ` attempt=${attemptId}` : ''}`;
 
-    if (target === 'mysql') {
-      const port = Number(envData.mysqlPort);
-      const mysqlEntry = registry.find((e) => e.name === 'mysql');
-      if (!mysqlEntry) throw new Error('TARGET_NOT_TRACKED: No MySQL registry entry.');
-      const containerRef = mysqlEntry.containerId || mysqlEntry.containerName || envData.mysqlContainer;
-      const inspected = inspectDockerContainer(containerRef);
-      const ownership = evaluateDockerOwnership(mysqlEntry, inspected);
-      if (ownership !== 'OWNED_STOPPED') {
-        throw new Error(`MYSQL_RESTART_REFUSED: Expected stopped owned container for '${containerRef}', got '${ownership}'.`);
-      }
-      const verifiedCid = inspected.info?.Id || containerRef;
-      if (!mysqlEntry.containerId && verifiedCid) {
-        mysqlEntry.containerId = verifiedCid;
-        writeJsonAtomic(pidFile, registry);
-      }
-      await assertPortsAvailable([port]);
-      lockCtx.assertLockHeld();
-      try {
-        execFileSync('docker', ['start', verifiedCid], { stdio: 'ignore', timeout: 30_000 });
-        await waitMysqlReady(port, envData.dbUser, envData.dbPass, 45_000, lockCtx.lockSignal);
-      } catch (err) {
-        await stopTrackedEntry(mysqlEntry, envData, { removeContainer: false, requirePortReleased: false }).catch(() => {});
-        throw err;
-      }
-      const msg = `QA_CONTROL_START target=mysql pid=0 port=${port}`;
-      if (resultFile) fs.writeFileSync(resultFile, `${msg}\n`, 'utf8');
-      console.log(msg);
-      return;
-    }
-
-    const existingTarget = registry.find((e) => e.name === target);
-    if (existingTarget && evaluateOwnedProcessIdentity(existingTarget) === 'OWNED') {
-      throw new Error(`TARGET_ALREADY_RUNNING: '${target}' (PID ${existingTarget.pid}) is still alive.`);
-    }
-
-    const javaExe = resolveJavaExe();
-    if (target === 'kafka') {
-      const kafkaPort = Number(envData.kafkaPort);
-      const kafkaControllerPort = Number(envData.kafkaControllerPort || kafkaPort + 1);
-      assertIsolatedPorts(Number(envData.mysqlPort), [kafkaPort, kafkaControllerPort]);
-      await assertPortsAvailable([kafkaPort, kafkaControllerPort]);
-      lockCtx.assertLockHeld();
-      const kafkaCp = resolveKafkaClasspath(path.dirname(runtimeDir), javaExe, { preparedCpFile: envData.kafkaCpFile });
-      const entry = await launchKafkaProcess({ javaExe, kafkaCp, runtimeDir, kafkaPort, registry, pidFile, lockSignal: lockCtx.lockSignal });
-      const msg = `QA_CONTROL_START target=kafka pid=${entry.pid} port=${kafkaPort}`;
-      if (resultFile) fs.writeFileSync(resultFile, `${msg}\n`, 'utf8');
-      console.log(msg);
-      return;
-    }
-
-    const def = defs[target];
-    await assertPortsAvailable([def.port]);
-    lockCtx.assertLockHeld();
-    const serviceEnv = buildServiceEnv(defs, envData);
-    const entry = await launchServiceProcess({ name: target, def, runtimeDir, javaExe, serviceEnv, registry, pidFile });
     try {
-      await waitHttpHealth(`http://127.0.0.1:${def.port}/actuator/health`, target, entry.pid, true, 85_000, lockCtx.lockSignal);
+      if (action === 'stop') {
+        if (!activeEntry) throw new Error(`TARGET_NOT_TRACKED: No active PID entry for '${target}'.`);
+        if (!isValidTargetPort(activeEntry.port) || Number(activeEntry.port) !== expectedPort) {
+          throw new Error(`INVALID_TARGET_METADATA: Target '${target}' has invalid/mismatched port '${activeEntry.port}' (expected '${expectedPort}').`);
+        }
+        lockCtx.assertLockHeld();
+        stopStatus = await stopTrackedEntry(activeEntry, envData, {
+          removeContainer: false,
+          requirePortReleased: true,
+          assertLockHeld: () => lockCtx.assertLockHeld(),
+          lockSignal: lockCtx.lockSignal,
+        });
+        if (!SAFE_STOP_STATUSES.has(stopStatus)) {
+          throw new Error(`UNSAFE_STOP_STATUS: Stopping '${target}' returned '${stopStatus}'.`);
+        }
+        const msg = `QA_CONTROL_STOP target=${target} status=${stopStatus} port=${activeEntry.port}${suffix}`;
+        if (resultFile) writeTextAtomic(resultFile, `${msg}\n`, 0o600);
+        console.log(msg);
+        return;
+      }
+
+      if (target === 'mysql') {
+        if (requireStopped) {
+          throw new Error('UNSAFE_RECOVERY_STATE: Automated outage recovery does not authorize MySQL restart.');
+        }
+        const port = Number(envData.mysqlPort);
+        const mysqlEntry = registry.find((e) => e.name === 'mysql');
+        if (!mysqlEntry) throw new Error('TARGET_NOT_TRACKED: No MySQL registry entry.');
+        if (!isValidTargetPort(mysqlEntry.port) || Number(mysqlEntry.port) !== port) {
+          throw new Error(`INVALID_TARGET_METADATA: MySQL entry has invalid port '${mysqlEntry.port}'.`);
+        }
+        activeEntry = mysqlEntry;
+        const containerRef = mysqlEntry.containerId || mysqlEntry.containerName || envData.mysqlContainer;
+        const inspected = inspectDockerContainer(containerRef);
+        const ownership = evaluateDockerOwnership(mysqlEntry, inspected);
+        if (ownership !== 'OWNED_STOPPED') {
+          throw new Error(`MYSQL_RESTART_REFUSED: Expected stopped owned container for '${containerRef}', got '${ownership}'.`);
+        }
+        const verifiedCid = inspected.info?.Id || containerRef;
+        if (!mysqlEntry.containerId && verifiedCid) {
+          mysqlEntry.containerId = verifiedCid;
+          writeJsonAtomic(pidFile, registry);
+        }
+        await assertPortsAvailable([port]);
+        lockCtx.assertLockHeld();
+        try {
+          execFileSync('docker', ['start', verifiedCid], { stdio: 'ignore', timeout: 30_000 });
+          await waitMysqlReady(port, envData.dbUser, envData.dbPass, 45_000, lockCtx.lockSignal);
+        } catch (err) {
+          await stopTrackedEntry(mysqlEntry, envData, { removeContainer: false, requirePortReleased: false }).catch(() => {});
+          throw sanitizeErrorObject(err, { extraSecrets });
+        }
+        const msg = `QA_CONTROL_START target=mysql pid=0 port=${port}${suffix}`;
+        if (resultFile) writeTextAtomic(resultFile, `${msg}\n`, 0o600);
+        console.log(msg);
+        return;
+      }
+
+      if (activeEntry && !isValidTargetPort(activeEntry.port)) {
+        throw new Error(`INVALID_TARGET_METADATA: Target '${target}' has invalid port '${activeEntry.port}'.`);
+      }
+      const existingIdentity = activeEntry ? evaluateOwnedProcessIdentity(activeEntry) : 'ABSENT';
+      if (existingIdentity === 'OWNED') {
+        throw new Error(`TARGET_ALREADY_RUNNING: '${target}' (PID ${activeEntry.pid}) is still alive.`);
+      }
+      if (requireStopped) {
+        if (!activeEntry) {
+          throw new Error(`TARGET_NOT_TRACKED: Cannot recover '${target}' without verified prior session entry.`);
+        }
+        if (Number(activeEntry.port) !== expectedPort) {
+          throw new Error(`INVALID_TARGET_METADATA: Target '${target}' port '${activeEntry.port}' does not match expected '${expectedPort}'.`);
+        }
+        if (existingIdentity !== 'EXITED') {
+          throw new Error(`UNSAFE_RECOVERY_STATE: Expected '${target}' to be EXITED, observed '${existingIdentity}'.`);
+        }
+      }
+
+      const javaExe = resolveJavaExe();
+      if (target === 'kafka') {
+        const kafkaPort = Number(envData.kafkaPort);
+        const kafkaControllerPort = Number(envData.kafkaControllerPort || kafkaPort + 1);
+        assertIsolatedPorts(Number(envData.mysqlPort), [kafkaPort, kafkaControllerPort]);
+        await assertPortsAvailable([kafkaPort, kafkaControllerPort]);
+        lockCtx.assertLockHeld();
+        const kafkaCp = resolveKafkaClasspath(path.dirname(runtimeDir), javaExe, { preparedCpFile: envData.kafkaCpFile });
+        const entry = await launchKafkaProcess({ javaExe, kafkaCp, runtimeDir, kafkaPort, registry, pidFile, lockSignal: lockCtx.lockSignal, sessionId });
+        activeEntry = entry;
+        const msg = `QA_CONTROL_START target=kafka pid=${entry.pid} port=${kafkaPort}${suffix}`;
+        if (resultFile) writeTextAtomic(resultFile, `${msg}\n`, 0o600);
+        console.log(msg);
+        return;
+      }
+
+      const def = defs[target];
+      await assertPortsAvailable([def.port]);
+      lockCtx.assertLockHeld();
+      const serviceEnv = buildServiceEnv(defs, envData);
+      const entry = await launchServiceProcess({ name: target, def, runtimeDir, javaExe, serviceEnv, registry, pidFile, sessionId });
+      activeEntry = entry;
+      try {
+        await waitHttpHealth(`http://127.0.0.1:${def.port}/actuator/health`, target, entry.pid, true, 85_000, lockCtx.lockSignal);
+      } catch (err) {
+        await stopTrackedEntry(entry, envData, { removeContainer: false, requirePortReleased: false }).catch(() => {});
+        throw sanitizeErrorObject(err, { extraSecrets });
+      }
+      const msg = `QA_CONTROL_START target=${target} pid=${entry.pid} port=${def.port}${suffix}`;
+      if (resultFile) writeTextAtomic(resultFile, `${msg}\n`, 0o600);
+      console.log(msg);
     } catch (err) {
-      await stopTrackedEntry(entry, envData, { removeContainer: false, requirePortReleased: false }).catch(() => {});
-      throw err;
+      let currentEntry = activeEntry;
+      if (action === 'start' && target !== 'mysql') {
+        try {
+          const latestRegistry = readRuntimeState(runtimeDir, expectedSessionId).registry;
+          const registered = latestRegistry.find((e) => e.name === target);
+          if (registered) currentEntry = registered;
+        } catch {
+          // Keep tracked entry fallback
+        }
+      }
+      const postState = currentEntry?.pid ? inspectLinuxProcessState(currentEntry.pid) : null;
+      const diagResult = writeControlDiagnostic({
+        runtimeDir,
+        action,
+        target,
+        attemptId,
+        sessionId,
+        entry: currentEntry,
+        port: currentEntry?.port || defs?.[target]?.port || 0,
+        preState: action === 'start' ? { preStartPid, state: preState?.state ?? null } : preState,
+        postState,
+        stopStatus,
+        error: err,
+        extraSecrets,
+      });
+      const baseMsg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err), { maxBytes: 1024, extraSecrets });
+      const stateSummary = postState ? `procState=${postState.state} pid=${currentEntry?.pid ?? 'none'}` : 'procState=unknown';
+      const diagHint = diagResult?.diagPath ? ` diagFile=${diagResult.diagPath}` : '';
+      console.error(`[qa-control-diag] action=${action} target=${target} ${stateSummary} stopStatus=${stopStatus ?? 'none'}${diagHint} error=${baseMsg}`);
+      throw sanitizeErrorObject(
+        new Error(`${baseMsg} (${stateSummary}${diagHint})`, { cause: err }),
+        { extraSecrets },
+      );
     }
-    const msg = `QA_CONTROL_START target=${target} pid=${entry.pid} port=${def.port}`;
-    if (resultFile) fs.writeFileSync(resultFile, `${msg}\n`, 'utf8');
-    console.log(msg);
   });
+}
+
+function spawnAsync(cmd, args, { cwd, env, timeoutMs = 120_000, captureOutput = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const useGroup = process.platform === 'linux';
+    const child = spawn(cmd, args, {
+      cwd,
+      env,
+      detached: useGroup,
+      stdio: captureOutput ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+    });
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let settled = false;
+    const signalTree = (sig) => {
+      if (useGroup && child.pid > 0) {
+        try {
+          process.kill(-child.pid, sig);
+          return;
+        } catch {}
+      }
+      try {
+        child.kill(sig);
+      } catch {}
+    };
+
+    if (captureOutput) {
+      child.stdout?.on('data', (chunk) => {
+        if (stdout.length < 262_144) stdout += chunk.toString('utf8');
+      });
+      child.stderr?.on('data', (chunk) => {
+        if (stderr.length < 65_536) stderr += chunk.toString('utf8');
+      });
+    }
+
+    const timer = timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          signalTree('SIGTERM');
+          setTimeout(() => signalTree('SIGKILL'), 3000).unref();
+        }, timeoutMs)
+      : null;
+    timer?.unref?.();
+
+    child.once('error', (err) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      reject(err);
+    });
+    child.once('close', (code, signal) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve({ code: code ?? 1, signal: signal || null, timedOut, stdout, stderr });
+    });
+  });
+}
+
+function collectPlaywrightTests(suiteNodes, out = []) {
+  if (!Array.isArray(suiteNodes)) return out;
+  for (const node of suiteNodes) {
+    if (!node || typeof node !== 'object') continue;
+    if (Array.isArray(node.specs)) {
+      for (const spec of node.specs) {
+        if (Array.isArray(spec?.tests)) {
+          for (const t of spec.tests) out.push(t);
+        }
+      }
+    }
+    if (Array.isArray(node.suites)) {
+      collectPlaywrightTests(node.suites, out);
+    }
+  }
+  return out;
+}
+
+export function summarizePlaywrightReport(report, expectedCount = 6) {
+  if (!report || typeof report !== 'object' || Array.isArray(report)) {
+    return {
+      status: 'FAIL',
+      passed: 0,
+      failed: 0,
+      skipped: 0,
+      notExecuted: expectedCount,
+      flaky: 0,
+      infraFailed: 1,
+      total: expectedCount,
+      valid: false,
+    };
+  }
+  const tests = collectPlaywrightTests(report.suites);
+  const stats = report.stats && typeof report.stats === 'object' ? report.stats : {};
+  const reportErrorCount = Array.isArray(report.errors) ? report.errors.length : 0;
+
+  let passed = 0;
+  let failed = 0;
+  let skipped = 0;
+  let notExecuted = 0;
+  let flaky = 0;
+  let unknownStatusCount = 0;
+  let statsOnly = false;
+
+  if (tests.length > 0) {
+    for (const t of tests) {
+      if (t?.status === 'expected') {
+        const results = Array.isArray(t.results) ? t.results : [];
+        const finalResult = results.length > 0 ? results[results.length - 1] : null;
+        if (finalResult && finalResult.status === 'passed') {
+          passed += 1;
+        } else {
+          // Playwright marks expected-failure (test.fail()) outcomes as status='expected' even when finalResult.status!=='passed'.
+          failed += 1;
+        }
+      } else if (t?.status === 'unexpected') {
+        failed += 1;
+      } else if (t?.status === 'flaky') {
+        flaky += 1;
+      } else if (t?.status === 'skipped') {
+        const isExplicit = Array.isArray(t.annotations) && t.annotations.some((a) => a?.type === 'skip' || a?.type === 'fixme');
+        if (isExplicit) {
+          skipped += 1;
+        } else {
+          notExecuted += 1;
+        }
+      } else {
+        unknownStatusCount += 1;
+      }
+    }
+  } else {
+    // Stats-only reports lack per-test result outcomes (cannot certify test.fail() wasn't used).
+    statsOnly = true;
+    passed = Number(stats.expected || 0);
+    failed = Number(stats.unexpected || 0);
+    flaky = Number(stats.flaky || 0);
+    const statSkipped = Number(stats.skipped || 0);
+    if (failed > 0 && statSkipped > 0) {
+      notExecuted = statSkipped;
+    } else {
+      skipped = statSkipped;
+    }
+  }
+
+  const accounted = passed + failed + skipped + notExecuted + flaky + unknownStatusCount;
+  if (accounted < expectedCount) {
+    notExecuted += expectedCount - accounted;
+  }
+  const infraFailed = (reportErrorCount > 0 && failed === 0) || statsOnly || unknownStatusCount > 0 ? 1 : 0;
+  const total = passed + failed + skipped + notExecuted + flaky;
+  const isPass =
+    !statsOnly &&
+    unknownStatusCount === 0 &&
+    passed === expectedCount &&
+    failed === 0 &&
+    skipped === 0 &&
+    notExecuted === 0 &&
+    flaky === 0 &&
+    infraFailed === 0 &&
+    total === expectedCount;
+
+  return {
+    status: isPass ? 'PASS' : 'FAIL',
+    passed,
+    failed,
+    skipped,
+    notExecuted,
+    flaky,
+    infraFailed,
+    total,
+    valid: true,
+  };
+}
+
+export function buildQaSummary(suites, suiteResults, { expectedPerSuite = 6, timestamp = new Date().toISOString() } = {}) {
+  const orderedSuites = {};
+  let totalPassed = 0;
+  let totalFailed = 0;
+  let totalSkipped = 0;
+  let totalNotExecuted = 0;
+  let totalFlaky = 0;
+  let totalInfraFailed = 0;
+
+  for (const suite of suites) {
+    const existing = suiteResults[suite];
+    if (existing) {
+      const normalized = {
+        ...existing,
+        passed: Number(existing.passed || 0),
+        failed: Number(existing.failed || 0),
+        skipped: Number(existing.skipped || 0),
+        notExecuted: Number(existing.notExecuted || 0),
+        flaky: Number(existing.flaky || 0),
+        infraFailed: Number(existing.infraFailed || 0),
+        total: Number(existing.total ?? expectedPerSuite),
+      };
+      orderedSuites[suite] = normalized;
+      totalPassed += normalized.passed;
+      totalFailed += normalized.failed;
+      totalSkipped += normalized.skipped;
+      totalNotExecuted += normalized.notExecuted;
+      totalFlaky += normalized.flaky;
+      totalInfraFailed += normalized.infraFailed;
+    } else {
+      const unstarted = {
+        status: 'NOT_STARTED',
+        passed: 0,
+        failed: 0,
+        skipped: 0,
+        notExecuted: expectedPerSuite,
+        flaky: 0,
+        infraFailed: 0,
+        total: expectedPerSuite,
+        reason: 'Suite was not executed due to prior failure.',
+      };
+      orderedSuites[suite] = unstarted;
+      totalNotExecuted += expectedPerSuite;
+    }
+  }
+
+  const totalExpected = suites.length * expectedPerSuite;
+  const allSuitesPassed = suites.every((s) => orderedSuites[s]?.status === 'PASS');
+  const overallStatus =
+    allSuitesPassed &&
+    totalPassed === totalExpected &&
+    totalFailed === 0 &&
+    totalSkipped === 0 &&
+    totalNotExecuted === 0 &&
+    totalFlaky === 0 &&
+    totalInfraFailed === 0
+      ? 'PASS'
+      : 'FAIL';
+
+  return {
+    timestamp,
+    suites: orderedSuites,
+    totalPassed,
+    totalFailed,
+    totalSkipped,
+    totalNotExecuted,
+    totalFlaky,
+    totalInfraFailed,
+    totalExpected,
+    overallStatus,
+  };
 }
 
 async function runSmokeSuite(runtimeDir, envData, suiteOutDir) {
@@ -1879,56 +2505,90 @@ async function runSmokeSuite(runtimeDir, envData, suiteOutDir) {
   const token = loginJson?.data?.token;
   if (!token || loginJson?.data?.role !== 'ADMIN') throw new Error('Smoke admin promotion login failed.');
 
-  const out = execFileSync(process.execPath, [path.join(REPO_ROOT, 'tests', 'qa', 'smoke-check.mjs')], {
+  const jsonPath = path.join(suiteOutDir, 'smoke-results.json');
+  fs.rmSync(jsonPath, { force: true });
+  const proc = await spawnAsync(process.execPath, [path.join(REPO_ROOT, 'tests', 'qa', 'smoke-check.mjs')], {
     cwd: REPO_ROOT,
     env: { ...process.env, BREVIK_SPA_PORT: String(envData.spaPort), BREVIK_SMOKE_ADMIN_TOKEN: token },
-    encoding: 'utf8',
-    timeout: 90_000,
+    timeoutMs: 90_000,
+    captureOutput: true,
   });
-  const jsonPath = path.join(suiteOutDir, 'smoke-results.json');
-  fs.writeFileSync(jsonPath, out, 'utf8');
-  const parsed = JSON.parse(out);
-  if (parsed.passed !== 6 || parsed.total !== 6 || parsed.failed !== 0) {
-    throw new Error(`Smoke gate failed: passed=${parsed.passed} failed=${parsed.failed} total=${parsed.total}`);
+  if (proc.stdout) fs.writeFileSync(jsonPath, proc.stdout, 'utf8');
+  let parsed = null;
+  try {
+    parsed = proc.stdout ? JSON.parse(proc.stdout) : null;
+  } catch {
+    parsed = null;
   }
-  return { status: 'PASS', passed: parsed.passed, failed: parsed.failed, skipped: 0, total: parsed.total, report: jsonPath };
+  const passed = Number(parsed?.passed || 0);
+  const failed = Number(parsed?.failed || 0);
+  const unaccounted = Math.max(0, 6 - (passed + failed));
+  if (proc.timedOut || proc.code !== 0 || !parsed || passed !== 6 || parsed.total !== 6 || failed !== 0) {
+    const err = new Error(
+      `Smoke gate failed (exit=${proc.code}, timedOut=${proc.timedOut}): passed=${passed} failed=${failed} total=${parsed?.total ?? 0}` +
+        (proc.stderr ? ` stderr=${sanitizeDiagnosticText(proc.stderr, { maxBytes: 400, keepTail: true })}` : ''),
+    );
+    err.suiteMetrics = {
+      status: 'FAIL',
+      passed,
+      failed,
+      skipped: 0,
+      notExecuted: unaccounted,
+      flaky: 0,
+      infraFailed: !parsed || proc.timedOut || failed === 0 ? 1 : 0,
+      total: 6,
+      ...(fs.existsSync(jsonPath) ? { report: jsonPath } : {}),
+    };
+    throw err;
+  }
+  return { status: 'PASS', passed, failed, skipped: 0, notExecuted: 0, flaky: 0, infraFailed: 0, total: 6, report: jsonPath };
 }
 
-function runPlaywrightSuite(suite, runtimeDir, envData, suiteOutDir) {
+async function runPlaywrightSuite(suite, runtimeDir, envData, suiteOutDir) {
   const e2eDir = path.join(REPO_ROOT, 'tests', 'e2e');
   const jsonPath = path.join(suiteOutDir, `${suite}-results.json`);
+  fs.rmSync(jsonPath, { force: true });
   const pwBin = path.join(e2eDir, 'node_modules', '.bin', 'playwright');
-  let exitCode = 0;
-  try {
-    execFileSync(pwBin, ['test'], {
-      cwd: e2eDir,
-      env: {
-        ...process.env,
-        BREVIK_SPA_PORT: String(envData.spaPort),
-        BREVIK_QA_RUNTIME_DIR: runtimeDir,
-        BREVIK_E2E_JSON: jsonPath,
-        BREVIK_PW_SUITE: suite,
-      },
-      stdio: 'inherit',
-      timeout: 600_000,
-    });
-  } catch (err) {
-    exitCode = err?.status || 1;
-  }
+  const proc = await spawnAsync(pwBin, ['test'], {
+    cwd: e2eDir,
+    env: {
+      ...process.env,
+      BREVIK_SPA_PORT: String(envData.spaPort),
+      BREVIK_QA_RUNTIME_DIR: runtimeDir,
+      BREVIK_E2E_JSON: jsonPath,
+      BREVIK_PW_SUITE: suite,
+    },
+    timeoutMs: 600_000,
+  });
+  const exitCode = proc.code;
   if (!fs.existsSync(jsonPath)) {
-    throw new Error(`Playwright JSON report missing at '${jsonPath}' (exit=${exitCode}).`);
+    const err = new Error(`Playwright JSON report missing at '${jsonPath}' (exit=${exitCode}, timedOut=${proc.timedOut}).`);
+    err.suiteMetrics = { status: 'FAIL', passed: 0, failed: 0, skipped: 0, notExecuted: 6, flaky: 0, infraFailed: 1, total: 6 };
+    throw err;
   }
-  const report = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
-  const stats = report?.stats || {};
-  const passed = Number(stats.expected || 0);
-  const failed = Number(stats.unexpected || 0);
-  const skipped = Number(stats.skipped || 0);
-  const flaky = Number(stats.flaky || 0);
-  const total = passed + failed + skipped + flaky;
-  if (exitCode !== 0 || passed !== 6 || failed > 0 || skipped > 0 || flaky > 0 || total !== 6) {
-    throw new Error(`Playwright ${suite} gate failed: exit=${exitCode} passed=${passed} failed=${failed} skipped=${skipped} flaky=${flaky} total=${total}`);
+  let report;
+  try {
+    report = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+  } catch (parseErr) {
+    const err = new Error(`Playwright JSON report unreadable at '${jsonPath}' (exit=${exitCode}): ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`);
+    err.suiteMetrics = { status: 'FAIL', passed: 0, failed: 0, skipped: 0, notExecuted: 6, flaky: 0, infraFailed: 1, total: 6, report: jsonPath };
+    throw err;
   }
-  return { status: 'PASS', passed, failed, skipped, flaky, total, report: jsonPath };
+  const metrics = summarizePlaywrightReport(report, 6);
+  if (proc.timedOut || exitCode !== 0 || metrics.status !== 'PASS') {
+    const infraNote = proc.timedOut || (exitCode !== 0 && metrics.failed === 0 && metrics.infraFailed === 0) ? Math.max(1, metrics.infraFailed) : metrics.infraFailed;
+    const err = new Error(
+      `Playwright ${suite} gate failed: exit=${exitCode} timedOut=${proc.timedOut} passed=${metrics.passed} failed=${metrics.failed} skipped=${metrics.skipped} notExecuted=${metrics.notExecuted} flaky=${metrics.flaky} infraFailed=${infraNote} total=${metrics.total}`,
+    );
+    err.suiteMetrics = {
+      ...metrics,
+      status: 'FAIL',
+      infraFailed: infraNote,
+      report: jsonPath,
+    };
+    throw err;
+  }
+  return { ...metrics, report: jsonPath };
 }
 
 async function runSuites(opts) {
@@ -1942,14 +2602,8 @@ async function runSuites(opts) {
   }
   const reportRoot = path.resolve(opts['report-dir'] || path.join(RUNTIME_PARENT, 'ci-reports'));
   fs.mkdirSync(reportRoot, { recursive: true });
-  const summary = {
-    timestamp: new Date().toISOString(),
-    suites: {},
-    totalPassed: 0,
-    totalFailed: 0,
-    totalSkipped: 0,
-    overallStatus: 'FAIL',
-  };
+  const suiteResults = {};
+  let summary = buildQaSummary(suites, suiteResults);
 
   try {
     for (const suite of suites) {
@@ -1970,20 +2624,27 @@ async function runSuites(opts) {
         acquired = true;
         const res = suite === 'smoke'
           ? await runSmokeSuite(suiteRuntimeDir, envData, suiteOutDir)
-          : runPlaywrightSuite(suite, suiteRuntimeDir, envData, suiteOutDir);
+          : await runPlaywrightSuite(suite, suiteRuntimeDir, envData, suiteOutDir);
         res.durationSeconds = Number(((Date.now() - t0) / 1000).toFixed(2));
-        summary.suites[suite] = res;
-        summary.totalPassed += res.passed;
-        summary.totalFailed += res.failed;
-        summary.totalSkipped += res.skipped;
+        suiteResults[suite] = res;
       } catch (err) {
         suiteFailed = true;
         suiteErr = err;
-        summary.totalFailed += 1;
-        summary.suites[suite] = {
+        const fallbackMetrics = {
+          status: 'FAIL',
+          passed: 0,
+          failed: 0,
+          skipped: 0,
+          notExecuted: 6,
+          flaky: 0,
+          infraFailed: 1,
+          total: 6,
+        };
+        suiteResults[suite] = {
+          ...(err?.suiteMetrics || fallbackMetrics),
           status: 'FAIL',
           durationSeconds: Number(((Date.now() - t0) / 1000).toFixed(2)),
-          error: err instanceof Error ? err.message : String(err),
+          error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err), { maxBytes: 2048 }),
         };
       } finally {
         if (acquired) {
@@ -1993,16 +2654,17 @@ async function runSuites(opts) {
               'preserve-logs-dir': suiteFailed ? failureLogsDir : '',
             });
           } catch (stopErr) {
-            const msg = stopErr instanceof Error ? stopErr.message : String(stopErr);
+            const msg = sanitizeDiagnosticText(stopErr instanceof Error ? stopErr.message : String(stopErr), { maxBytes: 1024 });
             const logsDir = path.join(suiteRuntimeDir, 'logs');
             if (fs.existsSync(logsDir)) {
               fs.mkdirSync(failureLogsDir, { recursive: true });
               fs.cpSync(logsDir, failureLogsDir, { recursive: true });
             }
-            summary.totalFailed += 1;
-            summary.suites[suite] = {
-              ...(summary.suites[suite] || {}),
+            const prev = suiteResults[suite] || { passed: 0, failed: 0, skipped: 0, notExecuted: 6, flaky: 0, infraFailed: 0, total: 6 };
+            suiteResults[suite] = {
+              ...prev,
               status: 'FAIL',
+              infraFailed: Math.max(1, Number(prev.infraFailed || 0)),
               cleanupError: msg,
             };
             if (!suiteErr) suiteErr = stopErr;
@@ -2011,10 +2673,9 @@ async function runSuites(opts) {
       }
       if (suiteErr) throw suiteErr;
     }
-
-    summary.overallStatus = summary.totalPassed === suites.length * 6 && summary.totalFailed === 0 && summary.totalSkipped === 0 ? 'PASS' : 'FAIL';
   } finally {
-    fs.writeFileSync(path.join(reportRoot, 'ci-qa-summary.json'), JSON.stringify(summary, null, 2), 'utf8');
+    summary = buildQaSummary(suites, suiteResults);
+    fs.writeFileSync(path.join(reportRoot, 'ci-qa-summary.json'), `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
   }
   console.log(JSON.stringify(summary, null, 2));
   if (summary.overallStatus !== 'PASS') {
@@ -2062,7 +2723,8 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   main().catch((err) => {
-    console.error(err instanceof Error ? err.message : String(err));
+    const clean = sanitizeErrorObject(err);
+    console.error(clean instanceof Error ? clean.message : String(clean));
     process.exit(1);
   });
 }
