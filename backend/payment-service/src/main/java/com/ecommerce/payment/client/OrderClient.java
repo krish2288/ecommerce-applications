@@ -124,6 +124,14 @@ public class OrderClient {
         }
     }
 
+    public OrderSummaryResponse acquirePaymentClaim(
+            Long orderId,
+            Long customerId,
+            String attemptId,
+            BigDecimal expectedAmount) {
+        return acquirePaymentClaim(orderId, customerId, attemptId, expectedAmount, null);
+    }
+
     /**
      * Acquires or idempotently re-verifies the authoritative Order payment claim before gateway execution.
      */
@@ -131,12 +139,16 @@ public class OrderClient {
             Long orderId,
             Long customerId,
             String attemptId,
-            BigDecimal expectedAmount) {
+            BigDecimal expectedAmount,
+            String expectedCurrency) {
         String token = requireInternalSecret();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("customerId", customerId);
         body.put("attemptId", attemptId);
         body.put("expectedAmount", expectedAmount);
+        if (expectedCurrency != null && !expectedCurrency.isBlank()) {
+            body.put("expectedCurrency", expectedCurrency);
+        }
 
         try {
             ApiResponse<OrderSummaryResponse> response = restClient.post()

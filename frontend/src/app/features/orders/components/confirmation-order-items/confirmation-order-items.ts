@@ -15,7 +15,7 @@ import { OrderItemDto, OrderItemReservationStatus } from '../../data/order.model
 })
 export class ConfirmationOrderItems {
   readonly items = input.required<readonly OrderItemDto[]>();
-  readonly currency = input<string>('USD');
+  readonly currency = input<string>('INR');
   readonly paidConfirmed = input<boolean>(false);
 
   protected resolveItemImage(item: OrderItemDto): string {

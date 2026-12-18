@@ -76,7 +76,7 @@ services:
     read-timeout-ms: 5000
 
 payment:
-  currency: ${PAYMENT_DEFAULT_CURRENCY:USD}
+  currency: ${PAYMENT_DEFAULT_CURRENCY:INR}
   gateway:
     simulated:
       # Explicitly marks the development-only simulated gateway and prevents accidental production reliance.

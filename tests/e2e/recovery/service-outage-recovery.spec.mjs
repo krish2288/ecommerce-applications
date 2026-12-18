@@ -5,7 +5,7 @@ import {
   createAndPayOrderViaApi,
   createProductWithStockViaAdminApi,
   createReservedOrderViaApi,
-  formatUsd,
+  formatInr,
   queryQaMysqlRows,
   registerAndPromoteAdmin,
   registerCustomerViaApi,
@@ -117,11 +117,11 @@ test.describe.serial('Microservice Outages & Restart Recovery (Inventory, Paymen
     const prod = await createProductWithStockViaAdminApi(request, admin.token, {
       name: `Recovery Payment Item ${uniqueTag('p')}`,
       sku: uniqueTag('RPAY').toUpperCase(),
-      price: 60,
+      price: 1299,
       initialStock: 5,
     });
 
-    const totals = calculateOrderTotalsCents(6000, 1); // $60 + $10.80 tax + $9.99 shipping = $80.79
+    const totals = calculateOrderTotalsCents(129900, 1); // ₹1,299.00 (incl. GST) + ₹99.00 shipping = ₹1,398.00
     const reservedOrder = await createReservedOrderViaApi(request, customer.token, prod.id, 1);
 
     await signInViaUi(page, customer.email, customer.password);
@@ -140,7 +140,7 @@ test.describe.serial('Microservice Outages & Restart Recovery (Inventory, Paymen
     if (!(await cardRadio.isChecked())) {
       await cardRadio.check({ force: true });
     }
-    const payButton = page.getByRole('button', { name: new RegExp(`Pay \\${formatUsd(totals.finalCents)}`, 'i') });
+    const payButton = page.getByRole('button', { name: new RegExp(`Pay ${formatInr(totals.finalCents).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i') });
     await expect(payButton).toBeEnabled();
 
     await withQaOutage('payment', async ({ stopOut, restart }) => {
@@ -186,7 +186,7 @@ test.describe.serial('Microservice Outages & Restart Recovery (Inventory, Paymen
         page.waitForURL(new RegExp(`/orders/${reservedOrder.id}/confirmation`)),
         payButton.click(),
       ]);
-      await expect(page.getByText(formatUsd(totals.finalCents)).first()).toBeVisible();
+      await expect(page.getByText(formatInr(totals.finalCents)).first()).toBeVisible();
 
       // Authoritative DB check after recovery: single COMPLETED payment & CHARGE transaction + deducted stock.
       await waitForCondition(
@@ -231,7 +231,7 @@ test.describe.serial('Microservice Outages & Restart Recovery (Inventory, Paymen
         data: {
           orderId: reservedOrder.id,
           amount: reservedOrder.finalAmount,
-          currency: 'USD',
+          currency: 'INR',
           paymentMethod: 'CARD',
         },
       });

@@ -58,7 +58,7 @@
                   {{ line.name }} <span class="text-secondary">({{ line.sku }}) · Qty {{ line.quantity }}</span>
                 </span>
                 <span>
-                  {{ (line.unitPriceCents * line.quantity) / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}
+                  {{ (line.unitPriceCents * line.quantity) / 100 | currency: 'INR' : 'symbol' : '1.2-2' }}
                 </span>
               </li>
             }
@@ -67,20 +67,20 @@
           <dl class="placement-frozen__totals tabular-nums">
             <div>
               <dt>Submitted Subtotal ({{ attempt.reviewedEstimateCents.totalItems }})</dt>
-              <dd>{{ attempt.reviewedEstimateCents.itemsSubtotalCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+              <dd>{{ attempt.reviewedEstimateCents.itemsSubtotalCents / 100 | currency: 'INR' : 'symbol' : '1.2-2' }}</dd>
             </div>
             <div>
               <dt>Shipping &amp; Tax</dt>
               <dd>
                 {{
                   (attempt.reviewedEstimateCents.shippingCents + attempt.reviewedEstimateCents.taxCents) / 100
-                    | currency: 'USD' : 'symbol' : '1.2-2'
+                    | currency: 'INR' : 'symbol' : '1.2-2'
                 }}
               </dd>
             </div>
             <div class="placement-frozen__total-row">
               <dt>Submitted Total (Estimated)</dt>
-              <dd>{{ attempt.reviewedEstimateCents.finalAmountCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+              <dd>{{ attempt.reviewedEstimateCents.finalAmountCents / 100 | currency: 'INR' : 'symbol' : '1.2-2' }}</dd>
             </div>
           </dl>
 
@@ -144,7 +144,7 @@
                   <span class="placement-recent__num">{{ order.orderNumber }}</span>
                   <span class="placement-recent__sub text-secondary tabular-nums">
                     {{ orderStatusLabel(order) }} ·
-                    {{ order.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+                    {{ order.finalAmount | currency: (order.currency || 'INR') : 'symbol' : '1.2-2' }}
                   </span>
                 </div>
                 <a class="placement-recent__link" [routerLink]="['/checkout/order', order.id]">
@@ -172,7 +172,7 @@
       <p class="placement-banner__meta text-secondary tabular-nums">
         {{ marker.sourceMode === 'buyNow' ? 'Direct purchase' : 'Shopping bag' }} attempt ·
         {{ marker.itemCount }} item(s) · Estimated
-        {{ marker.finalAmountCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }} · Started
+        {{ marker.finalAmountCents / 100 | currency: 'INR' : 'symbol' : '1.2-2' }} · Started
         {{ marker.createdAt | date: 'shortTime' }}
       </p>
     </div>
@@ -215,7 +215,7 @@
                   <span class="placement-recent__num">{{ order.orderNumber }}</span>
                   <span class="placement-recent__sub text-secondary tabular-nums">
                     {{ orderStatusLabel(order) }} ·
-                    {{ order.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+                    {{ order.finalAmount | currency: (order.currency || 'INR') : 'symbol' : '1.2-2' }}
                   </span>
                 </div>
                 <a class="placement-recent__link" [routerLink]="['/checkout/order', order.id]">

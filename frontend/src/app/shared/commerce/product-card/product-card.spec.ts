@@ -40,8 +40,8 @@ describe('ProductCard', () => {
     expect(img.getAttribute('src')).toBe('/images/products/elec-005-keyboard.jpg');
     expect(el.textContent).toContain('GamePro');
     expect(el.textContent).toContain('Mechanical Gaming Keyboard');
-    expect(el.textContent).toContain('$71.99');
-    expect(el.textContent).toContain('$89.99');
+    expect(el.textContent).toContain('₹71.99');
+    expect(el.textContent).toContain('₹89.99');
     expect(el.textContent).toContain('-20%');
     expect(el.textContent).not.toContain('Add to Cart');
 

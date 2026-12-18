@@ -48,20 +48,20 @@ export class ActiveFilters {
     }
 
     if (q.minPrice !== null) {
-      const formatted = formatUsdChip(q.minPrice);
+      const formatted = formatPriceChip(q.minPrice);
       list.push({
         key: 'minPrice',
-        label: `Min: $${formatted}`,
-        ariaLabel: `Remove minimum price filter $${formatted}`,
+        label: `Min: ₹${formatted}`,
+        ariaLabel: `Remove minimum price filter ₹${formatted}`,
       });
     }
 
     if (q.maxPrice !== null) {
-      const formatted = formatUsdChip(q.maxPrice);
+      const formatted = formatPriceChip(q.maxPrice);
       list.push({
         key: 'maxPrice',
-        label: `Max: $${formatted}`,
-        ariaLabel: `Remove maximum price filter $${formatted}`,
+        label: `Max: ₹${formatted}`,
+        ariaLabel: `Remove maximum price filter ₹${formatted}`,
       });
     }
 
@@ -69,7 +69,9 @@ export class ActiveFilters {
   });
 }
 
-function formatUsdChip(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(2);
+function formatPriceChip(value: number): string {
+  return Number.isInteger(value)
+    ? value.toLocaleString('en-IN')
+    : value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 

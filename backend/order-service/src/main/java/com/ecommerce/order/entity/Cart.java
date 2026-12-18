@@ -31,6 +31,9 @@ public class Cart {
     @Column(name = "customer_id", nullable = false, unique = true)
     private Long customerId;
 
+    @Column(nullable = false, length = 3)
+    private String currency = "INR";
+
     @OneToMany(mappedBy = "cart", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     private List<CartItem> items = new ArrayList<>();
 
@@ -77,6 +80,9 @@ public class Cart {
 
     public Long getCustomerId() { return customerId; }
     public void setCustomerId(Long customerId) { this.customerId = customerId; }
+
+    public String getCurrency() { return currency; }
+    public void setCurrency(String currency) { this.currency = currency; }
 
     public List<CartItem> getItems() { return items; }
     public void setItems(List<CartItem> items) { this.items = items; }

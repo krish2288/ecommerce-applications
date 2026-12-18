@@ -32,10 +32,10 @@
           <td class="apt-sku tabular-nums">{{ product.sku }}</td>
           <td>{{ categoryLabel(product) }}</td>
           <td class="apt-price tabular-nums">
-            <span class="apt-price__final">{{ product.finalPrice | currency: 'USD' : 'symbol' : '1.2-2' }}</span>
+            <span class="apt-price__final">{{ product.finalPrice | currency: 'INR' : 'symbol' : '1.2-2' }}</span>
             @if (product.discountPercentage > 0) {
               <span class="apt-price__base">
-                <s>{{ product.price | currency: 'USD' : 'symbol' : '1.2-2' }}</s>
+                <s>{{ product.price | currency: 'INR' : 'symbol' : '1.2-2' }}</s>
                 <span class="apt-price__disc">-{{ product.discountPercentage }}%</span>
               </span>
             }
@@ -103,7 +103,7 @@
         </div>
         <div>
           <dt>Base Price</dt>
-          <dd>{{ product.price | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+          <dd>{{ product.price | currency: 'INR' : 'symbol' : '1.2-2' }}</dd>
         </div>
         <div>
           <dt>Discount</dt>
@@ -111,7 +111,7 @@
         </div>
         <div>
           <dt>Final Price</dt>
-          <dd class="apt-price__final">{{ product.finalPrice | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+          <dd class="apt-price__final">{{ product.finalPrice | currency: 'INR' : 'symbol' : '1.2-2' }}</dd>
         </div>
       </dl>
 

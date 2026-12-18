@@ -41,12 +41,20 @@ export class CartPage implements OnInit {
   private readonly cartActions = inject(CartActionsService);
   private readonly router = inject(Router);
 
+  protected readonly cartCurrency = computed(() =>
+    (this.cartStore.cart()?.currency ?? 'INR').trim().toUpperCase() || 'INR',
+  );
+  protected readonly hasLegacyCurrencyMismatch = computed(
+    () => this.cartStore.items().length > 0 && this.cartCurrency() !== 'INR',
+  );
+
   protected readonly canCheckout = computed(
     () =>
       this.cartStore.status() === 'loaded' &&
       !this.cartStore.hasError() &&
       !this.cartStore.isMutating() &&
       !this.cartStore.isUncertain() &&
+      !this.hasLegacyCurrencyMismatch() &&
       this.cartStore.items().length > 0,
   );
 

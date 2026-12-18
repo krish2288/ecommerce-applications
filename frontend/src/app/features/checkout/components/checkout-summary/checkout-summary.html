@@ -3,7 +3,7 @@
     <h2 id="checkout-summary-heading" class="checkout-summary__title">
       Estimated Order Summary
     </h2>
-    <span class="checkout-summary__currency">USD · Estimated</span>
+    <span class="checkout-summary__currency">INR · Estimated</span>
   </div>
 
   <p class="checkout-summary__subtitle text-secondary">
@@ -17,7 +17,7 @@
           {{ item.name }} <span class="text-muted tabular-nums">× {{ item.quantity }}</span>
         </span>
         <span class="checkout-summary__line-price tabular-nums">
-          {{ item.lineSubtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+          {{ item.lineSubtotal | currency: 'INR' : 'symbol' : '1.2-2' }}
         </span>
       </li>
     }
@@ -28,29 +28,29 @@
       <div class="checkout-summary__row">
         <dt>Estimated Subtotal ({{ pricing.totalItems }})</dt>
         <dd class="tabular-nums">
-          {{ pricing.itemsSubtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+          {{ pricing.itemsSubtotal | currency: 'INR' : 'symbol' : '1.2-2' }}
         </dd>
       </div>
       <div class="checkout-summary__row">
         <dt>Estimated Standard Shipping</dt>
         <dd class="tabular-nums">
           @if (pricing.qualifiesFreeShipping) {
-            <span class="checkout-summary__free">$0.00 (Complimentary)</span>
+            <span class="checkout-summary__free">₹0.00 (Complimentary)</span>
           } @else {
-            <span>{{ pricing.estimatedShipping | currency: 'USD' : 'symbol' : '1.2-2' }}</span>
+            <span>{{ pricing.estimatedShipping | currency: 'INR' : 'symbol' : '1.2-2' }}</span>
           }
         </dd>
       </div>
       <div class="checkout-summary__row">
-        <dt>Estimated Tax (18%)</dt>
+        <dt>Estimated Included GST</dt>
         <dd class="tabular-nums">
-          {{ pricing.estimatedTax | currency: 'USD' : 'symbol' : '1.2-2' }}
+          {{ pricing.estimatedTax | currency: 'INR' : 'symbol' : '1.2-2' }}
         </dd>
       </div>
       <div class="checkout-summary__row checkout-summary__row--grand">
-        <dt>Estimated Total (USD)</dt>
+        <dt>Estimated Total (INR, incl. GST)</dt>
         <dd class="tabular-nums">
-          {{ pricing.estimatedTotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+          {{ pricing.estimatedTotal | currency: 'INR' : 'symbol' : '1.2-2' }}
         </dd>
       </div>
     </dl>

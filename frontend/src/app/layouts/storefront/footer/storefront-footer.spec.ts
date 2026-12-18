@@ -41,7 +41,7 @@ describe('StorefrontFooter', () => {
     await fixture.whenStable();
 
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('Complimentary standard shipping on orders $100+');
+    expect(el.textContent).toContain('Complimentary standard shipping on orders ₹1,999+');
     expect(el.textContent).toContain('Electronics');
     expect(el.querySelector('a[href="/cart"]')).toBeTruthy();
     expect(el.querySelector('a[href="/account/orders"]')).toBeTruthy();

@@ -4,13 +4,13 @@
   [class.price-display--lg]="size() === 'lg'"
 >
   <span class="price-display__final">
-    {{ finalPrice() | currency: 'USD' : 'symbol' : '1.2-2' }}
+    {{ finalPrice() | currency: 'INR' : 'symbol' : '1.2-2' }}
   </span>
 
   @if (hasDiscount()) {
     <span class="price-display__original">
       <span class="sr-only">Original price </span>
-      {{ price() | currency: 'USD' : 'symbol' : '1.2-2' }}
+      {{ price() | currency: 'INR' : 'symbol' : '1.2-2' }}
     </span>
     @if (showBadge()) {
       <span class="price-display__badge">-{{ roundedDiscount() }}%</span>

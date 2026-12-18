@@ -15,7 +15,7 @@ import { OrderItemDto, OrderItemReservationStatus } from '../../data/order.model
 })
 export class OrderDetailItems {
   readonly items = input.required<readonly OrderItemDto[]>();
-  readonly currency = input<string>('USD');
+  readonly currency = input<string>('INR');
 
   protected readonly fallbackImage = PRODUCT_FALLBACK_IMAGE;
 

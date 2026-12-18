@@ -28,16 +28,16 @@
         }
 
         <p class="cart-item__unit-price text-secondary tabular-nums">
-          Unit: {{ item().unitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+          Unit: {{ item().unitPrice | currency: currency() : 'symbol' : '1.2-2' }}
         </p>
       </div>
 
       <div class="cart-item__line-total">
         <span class="cart-item__subtotal tabular-nums">
-          {{ item().subtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+          {{ item().subtotal | currency: currency() : 'symbol' : '1.2-2' }}
         </span>
         <span class="cart-item__breakdown text-muted tabular-nums">
-          {{ item().quantity }} × {{ item().unitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+          {{ item().quantity }} × {{ item().unitPrice | currency: currency() : 'symbol' : '1.2-2' }}
         </span>
       </div>
     </div>

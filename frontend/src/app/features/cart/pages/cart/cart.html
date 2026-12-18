@@ -53,18 +53,21 @@
           <div class="cart-page__shipping-banner surface-card" role="status">
             <app-icon name="info" size="sm" />
             <p class="cart-page__shipping-text tabular-nums">
-              @if (qualifiesFreeShipping()) {
+              @if (hasLegacyCurrencyMismatch()) {
+                <strong>Legacy {{ cartCurrency() }} shopping bag detected.</strong> Clear your bag to
+                add and check out items in INR.
+              } @else if (qualifiesFreeShipping()) {
                 <strong>Complimentary standard shipping unlocked.</strong> Orders of
-                {{ freeShippingThreshold | currency: 'USD' : 'symbol' : '1.0-0' }}+ qualify for
-                $0.00 standard shipping. Final shipping and taxes confirm at checkout.
+                {{ freeShippingThreshold | currency: 'INR' : 'symbol' : '1.0-0' }}+ qualify for
+                ₹0.00 standard shipping. Final shipping and taxes confirm at checkout.
               } @else {
                 Standard shipping is
-                {{ standardShippingFee | currency: 'USD' : 'symbol' : '1.2-2' }}. Add
+                {{ standardShippingFee | currency: 'INR' : 'symbol' : '1.2-2' }}. Add
                 <strong>
-                  {{ amountRemainingForFreeShipping() | currency: 'USD' : 'symbol' : '1.2-2' }}
+                  {{ amountRemainingForFreeShipping() | currency: 'INR' : 'symbol' : '1.2-2' }}
                 </strong>
                 more to qualify for complimentary standard shipping ({{
-                  freeShippingThreshold | currency: 'USD' : 'symbol' : '1.0-0'
+                  freeShippingThreshold | currency: 'INR' : 'symbol' : '1.0-0'
                 }}+).
               }
             </p>
@@ -87,6 +90,7 @@
                 <app-cart-item
                   [item]="item"
                   mode="page"
+                  [currency]="cartCurrency()"
                   [busy]="cartStore.isMutating()"
                   (quantityCommit)="onQuantityCommit($event)"
                   (removeRequested)="onRemoveItem($event)"
@@ -114,6 +118,7 @@
           <app-cart-summary
             [subtotal]="cartStore.subtotal()"
             [totalItems]="cartStore.totalItems() ?? 0"
+            [currency]="cartCurrency()"
             [busy]="cartStore.isMutating()"
             [canCheckout]="canCheckout()"
             (proceedToCheckout)="proceedToCheckout()"

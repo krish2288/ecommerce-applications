@@ -80,7 +80,7 @@ export class ShippingAddressForm implements OnInit {
       nonNullable: true,
       validators: [Validators.required, Validators.minLength(2), Validators.maxLength(24)],
     }),
-    country: new FormControl('United States', {
+    country: new FormControl('India', {
       nonNullable: true,
       validators: [Validators.required, Validators.minLength(2), Validators.maxLength(80)],
     }),
@@ -129,7 +129,7 @@ export class ShippingAddressForm implements OnInit {
               city: '',
               stateRegion: '',
               postalCode: '',
-              country: 'United States',
+              country: 'India',
             },
             { emitEvent: false },
           );

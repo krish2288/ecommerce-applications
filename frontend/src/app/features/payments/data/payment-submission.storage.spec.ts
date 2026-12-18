@@ -13,7 +13,7 @@ function makeAttempt(overrides: Partial<FrozenPaymentAttempt> = {}): FrozenPayme
     request: {
       orderId: 91,
       amount: 159.29,
-      currency: 'USD',
+      currency: 'INR',
       paymentMethod: 'CARD',
     },
     idempotencyKey: '11111111-2222-4333-8444-555555555555',

@@ -114,6 +114,7 @@ public class OrderEventProducer {
         event.put("productId", item.getProductId());
         event.put("quantity", item.getQuantity());
         event.put("finalAmount", order.getFinalAmount());
+        event.put("currency", order.getCurrency() != null ? order.getCurrency() : "INR");
         return event;
     }
 
@@ -151,6 +152,7 @@ public class OrderEventProducer {
         event.put("orderStatus", order.getOrderStatus().name());
         event.put("paymentStatus", order.getPaymentStatus().name());
         event.put("finalAmount", order.getFinalAmount());
+        event.put("currency", order.getCurrency() != null ? order.getCurrency() : "INR");
         if (paymentReference != null) {
             event.put("paymentReference", paymentReference);
         }

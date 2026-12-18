@@ -87,7 +87,7 @@ class PaymentServiceTest {
                 simulatedGateway,
                 eventProducer,
                 transactionManager,
-                "USD");
+                "INR");
 
         lenient().when(orderClient.getOrderSummaryInternal(anyLong())).thenAnswer(inv -> {
             OrderSummaryResponse confirmed = eligibleOrder(inv.getArgument(0), 10L, "100.00");
@@ -152,7 +152,7 @@ class PaymentServiceTest {
         assertThat(outcome.idempotentReplay()).isFalse();
         assertThat(outcome.eventDispatched()).isTrue();
         assertThat(outcome.payment().getAmount()).isEqualByComparingTo("118.00");
-        assertThat(outcome.payment().getCurrency()).isEqualTo("USD");
+        assertThat(outcome.payment().getCurrency()).isEqualTo("INR");
         assertThat(outcome.payment().getStatus()).isEqualTo("COMPLETED");
         assertThat(outcome.payment().isSimulated()).isTrue();
         assertThat(outcome.payment().getProvider()).isEqualTo("SIMULATED_GATEWAY");
@@ -212,18 +212,99 @@ class PaymentServiceTest {
         PaymentDTO.ProcessPaymentRequest badCurrency = new PaymentDTO.ProcessPaymentRequest();
         badCurrency.setOrderId(100L);
         badCurrency.setPaymentMethod("CARD");
-        badCurrency.setCurrency("EUR");
+        badCurrency.setCurrency("USD");
 
         assertThatThrownBy(() -> paymentService.processPayment(badCurrency, customerUser, "Bearer tok", null))
                 .isInstanceOf(InvalidRequestException.class)
                 .hasMessageContaining("Unsupported currency");
+
+        OrderSummaryResponse usdOrder = eligibleOrder(101L, 10L, "118.00");
+        usdOrder.setCurrency("USD");
+        when(orderClient.getOrderById(101L, "Bearer tok")).thenReturn(usdOrder);
+        PaymentDTO.ProcessPaymentRequest crossCurrency = new PaymentDTO.ProcessPaymentRequest();
+        crossCurrency.setOrderId(101L);
+        crossCurrency.setPaymentMethod("CARD");
+        assertThatThrownBy(() -> paymentService.processPayment(crossCurrency, customerUser, "Bearer tok", null))
+                .isInstanceOf(PaymentStateException.class)
+                .extracting(ex -> ((PaymentStateException) ex).getErrorCode())
+                .isEqualTo("CURRENCY_MISMATCH");
+    }
+
+    @Test
+    void processPayment_legacyUsdSameKeyRecovery_worksWithOmittedOrUsdCurrencyUnderInrDefault() {
+        OrderSummaryResponse usdOrder = eligibleOrder(100L, 10L, "118.00");
+        usdOrder.setCurrency("USD");
+        when(orderClient.getOrderById(100L, "Bearer tok")).thenReturn(usdOrder);
+
+        PaymentService usdService = new PaymentService(
+                paymentRepository, transactionRepository, refundRepository, orderClient,
+                simulatedGateway, eventProducer, transactionManager, "USD");
+
+        java.util.concurrent.atomic.AtomicReference<PaymentTransaction> savedTx =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        when(transactionRepository.saveAndFlush(any(PaymentTransaction.class))).thenAnswer(inv -> {
+            PaymentTransaction tx = inv.getArgument(0);
+            if (tx.getId() == null) {
+                tx.setId(txIdSeq.incrementAndGet());
+            }
+            savedTx.set(tx);
+            when(transactionRepository.findById(tx.getId())).thenReturn(Optional.of(tx));
+            return tx;
+        });
+
+        doThrow(new ServiceUnavailableException("Temporary Order Service outage", "ORDER_SERVICE_UNAVAILABLE"))
+                .doReturn(usdOrder)
+                .when(orderClient)
+                .acquirePaymentClaim(eq(100L), eq(10L), anyString(), eq(new BigDecimal("118.00")), eq("USD"));
+
+        PaymentDTO.ProcessPaymentRequest initialReq = new PaymentDTO.ProcessPaymentRequest();
+        initialReq.setOrderId(100L);
+        initialReq.setPaymentMethod("CARD");
+        assertThatThrownBy(() -> usdService.processPayment(initialReq, customerUser, "Bearer tok", "legacy-usd-key"))
+                .isInstanceOf(ServiceUnavailableException.class);
+
+        PaymentTransaction initiatedUsdTx = savedTx.get();
+        assertThat(initiatedUsdTx).isNotNull();
+        assertThat(initiatedUsdTx.getCurrency()).isEqualTo("USD");
+        initiatedUsdTx.setStatus(PaymentTransaction.TransactionStatus.INITIATED);
+        when(transactionRepository.findByCustomerIdAndIdempotencyKey(10L, "legacy-usd-key"))
+                .thenReturn(Optional.of(initiatedUsdTx));
+
+        // Explicitly changing currency on the same key must still fail with IDEMPOTENCY_CONFLICT
+        PaymentDTO.ProcessPaymentRequest conflictingInr = new PaymentDTO.ProcessPaymentRequest();
+        conflictingInr.setOrderId(100L);
+        conflictingInr.setPaymentMethod("CARD");
+        conflictingInr.setCurrency("INR");
+        assertThatThrownBy(() -> paymentService.processPayment(conflictingInr, customerUser, "Bearer tok", "legacy-usd-key"))
+                .isInstanceOf(PaymentStateException.class)
+                .extracting(ex -> ((PaymentStateException) ex).getErrorCode())
+                .isEqualTo("IDEMPOTENCY_CONFLICT");
+
+        // Retrying with omitted currency resumes the stored USD attempt under INR default
+        PaymentDTO.ProcessPaymentRequest resumeOmitted = new PaymentDTO.ProcessPaymentRequest();
+        resumeOmitted.setOrderId(100L);
+        resumeOmitted.setPaymentMethod("CARD");
+        PaymentService.ProcessOutcome resumed =
+                paymentService.processPayment(resumeOmitted, customerUser, "Bearer tok", "legacy-usd-key");
+        assertThat(resumed.payment().getCurrency()).isEqualTo("USD");
+        assertThat(resumed.payment().getStatus()).isEqualTo("COMPLETED");
+
+        // Replaying with explicit historical USD currency succeeds instead of failing UNSUPPORTED_CURRENCY
+        PaymentDTO.ProcessPaymentRequest replayExplicitUsd = new PaymentDTO.ProcessPaymentRequest();
+        replayExplicitUsd.setOrderId(100L);
+        replayExplicitUsd.setPaymentMethod("CARD");
+        replayExplicitUsd.setCurrency("USD");
+        PaymentService.ProcessOutcome replayed =
+                paymentService.processPayment(replayExplicitUsd, customerUser, "Bearer tok", "legacy-usd-key");
+        assertThat(replayed.idempotentReplay()).isTrue();
+        assertThat(replayed.payment().getCurrency()).isEqualTo("USD");
     }
 
     @Test
     void processPayment_deterministicFailureThenEligibleRetryPreservesFailureAndSucceeds() {
         PaymentService failingService = new PaymentService(
                 paymentRepository, transactionRepository, refundRepository, orderClient,
-                new SimulatedPaymentGateway(true, "FAILED"), eventProducer, transactionManager, "USD");
+                new SimulatedPaymentGateway(true, "FAILED"), eventProducer, transactionManager, "INR");
 
         OrderSummaryResponse order = eligibleOrder(100L, 10L, "75.00");
         when(orderClient.getOrderById(100L, "Bearer tok")).thenReturn(order);
@@ -237,7 +318,7 @@ class PaymentServiceTest {
         OrderSummaryResponse claimedOrder = eligibleOrder(100L, 10L, "75.00");
         claimedOrder.setPaymentClaimStatus("ACTIVE");
         claimedOrder.setPaymentClaimAttemptId("TXN-TRY1");
-        when(orderClient.acquirePaymentClaim(eq(100L), eq(10L), anyString(), eq(new BigDecimal("75.00"))))
+        when(orderClient.acquirePaymentClaim(eq(100L), eq(10L), anyString(), eq(new BigDecimal("75.00")), eq("INR")))
                 .thenReturn(claimedOrder);
 
         PaymentService.ProcessOutcome failedOutcome = failingService.processPayment(req1, customerUser, "Bearer tok", "try-1");
@@ -255,14 +336,14 @@ class PaymentServiceTest {
         assertThatThrownBy(() -> paymentService.processPayment(req2, customerUser, "Bearer tok", "try-2"))
                 .isInstanceOf(PaymentStateException.class)
                 .hasMessageContaining("already failed");
-        verify(orderClient, times(1)).acquirePaymentClaim(anyLong(), anyLong(), anyString(), any());
+        verify(orderClient, times(1)).acquirePaymentClaim(anyLong(), anyLong(), anyString(), any(), any());
     }
 
     @Test
     void processPayment_claimRejectionNeverCallsGatewayAndClaimTimeoutResumesSameAttempt() {
         OrderSummaryResponse order = eligibleOrder(100L, 10L, "80.00");
         when(orderClient.getOrderById(100L, "Bearer tok")).thenReturn(order);
-        when(orderClient.acquirePaymentClaim(eq(100L), eq(10L), anyString(), eq(new BigDecimal("80.00"))))
+        when(orderClient.acquirePaymentClaim(eq(100L), eq(10L), anyString(), eq(new BigDecimal("80.00")), eq("INR")))
                 .thenThrow(new ServiceUnavailableException("Claim timeout", "ORDER_CLAIM_UNAVAILABLE"))
                 .thenReturn(order);
 
@@ -299,7 +380,7 @@ class PaymentServiceTest {
 
         PaymentService.ProcessOutcome recovered = paymentService.processPayment(req, customerUser, "Bearer tok", "resume-1");
         assertThat(recovered.payment().getStatus()).isEqualTo("COMPLETED");
-        verify(orderClient, times(2)).acquirePaymentClaim(100L, 10L, originalAttemptRef, new BigDecimal("80.00"));
+        verify(orderClient, times(2)).acquirePaymentClaim(100L, 10L, originalAttemptRef, new BigDecimal("80.00"), "INR");
     }
 
     @Test
@@ -331,7 +412,7 @@ class PaymentServiceTest {
     void processPayment_timeoutSetsUnknownAndBlocksAutomaticRetry() {
         PaymentService timeoutService = new PaymentService(
                 paymentRepository, transactionRepository, refundRepository, orderClient,
-                new SimulatedPaymentGateway(true, "UNKNOWN"), eventProducer, transactionManager, "USD");
+                new SimulatedPaymentGateway(true, "UNKNOWN"), eventProducer, transactionManager, "INR");
 
         OrderSummaryResponse order = eligibleOrder(100L, 10L, "50.00");
         when(orderClient.getOrderById(100L, "Bearer tok")).thenReturn(order);
@@ -627,7 +708,7 @@ class PaymentServiceTest {
     void disabledGateway_marksAttemptFailedAndPropagatesServiceUnavailable() {
         PaymentService disabledService = new PaymentService(
                 paymentRepository, transactionRepository, refundRepository, orderClient,
-                new SimulatedPaymentGateway(false, "SUCCEEDED"), eventProducer, transactionManager, "USD");
+                new SimulatedPaymentGateway(false, "SUCCEEDED"), eventProducer, transactionManager, "INR");
 
         OrderSummaryResponse order = eligibleOrder(100L, 10L, "60.00");
         when(orderClient.getOrderById(100L, "Bearer tok")).thenReturn(order);
@@ -646,7 +727,7 @@ class PaymentServiceTest {
     void abandonedInitiatedRecord_claimRejectedBeforeChargeSetsReasonNotRequiredAndNeverCharges() {
         OrderSummaryResponse order = eligibleOrder(100L, 10L, "85.00");
         when(orderClient.getOrderById(100L, "Bearer tok")).thenReturn(order);
-        when(orderClient.acquirePaymentClaim(eq(100L), eq(10L), anyString(), eq(new BigDecimal("85.00"))))
+        when(orderClient.acquirePaymentClaim(eq(100L), eq(10L), anyString(), eq(new BigDecimal("85.00")), eq("INR")))
                 .thenThrow(new PaymentStateException("Cannot acquire payment claim for a cancelled order", "ORDER_CANCELLED"));
 
         PaymentDTO.ProcessPaymentRequest req = new PaymentDTO.ProcessPaymentRequest();
@@ -805,7 +886,7 @@ class PaymentServiceTest {
 
         PaymentService interruptedRefundService = new PaymentService(
                 paymentRepository, transactionRepository, refundRepository, orderClient,
-                failingGateway, eventProducer, transactionManager, "USD");
+                failingGateway, eventProducer, transactionManager, "INR");
 
         PaymentDTO.RefundRequest req = new PaymentDTO.RefundRequest();
         req.setAmount(new BigDecimal("40.00"));

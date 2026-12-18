@@ -4,6 +4,7 @@ import { ApiClient } from '../../../core/api/api-client';
 import { ApiResponse } from '../../../core/api/api-response.model';
 import { PageResponse } from '../../../core/api/page-response.model';
 import { ApiError } from '../../../core/errors/api-error.model';
+import { SUPPORTED_LEDGER_CURRENCIES } from '../../../core/utils/monetary.utils';
 import {
   AdminRefundOperationLookupDto,
   AdminRefundSubmitOutcome,
@@ -56,7 +57,7 @@ function isValidPaymentRefundPayload(
     !Number.isFinite(r.amount) ||
     r.amount <= 0 ||
     typeof r.currency !== 'string' ||
-    r.currency.trim().toUpperCase() !== 'USD' ||
+    !SUPPORTED_LEDGER_CURRENCIES.has(r.currency.trim().toUpperCase()) ||
     typeof r.status !== 'string' ||
     !VALID_REFUND_STATUSES.has(r.status.trim().toUpperCase())
   ) {
@@ -111,8 +112,8 @@ export class PaymentApiService {
     if (!isSupportedPaymentMethod(request.paymentMethod)) {
       return throwError(() => new Error('Unsupported payment method requested.'));
     }
-    if (request.currency !== 'USD') {
-      return throwError(() => new Error('Only USD currency is supported.'));
+    if (request.currency !== 'INR') {
+      return throwError(() => new Error('Only INR currency is supported.'));
     }
     const cleanKey = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
     if (!cleanKey || cleanKey.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
@@ -122,7 +123,7 @@ export class PaymentApiService {
     const sanitizedPayload: ProcessPaymentRequestDto = {
       orderId: request.orderId,
       amount: request.amount,
-      currency: 'USD',
+      currency: 'INR',
       paymentMethod: request.paymentMethod,
     };
 

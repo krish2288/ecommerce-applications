@@ -110,6 +110,8 @@ class PaymentServiceMySqlConcurrencyTest {
             }
             return CompletableFuture.completedFuture(null);
         });
+        when(orderClient.acquirePaymentClaim(anyLong(), anyLong(), anyString(), any(), any()))
+                .thenAnswer(inv -> eligibleOrder(inv.getArgument(0), inv.getArgument(1), "118.00"));
         when(orderClient.acquirePaymentClaim(anyLong(), anyLong(), anyString(), any()))
                 .thenAnswer(inv -> eligibleOrder(inv.getArgument(0), inv.getArgument(1), "118.00"));
         when(orderClient.getOrderSummaryInternal(anyLong())).thenAnswer(inv -> {
@@ -313,11 +315,13 @@ class PaymentServiceMySqlConcurrencyTest {
 
         try (var conn = java.sql.DriverManager.getConnection(url, user, pass);
              var stmt = conn.createStatement()) {
-            try (var rs = stmt.executeQuery("SELECT id, active_attempt_reference, claim_acquired FROM payments WHERE id IN (8001, 8002) ORDER BY id")) {
+            try (var rs = stmt.executeQuery("SELECT id, currency, active_attempt_reference, claim_acquired FROM payments WHERE id IN (8001, 8002) ORDER BY id")) {
                 assertThat(rs.next()).isTrue();
+                assertThat(rs.getString("currency")).isEqualTo("USD");
                 assertThat(rs.getString("active_attempt_reference")).isNull();
                 assertThat(rs.getBoolean("claim_acquired")).isFalse();
                 assertThat(rs.next()).isTrue();
+                assertThat(rs.getString("currency")).isEqualTo("USD");
                 assertThat(rs.getString("active_attempt_reference")).isNull();
                 assertThat(rs.getBoolean("claim_acquired")).isFalse();
             }

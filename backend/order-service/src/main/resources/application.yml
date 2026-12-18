@@ -79,6 +79,9 @@ services:
     connect-timeout-ms: 3000
     read-timeout-ms: 5000
 
+order:
+  currency: ${ORDER_DEFAULT_CURRENCY:INR}
+
 management:
   endpoints:
     web:

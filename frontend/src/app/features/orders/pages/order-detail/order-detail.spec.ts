@@ -157,13 +157,13 @@ describe('OrderDetailPage', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('h1')?.textContent).toContain('ORD-DETAIL55');
     expect(el.textContent).toContain('Smart Watch Pro');
-    expect(el.textContent).toContain('$199.99');
+    expect(el.textContent).toContain('₹199.99');
     expect(el.textContent).toContain('420 Mercer Street, Apt 4B, New York, NY 10013');
     expect(el.querySelector('a[href="/checkout/order/55"]')?.textContent).toContain(
       'Review & Pay Order',
     );
     expect(el.querySelector('a[href="/checkout/review"]')).toBeNull();
-    expect(el.textContent).toContain('Recorded Tax');
+    expect(el.textContent).toContain('Included GST');
     expect(el.textContent).not.toContain('Estimated / Recorded Tax');
 
     const cancelBtn = Array.from(el.querySelectorAll('button')).find((b) =>

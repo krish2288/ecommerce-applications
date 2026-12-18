@@ -190,7 +190,7 @@ describe('AdminProductsPage', () => {
     setVal('discountPercentage', '15');
     await fixture.whenStable();
 
-    expect(document.body.textContent).toContain('$85.00');
+    expect(document.body.textContent).toContain('₹85.00');
     createSubmit.click();
     await fixture.whenStable();
 
@@ -237,11 +237,11 @@ describe('AdminProductsPage', () => {
     await fixture.whenStable();
     expect(document.body.textContent).toContain('Curated SKU Asset Takes Precedence');
 
-    // 100% discount surfaces checkout / PaymentService $0.00 incompatibility disclosure
+    // 100% discount surfaces checkout / PaymentService ₹0.00 incompatibility disclosure
     setVal('price', '50.00');
     setVal('discountPercentage', '100');
     await fixture.whenStable();
-    expect(document.body.textContent).toContain('$0.00');
+    expect(document.body.textContent).toContain('₹0.00');
     expect(document.body.textContent).toContain('INVALID_ORDER_TOTAL');
   });
 });

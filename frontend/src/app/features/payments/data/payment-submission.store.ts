@@ -349,6 +349,15 @@ export class PaymentSubmissionStore {
         return;
       }
 
+      const orderCurrency = view.order.currency?.trim().toUpperCase();
+      if (orderCurrency && orderCurrency !== 'INR') {
+        this._submissionState.set('blocked');
+        this._statusMessage.set(
+          `Order currency (${orderCurrency}) does not match checkout currency (INR).`,
+        );
+        return;
+      }
+
       let idempotencyKey: string;
       try {
         idempotencyKey = generateCryptographicPaymentKey();
@@ -362,7 +371,7 @@ export class PaymentSubmissionStore {
       const frozenRequest: ProcessPaymentRequestDto = {
         orderId: view.order.id,
         amount: trustedAmount,
-        currency: 'USD',
+        currency: 'INR',
         paymentMethod: selectedMethod,
       };
       const attempt: FrozenPaymentAttempt = {
@@ -1083,7 +1092,7 @@ export class PaymentSubmissionStore {
     return (
       payment.customerId === expectedCustomerId &&
       payment.orderId === attempt.orderId &&
-      (payment.currency ?? '').trim().toUpperCase() === 'USD' &&
+      (payment.currency ?? '').trim().toUpperCase() === attempt.request.currency &&
       toCentsHalfUp(payment.amount) === toCentsHalfUp(attempt.request.amount)
     );
   }

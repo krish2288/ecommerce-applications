@@ -1,3 +1,4 @@
+import { SUPPORTED_LEDGER_CURRENCIES } from '../../../core/utils/monetary.utils';
 import { IconName } from '../../../shared/ui/icon/icon';
 import { toCentsHalfUp } from '../../checkout/data/checkout-pricing.utils';
 import { AuthoritativeOrderView } from '../../checkout/data/order-submission.model';
@@ -136,7 +137,12 @@ export function isPaymentAndOrderFullySynchronized(
   if (typeof payment.paymentReference !== 'string' || !payment.paymentReference.trim()) {
     return false;
   }
-  if ((payment.currency ?? '').trim().toUpperCase() !== 'USD') {
+  const paymentCurrency = (payment.currency ?? '').trim().toUpperCase();
+  const orderCurrency = (order.currency ?? '').trim().toUpperCase();
+  if (!SUPPORTED_LEDGER_CURRENCIES.has(paymentCurrency)) {
+    return false;
+  }
+  if (orderCurrency && orderCurrency !== paymentCurrency) {
     return false;
   }
   const paymentCents = toCentsHalfUp(payment.amount);
@@ -205,10 +211,18 @@ export function validateExistingPaymentConsistency(
       blockingReason: 'Unrecognized event synchronization status received from Payment Service.',
     };
   }
-  if ((payment.currency ?? '').trim().toUpperCase() !== 'USD') {
+  const paymentCurrency = (payment.currency ?? '').trim().toUpperCase();
+  const orderCurrency = (order.currency ?? '').trim().toUpperCase();
+  if (!SUPPORTED_LEDGER_CURRENCIES.has(paymentCurrency)) {
     return {
       consistent: false,
-      blockingReason: `Unsupported payment currency (${payment.currency || 'unknown'}) detected; USD is required.`,
+      blockingReason: `Unsupported payment currency (${payment.currency || 'unknown'}) detected.`,
+    };
+  }
+  if (orderCurrency && orderCurrency !== paymentCurrency) {
+    return {
+      consistent: false,
+      blockingReason: `Order currency (${orderCurrency}) does not match payment currency (${paymentCurrency}). Payment actions are blocked.`,
     };
   }
   const paymentCents = toCentsHalfUp(payment.amount);
@@ -442,7 +456,7 @@ export function deriveCombinedPaymentGateState(
       kind: 'eligible-ready',
       headline: 'Ready for Simulated Payment',
       message:
-        'Order ownership, stock reservation, and authoritative USD totals are verified. No real money is charged in simulated mode.',
+        'Order ownership, stock reservation, and authoritative INR totals are verified. No real money is charged in simulated mode.',
       canInitiateInFuturePhase: true,
       blockingReason: null,
     };

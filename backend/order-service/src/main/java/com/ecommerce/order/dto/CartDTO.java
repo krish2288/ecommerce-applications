@@ -14,6 +14,7 @@ public class CartDTO {
 
     private Long id;
     private Long customerId;
+    private String currency;
     private List<CartItemDTO> items;
     private BigDecimal subtotal;
     private int totalItems;
@@ -75,6 +76,8 @@ public class CartDTO {
     public void setId(Long id) { this.id = id; }
     public Long getCustomerId() { return customerId; }
     public void setCustomerId(Long customerId) { this.customerId = customerId; }
+    public String getCurrency() { return currency; }
+    public void setCurrency(String currency) { this.currency = currency; }
     public List<CartItemDTO> getItems() { return items; }
     public void setItems(List<CartItemDTO> items) { this.items = items; }
     public BigDecimal getSubtotal() { return subtotal; }

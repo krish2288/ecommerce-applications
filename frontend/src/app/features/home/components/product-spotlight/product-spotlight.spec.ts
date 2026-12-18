@@ -65,14 +65,14 @@ describe('ProductSpotlight', () => {
 
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('a.spotlight__cta')?.getAttribute('href')).toBe('/catalog');
-    expect(el.textContent).not.toContain('$71.99');
+    expect(el.textContent).not.toContain('₹71.99');
 
     returnMatch = true;
     store.loadHomeCatalog(true);
     await fixture.whenStable();
 
     expect(el.querySelector('a.spotlight__cta')?.getAttribute('href')).toBe('/products/5');
-    expect(el.textContent).toContain('$71.99');
+    expect(el.textContent).toContain('₹71.99');
     expect(el.textContent).toContain('Mechanical Gaming Keyboard');
   });
 });

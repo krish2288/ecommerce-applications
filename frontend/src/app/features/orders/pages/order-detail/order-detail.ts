@@ -14,6 +14,7 @@ import { OrderDetailPayment } from '../../components/order-detail-payment/order-
 import { OrderDetailShipping } from '../../components/order-detail-shipping/order-detail-shipping';
 import { OrderLifecycleTimeline } from '../../components/order-lifecycle-timeline/order-lifecycle-timeline';
 import { OrderCancellationState } from '../../data/order-detail.model';
+import { formatCurrencyAmount } from '../../../../core/utils/monetary.utils';
 import { OrderDetailStore } from '../../data/order-detail.store';
 import {
   ALLOWED_ORDER_HISTORY_SIZES,
@@ -145,10 +146,7 @@ export class OrderDetailPage {
     }
 
     this.store.markConfirming();
-    const formattedTotal = new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-    }).format(order.finalAmount);
+    const formattedTotal = formatCurrencyAmount(order.finalAmount, order.currency ?? 'INR');
 
     const confirmed = await firstValueFrom(
       this.confirmDialog.confirm({

@@ -4,18 +4,18 @@
     <div>
       <p class="checkout-delivery__name">Standard Shipping</p>
       <p class="checkout-delivery__desc text-secondary tabular-nums">
-        {{ standardShippingFee | currency: 'USD' : 'symbol' : '1.2-2' }} under
-        {{ freeThreshold | currency: 'USD' : 'symbol' : '1.0-0' }}.00 · Complimentary at
-        {{ freeThreshold | currency: 'USD' : 'symbol' : '1.0-0' }}.00+.
+        {{ standardShippingFee | currency: 'INR' : 'symbol' : '1.2-2' }} under
+        {{ freeThreshold | currency: 'INR' : 'symbol' : '1.2-2' }} · Complimentary at
+        {{ freeThreshold | currency: 'INR' : 'symbol' : '1.2-2' }}+.
       </p>
     </div>
 
     <span class="checkout-delivery__rate tabular-nums">
       @if (pricingEstimate(); as pricing) {
         @if (pricing.qualifiesFreeShipping) {
-          <span class="checkout-delivery__free">Complimentary ($0.00)</span>
+          <span class="checkout-delivery__free">Complimentary (₹0.00)</span>
         } @else {
-          <span>{{ pricing.estimatedShipping | currency: 'USD' : 'symbol' : '1.2-2' }}</span>
+          <span>{{ pricing.estimatedShipping | currency: 'INR' : 'symbol' : '1.2-2' }}</span>
         }
       } @else {
         <span class="checkout-delivery__pending">Shipping estimate pending</span>
@@ -79,20 +79,20 @@
               </a>
               <p class="checkout-item__meta text-secondary tabular-nums">
                 SKU {{ item.sku }} · Qty {{ item.quantity }} ×
-                {{ item.currentUnitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+                {{ item.currentUnitPrice | currency: 'INR' : 'symbol' : '1.2-2' }}
               </p>
             </div>
 
             <span class="checkout-item__subtotal tabular-nums">
-              {{ item.lineSubtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+              {{ item.lineSubtotal | currency: 'INR' : 'symbol' : '1.2-2' }}
             </span>
           </div>
 
           @if (item.priceChanged && item.expectedUnitPrice !== null) {
             <p class="checkout-item__price-change tabular-nums">
               Price changed from
-              {{ item.expectedUnitPrice | currency: 'USD' : 'symbol' : '1.2-2' }} to
-              {{ item.currentUnitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}.
+              {{ item.expectedUnitPrice | currency: 'INR' : 'symbol' : '1.2-2' }} to
+              {{ item.currentUnitPrice | currency: 'INR' : 'symbol' : '1.2-2' }}.
             </p>
           }
 

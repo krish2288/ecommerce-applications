@@ -41,7 +41,7 @@ public class Payment {
     private BigDecimal amount;
 
     @Column(nullable = false, length = 3)
-    private String currency = "USD";
+    private String currency = "INR";
 
     @Column(name = "refunded_amount", nullable = false, precision = 10, scale = 2)
     private BigDecimal refundedAmount = BigDecimal.ZERO;

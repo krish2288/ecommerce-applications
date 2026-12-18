@@ -50,6 +50,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -63,6 +64,7 @@ public class PaymentService {
     private static final Logger logger = LoggerFactory.getLogger(PaymentService.class);
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_REASON_LENGTH = 500;
+    private static final Set<String> SUPPORTED_LEDGER_CURRENCIES = Set.of("INR", "USD");
 
     private final PaymentRepository paymentRepository;
     private final PaymentTransactionRepository transactionRepository;
@@ -84,7 +86,7 @@ public class PaymentService {
             PaymentGateway paymentGateway,
             PaymentEventProducer eventProducer,
             PlatformTransactionManager transactionManager,
-            @Value("${payment.currency:USD}") String defaultCurrency) {
+            @Value("${payment.currency:INR}") String defaultCurrency) {
         this(paymentRepository, transactionRepository, refundRepository, orderClient,
                 paymentGateway, eventProducer, null, transactionManager, defaultCurrency, Clock.systemDefaultZone());
     }
@@ -98,7 +100,7 @@ public class PaymentService {
             PaymentEventProducer eventProducer,
             PaymentOutboxService outboxService,
             PlatformTransactionManager transactionManager,
-            @Value("${payment.currency:USD}") String defaultCurrency) {
+            @Value("${payment.currency:INR}") String defaultCurrency) {
         this(paymentRepository, transactionRepository, refundRepository, orderClient,
                 paymentGateway, eventProducer, outboxService, transactionManager, defaultCurrency, Clock.systemDefaultZone());
     }
@@ -113,7 +115,7 @@ public class PaymentService {
             PaymentEventProducer eventProducer,
             PaymentOutboxService outboxService,
             PlatformTransactionManager transactionManager,
-            @Value("${payment.currency:USD}") String defaultCurrency,
+            @Value("${payment.currency:INR}") String defaultCurrency,
             ObjectProvider<Clock> clockProvider) {
         this(paymentRepository, transactionRepository, refundRepository, orderClient,
                 paymentGateway, eventProducer, outboxService, transactionManager, defaultCurrency,
@@ -129,7 +131,7 @@ public class PaymentService {
             PaymentEventProducer eventProducer,
             PaymentOutboxService outboxService,
             PlatformTransactionManager transactionManager,
-            @Value("${payment.currency:USD}") String defaultCurrency,
+            @Value("${payment.currency:INR}") String defaultCurrency,
             Clock clock) {
         this.paymentRepository = paymentRepository;
         this.transactionRepository = transactionRepository;
@@ -141,7 +143,9 @@ public class PaymentService {
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewTransactionTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewTransactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        this.defaultCurrency = defaultCurrency != null ? defaultCurrency.trim().toUpperCase(Locale.ROOT) : "USD";
+        this.defaultCurrency = (defaultCurrency != null && !defaultCurrency.isBlank())
+                ? defaultCurrency.trim().toUpperCase(Locale.ROOT)
+                : "INR";
         this.clock = clock != null ? clock : Clock.systemDefaultZone();
     }
 
@@ -158,33 +162,35 @@ public class PaymentService {
         Long customerId = currentUser.getUserId();
         String idempotencyKey = resolveIdempotencyKey(headerIdempotencyKey, request.getIdempotencyKey());
         Payment.PaymentMethod paymentMethod = parsePaymentMethod(request.getPaymentMethod());
-        String currency = resolveCurrency(request.getCurrency());
         enforceSimulationPrivilege(request.getSimulatedOutcome(), currentUser);
 
         BigDecimal requestedAmount = request.getAmount() != null
                 ? request.getAmount().setScale(2, RoundingMode.HALF_UP)
                 : null;
+
+        Optional<PaymentTransaction> existingTxOpt = idempotencyKey != null
+                ? transactionRepository.findByCustomerIdAndIdempotencyKey(customerId, idempotencyKey)
+                : Optional.empty();
+        String currency = existingTxOpt.isPresent()
+                ? resolveExistingAttemptCurrency(request.getCurrency(), existingTxOpt.get().getCurrency())
+                : resolveCurrency(request.getCurrency());
         String requestHash = computeHash(
                 request.getOrderId() + "|" + paymentMethod.name() + "|" + currency + "|"
                         + (requestedAmount != null ? requestedAmount.toPlainString() : "TRUSTED"));
 
         PreparedCharge prepared = null;
-        if (idempotencyKey != null) {
-            Optional<PaymentTransaction> existingTxOpt =
-                    transactionRepository.findByCustomerIdAndIdempotencyKey(customerId, idempotencyKey);
-            if (existingTxOpt.isPresent()) {
-                IdempotentLookupResult lookupResult = resolveExistingIdempotentTx(
-                        existingTxOpt.get(), requestHash, customerId);
-                if (lookupResult.replayOutcome() != null) {
-                    return lookupResult.replayOutcome();
-                }
-                prepared = lookupResult.resumableAttempt();
+        if (existingTxOpt.isPresent()) {
+            IdempotentLookupResult lookupResult = resolveExistingIdempotentTx(
+                    existingTxOpt.get(), requestHash, customerId);
+            if (lookupResult.replayOutcome() != null) {
+                return lookupResult.replayOutcome();
             }
+            prepared = lookupResult.resumableAttempt();
         }
 
         if (prepared == null) {
             OrderSummaryResponse order = orderClient.getOrderById(request.getOrderId(), bearerToken);
-            validateOrderEligibility(order, customerId, requestedAmount);
+            validateOrderEligibility(order, customerId, requestedAmount, currency);
 
             BigDecimal trustedAmount = order.getFinalAmount().setScale(2, RoundingMode.HALF_UP);
             prepared = prepareLocalAttempt(
@@ -209,7 +215,7 @@ public class PaymentService {
         // Acquire authoritative claim in Order Service BEFORE promoting to PROCESSING or calling gateway.
         try {
             orderClient.acquirePaymentClaim(
-                    prepared.orderId(), customerId, prepared.transactionReference(), prepared.amount());
+                    prepared.orderId(), customerId, prepared.transactionReference(), prepared.amount(), currency);
         } catch (ServiceUnavailableException ex) {
             markClaimAcquisitionTimedOut(prepared.orderId(), prepared.transactionReference());
             throw ex;
@@ -325,6 +331,7 @@ public class PaymentService {
                         + "|" + trimmedReason);
 
         String precheckOrderStatus = null;
+        String precheckOrderCurrency = null;
         if (orderClient != null) {
             Optional<PaymentRefund> replayCandidate = idempotencyKey != null
                     ? refundRepository.findByPaymentIdAndIdempotencyKey(paymentId, idempotencyKey)
@@ -339,11 +346,14 @@ public class PaymentService {
                             "ORDER_SERVICE_UNAVAILABLE");
                 }
                 precheckOrderStatus = orderSummary.getOrderStatus().trim().toUpperCase(Locale.ROOT);
+                precheckOrderCurrency = (orderSummary.getCurrency() != null && !orderSummary.getCurrency().isBlank())
+                        ? orderSummary.getCurrency().trim().toUpperCase(Locale.ROOT)
+                        : null;
             }
         }
 
         PreparedRefund prepared = claimRefundAttemptWithRetry(
-                paymentId, requestedAmount, trimmedReason, idempotencyKey, requestHash, precheckOrderStatus);
+                paymentId, requestedAmount, trimmedReason, idempotencyKey, requestHash, precheckOrderStatus, precheckOrderCurrency);
         if (prepared.replayDto() != null) {
             return new RefundOutcome(prepared.replayDto(), true);
         }
@@ -821,6 +831,16 @@ public class PaymentService {
 
                     validatePaymentTransitionForCharge(payment);
 
+                    if (lockedPayment.isPresent()
+                            && lockedPayment.get().getCurrency() != null
+                            && !lockedPayment.get().getCurrency().isBlank()
+                            && !currency.equalsIgnoreCase(lockedPayment.get().getCurrency().trim())) {
+                        throw new PaymentStateException(
+                                "Existing payment record currency (" + lockedPayment.get().getCurrency()
+                                        + ") does not match requested currency (" + currency + ")",
+                                "CURRENCY_MISMATCH");
+                    }
+
                     String attemptRef = generateTransactionReference();
                     payment.setStatus(Payment.PaymentStatus.INITIATED);
                     payment.setAmount(trustedAmount);
@@ -1104,11 +1124,12 @@ public class PaymentService {
             String reason,
             String idempotencyKey,
             String requestHash,
-            String precheckOrderStatus) {
+            String precheckOrderStatus,
+            String precheckOrderCurrency) {
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
                 return claimRefundAttempt(
-                        paymentId, requestedAmount, reason, idempotencyKey, requestHash, precheckOrderStatus);
+                        paymentId, requestedAmount, reason, idempotencyKey, requestHash, precheckOrderStatus, precheckOrderCurrency);
             } catch (ConcurrencyFailureException ex) {
                 if (idempotencyKey != null) {
                     Optional<PaymentRefund> existing = requiresNewTransactionTemplate.execute(
@@ -1139,7 +1160,8 @@ public class PaymentService {
             String reason,
             String idempotencyKey,
             String requestHash,
-            String precheckOrderStatus) {
+            String precheckOrderStatus,
+            String precheckOrderCurrency) {
         try {
             return transactionTemplate.execute(status -> {
                 Payment payment = paymentRepository.findByIdForUpdate(paymentId)
@@ -1168,10 +1190,18 @@ public class PaymentService {
                             "CONCURRENT_FULFILLMENT_IN_PROGRESS");
                 }
 
-                if (payment.getCurrency() == null || !defaultCurrency.equalsIgnoreCase(payment.getCurrency().trim())) {
+                String paymentCurrency = payment.getCurrency() != null
+                        ? payment.getCurrency().trim().toUpperCase(Locale.ROOT)
+                        : null;
+                if (paymentCurrency == null || !SUPPORTED_LEDGER_CURRENCIES.contains(paymentCurrency)) {
                     throw new PaymentStateException(
                             "Unsupported payment currency for refund: " + payment.getCurrency(),
                             "UNSUPPORTED_CURRENCY");
+                }
+                if (precheckOrderCurrency != null && !precheckOrderCurrency.equals(paymentCurrency)) {
+                    throw new PaymentStateException(
+                            "Order currency (" + precheckOrderCurrency + ") does not match payment currency (" + paymentCurrency + ")",
+                            "CURRENCY_MISMATCH");
                 }
 
                 if (refundRepository.existsByPaymentIdAndStatus(paymentId, PaymentRefund.RefundStatus.PENDING)) {
@@ -1358,9 +1388,16 @@ public class PaymentService {
     private void validateOrderEligibility(
             OrderSummaryResponse order,
             Long authenticatedCustomerId,
-            BigDecimal requestedAmount) {
+            BigDecimal requestedAmount,
+            String requestedCurrency) {
         if (!order.getCustomerId().equals(authenticatedCustomerId)) {
             throw new AccessDeniedException("You are not authorized to pay for this order");
+        }
+        if (order.getCurrency() != null && !order.getCurrency().isBlank()
+                && !requestedCurrency.equalsIgnoreCase(order.getCurrency().trim())) {
+            throw new PaymentStateException(
+                    "Order currency (" + order.getCurrency() + ") does not match payment currency (" + requestedCurrency + ")",
+                    "CURRENCY_MISMATCH");
         }
         if (order.getFinalAmount() == null || order.getFinalAmount().compareTo(BigDecimal.ZERO) <= 0) {
             throw new ServiceUnavailableException("Order service returned an invalid payable amount", "INVALID_ORDER_TOTAL");
@@ -1461,6 +1498,19 @@ public class PaymentService {
         } catch (IllegalArgumentException ex) {
             throw new InvalidRequestException("Invalid payment status filter: " + rawStatus, "INVALID_STATUS_FILTER");
         }
+    }
+
+    private String resolveExistingAttemptCurrency(String requestedCurrency, String existingCurrency) {
+        if (requestedCurrency == null || requestedCurrency.isBlank()) {
+            return (existingCurrency != null && !existingCurrency.isBlank())
+                    ? existingCurrency.trim().toUpperCase(Locale.ROOT)
+                    : defaultCurrency;
+        }
+        String normalized = requestedCurrency.trim().toUpperCase(Locale.ROOT);
+        if (existingCurrency != null && existingCurrency.trim().equalsIgnoreCase(normalized)) {
+            return existingCurrency.trim().toUpperCase(Locale.ROOT);
+        }
+        return resolveCurrency(normalized);
     }
 
     private String resolveCurrency(String requestedCurrency) {

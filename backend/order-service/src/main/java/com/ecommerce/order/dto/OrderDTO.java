@@ -25,6 +25,7 @@ public class OrderDTO {
     private BigDecimal taxAmount;
     private BigDecimal shippingAmount;
     private BigDecimal finalAmount;
+    private String currency;
     private Order.OrderStatus orderStatus;
     private Order.PaymentStatus paymentStatus;
     private Order.PaymentClaimStatus paymentClaimStatus;
@@ -86,6 +87,7 @@ public class OrderDTO {
         private String attemptId;
 
         private BigDecimal expectedAmount;
+        private String expectedCurrency;
 
         public Long getCustomerId() { return customerId; }
         public void setCustomerId(Long customerId) { this.customerId = customerId; }
@@ -93,6 +95,8 @@ public class OrderDTO {
         public void setAttemptId(String attemptId) { this.attemptId = attemptId; }
         public BigDecimal getExpectedAmount() { return expectedAmount; }
         public void setExpectedAmount(BigDecimal expectedAmount) { this.expectedAmount = expectedAmount; }
+        public String getExpectedCurrency() { return expectedCurrency; }
+        public void setExpectedCurrency(String expectedCurrency) { this.expectedCurrency = expectedCurrency; }
     }
 
     public static class PaymentClaimOutcomeRequest {
@@ -124,6 +128,7 @@ public class OrderDTO {
         private String orderNumber;
         private Long customerId;
         private BigDecimal finalAmount;
+        private String currency;
         private String orderStatus;
         private String paymentStatus;
         private String paymentClaimStatus;
@@ -139,6 +144,8 @@ public class OrderDTO {
         public void setCustomerId(Long customerId) { this.customerId = customerId; }
         public BigDecimal getFinalAmount() { return finalAmount; }
         public void setFinalAmount(BigDecimal finalAmount) { this.finalAmount = finalAmount; }
+        public String getCurrency() { return currency; }
+        public void setCurrency(String currency) { this.currency = currency; }
         public String getOrderStatus() { return orderStatus; }
         public void setOrderStatus(String orderStatus) { this.orderStatus = orderStatus; }
         public String getPaymentStatus() { return paymentStatus; }
@@ -197,6 +204,8 @@ public class OrderDTO {
     public void setShippingAmount(BigDecimal shippingAmount) { this.shippingAmount = shippingAmount; }
     public BigDecimal getFinalAmount() { return finalAmount; }
     public void setFinalAmount(BigDecimal finalAmount) { this.finalAmount = finalAmount; }
+    public String getCurrency() { return currency; }
+    public void setCurrency(String currency) { this.currency = currency; }
     public Order.OrderStatus getOrderStatus() { return orderStatus; }
     public void setOrderStatus(Order.OrderStatus orderStatus) { this.orderStatus = orderStatus; }
     public Order.PaymentStatus getPaymentStatus() { return paymentStatus; }

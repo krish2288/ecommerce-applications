@@ -251,7 +251,7 @@ describe('PaymentApiService', () => {
 
     const { service } = setup(vi.fn(), postMock);
 
-    const req = { orderId: 91, amount: 118, currency: 'USD' as const, paymentMethod: 'CARD' as const };
+    const req = { orderId: 91, amount: 118, currency: 'INR' as const, paymentMethod: 'CARD' as const };
     const r201 = await firstValueFrom(service.processPayment(req, 'key-11111111'));
     expect(r201.kind).toBe('settled');
     if (r201.kind === 'settled') {
@@ -283,7 +283,7 @@ describe('PaymentApiService', () => {
 
     // Invalid payloads fail fast before network call
     await expect(
-      firstValueFrom(service.processPayment({ orderId: 0, amount: 10, currency: 'USD', paymentMethod: 'CARD' }, 'k-12345678')),
+      firstValueFrom(service.processPayment({ orderId: 0, amount: 10, currency: 'INR', paymentMethod: 'CARD' }, 'k-12345678')),
     ).rejects.toThrow();
     expect(postMock).toHaveBeenCalledTimes(5);
   });

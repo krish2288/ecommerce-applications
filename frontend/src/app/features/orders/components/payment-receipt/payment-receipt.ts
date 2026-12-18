@@ -1,5 +1,6 @@
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { formatCurrencyAmount } from '../../../../core/utils/monetary.utils';
 import { BrandLogo } from '../../../../shared/branding/brand-logo/brand-logo';
 import { Button } from '../../../../shared/ui/button/button';
 import { PaymentDto } from '../../../payments/data/payment.model';
@@ -68,7 +69,7 @@ export class PaymentReceipt {
           return `Refund-Adjusted Transaction Record (Printing Disabled) — ${evalState.blockingReason ?? 'Refund ledger verification required.'}`;
         }
         return this.payment().status === 'REFUNDED'
-          ? 'Fully Refunded Transaction Record — Not an Active Paid Receipt ($0.00 Net Settled).'
+          ? `Fully Refunded Transaction Record — Not an Active Paid Receipt (${formatCurrencyAmount(0, evalState.monetary.currency)} Net Settled).`
           : `Refund-Adjusted Transaction Record — Payment status: ${this.statusLabel()}.`;
       }
       default:

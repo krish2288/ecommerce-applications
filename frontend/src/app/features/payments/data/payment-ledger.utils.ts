@@ -1,8 +1,11 @@
 import { catchError, map, Observable, of } from 'rxjs';
 import { ApiError } from '../../../core/errors/api-error.model';
 import {
+  DEFAULT_CURRENCY_CODE_VALUE,
+  formatCurrencyAmount,
   hasUniqueIdAndReference,
   parseExactBackendCents,
+  SUPPORTED_LEDGER_CURRENCIES,
 } from '../../../core/utils/monetary.utils';
 import { toCentsHalfUp } from '../../checkout/data/checkout-pricing.utils';
 import { OrderDto } from '../../orders/data/order.model';
@@ -145,7 +148,9 @@ export function isValidRefundRecordWithContext(
     return false;
   }
   const candidate = refund as Partial<PaymentRefundDto>;
-  const expectedCurrency = (context?.expectedCurrency ?? 'USD').trim().toUpperCase();
+  const expectedCurrency = (context?.expectedCurrency ?? DEFAULT_CURRENCY_CODE_VALUE)
+    .trim()
+    .toUpperCase();
   const amountCents = parseExactBackendCents(candidate.amount, { allowZero: false });
   const status =
     typeof candidate.status === 'string'
@@ -447,7 +452,7 @@ export function fetchPaymentRefundVerification(
 }
 
 /**
- * Validates customer ownership, non-negative monetary invariants, currency (`USD`),
+ * Validates customer ownership, non-negative monetary invariants, supported currency (`INR` / legacy `USD`),
  * unique IDs/references, and nested transaction/refund record integrity before storing
  * or rendering any `PaymentDto`.
  */
@@ -482,7 +487,7 @@ export function isValidCustomerPaymentRecord(
   }
 
   const currency = typeof p.currency === 'string' ? p.currency.trim().toUpperCase() : '';
-  if (currency !== 'USD') {
+  if (!SUPPORTED_LEDGER_CURRENCIES.has(currency)) {
     return false;
   }
 
@@ -675,7 +680,7 @@ export function describeLinkedOrderPayment(
  * settled amounts, refunded totals, and remaining refundable balances.
  */
 export function buildPaymentMonetarySummary(payment: PaymentDto): PaymentMonetarySummary {
-  const currency = payment.currency?.trim().toUpperCase() || 'USD';
+  const currency = payment.currency?.trim().toUpperCase() || DEFAULT_CURRENCY_CODE_VALUE;
   const amountCents = parseExactBackendCents(payment.amount, { allowZero: false });
   const refundedCents = parseExactBackendCents(payment.refundedAmount ?? 0, { allowZero: true });
   const balanceCents =
@@ -686,7 +691,7 @@ export function buildPaymentMonetarySummary(payment: PaymentDto): PaymentMonetar
       : parseExactBackendCents(payment.refundableBalance, { allowZero: true });
 
   const isMonetaryConsistent =
-    currency === 'USD' &&
+    SUPPORTED_LEDGER_CURRENCIES.has(currency) &&
     amountCents !== null &&
     refundedCents !== null &&
     balanceCents !== null &&
@@ -703,7 +708,7 @@ export function buildPaymentMonetarySummary(payment: PaymentDto): PaymentMonetar
       originalAmount,
       amountLabel: 'Attempted Payment Amount',
       settledAmount: 0,
-      settledAmountText: '$0.00 (Not settled)',
+      settledAmountText: `${formatCurrencyAmount(0, currency)} (Not settled)`,
       refundedAmount,
       refundableBalance,
       currency,

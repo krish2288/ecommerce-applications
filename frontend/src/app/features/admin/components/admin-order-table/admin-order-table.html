@@ -41,7 +41,7 @@
             </div>
           </td>
           <td class="aot-total tabular-nums">
-            <strong>{{ order.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+            <strong>{{ order.finalAmount | currency: (order.currency || 'INR') : 'symbol' : '1.2-2' }}</strong>
             <span class="aot-items-count">{{ order.items.length }} {{ order.items.length === 1 ? 'item' : 'items' }}</span>
           </td>
           <td class="aot-badge-cell">
@@ -88,7 +88,7 @@
           </span>
         </div>
         <strong class="aot-card__total tabular-nums">
-          {{ order.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+          {{ order.finalAmount | currency: (order.currency || 'INR') : 'symbol' : '1.2-2' }}
         </strong>
       </div>
 

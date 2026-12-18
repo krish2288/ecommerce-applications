@@ -23,17 +23,17 @@
         <dl class="apr-kv tabular-nums">
           <div>
             <dt>Original Settled Amount</dt>
-            <dd>{{ current.amount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+            <dd>{{ current.amount | currency: recordCurrency() : 'symbol' : '1.2-2' }}</dd>
           </div>
           <div>
             <dt>Prior Completed Refunds</dt>
-            <dd>{{ (current.refundedAmount ?? 0) | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+            <dd>{{ (current.refundedAmount ?? 0) | currency: recordCurrency() : 'symbol' : '1.2-2' }}</dd>
           </div>
           <div class="apr-kv__total">
             <dt>Remaining Refundable Balance</dt>
             <dd>
               @if (remainingCents(); as rem) {
-                {{ rem / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}
+                {{ rem / 100 | currency: recordCurrency() : 'symbol' : '1.2-2' }}
               } @else {
                 Unavailable
               }
@@ -61,19 +61,15 @@
       <form class="apr-form" (submit)="$event.preventDefault(); onReviewRefund()">
         @if (mode() === 'partial') {
           <app-input
-            label="Refund Amount (USD)"
+            [label]="'Refund Amount (' + recordCurrency() + ')'"
             type="text"
             inputMode="decimal"
-            placeholder="e.g. 25.00"
+            placeholder="e.g. 500.00"
             [required]="true"
             [disabled]="mutating()"
             [value]="amountInput()"
             [error]="amountError()"
-            [hint]="
-              remainingCents() !== null
-                ? 'Enter between $0.01 and $' + (remainingCents()! / 100).toFixed(2)
-                : 'Enter a positive USD amount'
-            "
+            [hint]="amountHint()"
             (valueChange)="amountInput.set($event)"
             (blurred)="amountTouched.set(true)"
           />
@@ -82,7 +78,7 @@
             <span class="apr-locked__label">Authoritative Remaining Refund Amount</span>
             <strong class="apr-locked__val">
               @if (remainingCents(); as rem) {
-                {{ rem / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}
+                {{ rem / 100 | currency: recordCurrency() : 'symbol' : '1.2-2' }}
               } @else {
                 Unavailable
               }
@@ -113,7 +109,7 @@
           <strong class="apr-preview__title">Projected Outcome After Refund</strong>
           <div class="apr-preview__row">
             <span>Remaining balance after refund</span>
-            <strong>{{ preview.afterRefundCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+            <strong>{{ preview.afterRefundCents / 100 | currency: recordCurrency() : 'symbol' : '1.2-2' }}</strong>
           </div>
           <div class="apr-preview__row">
             <span>Expected payment status</span>

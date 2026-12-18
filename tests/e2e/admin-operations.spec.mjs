@@ -44,21 +44,21 @@ test.describe('Administrator Operations & Storefront Propagation', () => {
     await prodDrawer.getByLabel(/^Product Name/i).fill(prodName);
     await prodDrawer.getByLabel(/^Category/i).selectOption({ label: catName });
     await prodDrawer.getByLabel(/^Brand/i).fill('BrevikAcoustics');
-    await prodDrawer.getByLabel(/^Base Price \(USD\)/i).fill('120.00');
+    await prodDrawer.getByLabel(/^Base Price \(INR\)/i).fill('2490.00');
     await prodDrawer.getByLabel(/^Discount %/i).fill('0');
     await prodDrawer.getByLabel(/^Description/i).fill('Admin E2E precision monitor.');
     await page.getByRole('button', { name: 'Create Product' }).click();
 
-    // Filter down to created product, edit base price 120.00 -> 110.00
+    // Filter down to created product, edit base price 2490.00 -> 2290.00
     await page.getByLabel(/^Keyword Search/i).fill(prodName);
     await page.getByRole('button', { name: 'Search', exact: true }).click();
     await expect(page.locator('main')).toContainText(prodSku);
 
     await page.getByRole('button', { name: 'Edit' }).first().click();
     await expect(page.getByLabel(/^Product Name/i)).toHaveValue(prodName);
-    await prodDrawer.getByLabel(/^Base Price \(USD\)/i).fill('110.00');
+    await prodDrawer.getByLabel(/^Base Price \(INR\)/i).fill('2290.00');
     await page.getByRole('button', { name: 'Save Product Changes' }).click();
-    await expect(page.locator('main')).toContainText('$110.00');
+    await expect(page.locator('main')).toContainText('₹2,290.00');
 
     // 4. Inventory Initialization & Stock Replenishment via /admin/inventory
     await page.goto('/admin/inventory');
@@ -95,7 +95,7 @@ test.describe('Administrator Operations & Storefront Propagation', () => {
 
     await page.goto(pdpHref);
     await expect(page.getByRole('heading', { name: prodName })).toBeVisible();
-    await expect(page.locator('main')).toContainText('$110.00');
+    await expect(page.locator('main')).toContainText('₹2,290.00');
     await expect(page.locator('main')).toContainText('15 in stock');
     await expect(page.locator('main')).toContainText(catName);
 

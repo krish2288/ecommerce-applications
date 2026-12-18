@@ -26,6 +26,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.data.domain.Page;
@@ -52,6 +53,7 @@ import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -69,8 +71,9 @@ public class OrderService {
     private static final Logger logger = LoggerFactory.getLogger(OrderService.class);
 
     private static final BigDecimal TAX_RATE = new BigDecimal("0.18");
-    private static final BigDecimal STANDARD_SHIPPING = new BigDecimal("9.99");
-    private static final BigDecimal FREE_SHIPPING_THRESHOLD = new BigDecimal("100.00");
+    private static final BigDecimal APPAREL_5_PCT_INCLUSIVE_CEILING = new BigDecimal("2625.00");
+    private static final BigDecimal STANDARD_SHIPPING = new BigDecimal("99.00");
+    private static final BigDecimal FREE_SHIPPING_THRESHOLD = new BigDecimal("1999.00");
     private static final int MAX_ITEM_QUANTITY = 1000;
     private static final int MAX_CART_LOCK_RETRIES = 4;
     private static final int MAX_PAGE_SIZE = 100;
@@ -106,6 +109,7 @@ public class OrderService {
     private final OrderOutboxService orderOutboxService;
     private final TransactionTemplate transactionTemplate;
     private final TransactionTemplate requiresNewTransactionTemplate;
+    private final String defaultCurrency;
     private final Clock clock;
 
     public OrderService(
@@ -117,7 +121,7 @@ public class OrderService {
             OrderEventProducer orderEventProducer,
             PlatformTransactionManager transactionManager) {
         this(orderRepository, orderItemRepository, cartRepository, catalogClient,
-                inventoryClient, orderEventProducer, null, null, transactionManager, Clock.systemDefaultZone());
+                inventoryClient, orderEventProducer, null, null, transactionManager, Clock.systemDefaultZone(), "INR");
     }
 
     public OrderService(
@@ -130,7 +134,7 @@ public class OrderService {
             OrderOutboxService orderOutboxService,
             PlatformTransactionManager transactionManager) {
         this(orderRepository, orderItemRepository, cartRepository, catalogClient,
-                inventoryClient, orderEventProducer, orderOutboxService, null, transactionManager, Clock.systemDefaultZone());
+                inventoryClient, orderEventProducer, orderOutboxService, null, transactionManager, Clock.systemDefaultZone(), "INR");
     }
 
     public OrderService(
@@ -145,7 +149,7 @@ public class OrderService {
             PlatformTransactionManager transactionManager) {
         this(orderRepository, orderItemRepository, cartRepository, catalogClient,
                 inventoryClient, orderEventProducer, orderOutboxService, paymentClient, transactionManager,
-                Clock.systemDefaultZone());
+                Clock.systemDefaultZone(), "INR");
     }
 
     @Autowired
@@ -159,10 +163,11 @@ public class OrderService {
             OrderOutboxService orderOutboxService,
             PaymentClient paymentClient,
             PlatformTransactionManager transactionManager,
-            ObjectProvider<Clock> clockProvider) {
+            ObjectProvider<Clock> clockProvider,
+            @Value("${order.currency:INR}") String defaultCurrency) {
         this(orderRepository, orderItemRepository, cartRepository, catalogClient,
                 inventoryClient, orderEventProducer, orderOutboxService, paymentClient, transactionManager,
-                clockProvider.getIfAvailable(Clock::systemDefaultZone));
+                clockProvider.getIfAvailable(Clock::systemDefaultZone), defaultCurrency);
     }
 
     public OrderService(
@@ -176,6 +181,23 @@ public class OrderService {
             PaymentClient paymentClient,
             PlatformTransactionManager transactionManager,
             Clock clock) {
+        this(orderRepository, orderItemRepository, cartRepository, catalogClient,
+                inventoryClient, orderEventProducer, orderOutboxService, paymentClient, transactionManager,
+                clock, "INR");
+    }
+
+    public OrderService(
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            CartRepository cartRepository,
+            CatalogClient catalogClient,
+            InventoryClient inventoryClient,
+            OrderEventProducer orderEventProducer,
+            OrderOutboxService orderOutboxService,
+            PaymentClient paymentClient,
+            PlatformTransactionManager transactionManager,
+            Clock clock,
+            String defaultCurrency) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.cartRepository = cartRepository;
@@ -188,6 +210,9 @@ public class OrderService {
         this.requiresNewTransactionTemplate = new TransactionTemplate(transactionManager);
         this.requiresNewTransactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.clock = clock != null ? clock : Clock.systemDefaultZone();
+        this.defaultCurrency = (defaultCurrency != null && !defaultCurrency.isBlank())
+                ? defaultCurrency.trim().toUpperCase(Locale.ROOT)
+                : "INR";
     }
 
     // ===================== Cart Operations =====================
@@ -239,8 +264,19 @@ public class OrderService {
                             .orElseGet(() -> {
                                 Cart newCart = new Cart();
                                 newCart.setCustomerId(customerId);
+                                newCart.setCurrency(defaultCurrency);
                                 return newCart;
                             });
+
+                    String cartCurrency = cart.getCurrency() != null
+                            ? cart.getCurrency().trim().toUpperCase(Locale.ROOT)
+                            : defaultCurrency;
+                    if (!cart.getItems().isEmpty() && !defaultCurrency.equals(cartCurrency)) {
+                        throw new OrderStateException(
+                                "Cart contains items in " + cartCurrency + "; clear cart before adding " + defaultCurrency + " items",
+                                "CURRENCY_MISMATCH");
+                    }
+                    cart.setCurrency(defaultCurrency);
 
                     Optional<CartItem> existingItem = cart.getItems().stream()
                             .filter(item -> item.getProductId().equals(productId))
@@ -307,6 +343,16 @@ public class OrderService {
             Cart cart = cartRepository.findByCustomerIdForUpdate(customerId)
                     .orElseThrow(() -> new ResourceNotFoundException("Cart not found for customer: " + customerId, "CART_NOT_FOUND"));
 
+            String cartCurrency = cart.getCurrency() != null
+                    ? cart.getCurrency().trim().toUpperCase(Locale.ROOT)
+                    : defaultCurrency;
+            if (!cart.getItems().isEmpty() && !defaultCurrency.equals(cartCurrency)) {
+                throw new OrderStateException(
+                        "Cart contains items in " + cartCurrency + "; clear cart before updating with " + defaultCurrency + " prices",
+                        "CURRENCY_MISMATCH");
+            }
+            cart.setCurrency(defaultCurrency);
+
             CartItem item = cart.getItems().stream()
                     .filter(ci -> ci.getProductId().equals(productId))
                     .findFirst()
@@ -363,7 +409,7 @@ public class OrderService {
             }
         }
 
-        Map<Long, Integer> consolidatedQuantities = consolidateOrderItems(customerId, request, fromCart);
+        Map<Long, Integer> consolidatedQuantities = consolidateOrderItems(customerId, request, fromCart, defaultCurrency);
         String requestHash = computeRequestHash(normalizedAddress, consolidatedQuantities);
 
         // Verify product status, authoritative pricing, and current stock before opening a DB write transaction.
@@ -380,15 +426,26 @@ public class OrderService {
                     .setScale(2, RoundingMode.HALF_UP);
             totalAmount = totalAmount.add(lineSubtotal);
 
+            int gstRatePercent = resolveItemGstRatePercent(
+                    product.getSku(), product.getCategoryId(), product.getCategoryName(), unitPrice);
             verifiedLines.add(new VerifiedOrderLine(
-                    product.getId(), product.getName(), product.getSku(), quantity, unitPrice, lineSubtotal));
+                    product.getId(), product.getName(), product.getSku(),
+                    quantity, unitPrice, lineSubtotal, gstRatePercent));
         }
 
-        BigDecimal taxAmount = totalAmount.multiply(TAX_RATE).setScale(2, RoundingMode.HALF_UP);
         BigDecimal shippingAmount = totalAmount.compareTo(FREE_SHIPPING_THRESHOLD) >= 0
                 ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
                 : STANDARD_SHIPPING;
-        BigDecimal finalAmount = totalAmount.add(taxAmount).add(shippingAmount).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal taxAmount;
+        BigDecimal finalAmount;
+        if ("INR".equals(defaultCurrency)) {
+            // Researched INR retail prices and flat delivery fees are GST-inclusive per Legal Metrology & composite supply (Sec 8 CGST Act).
+            taxAmount = calculateInclusiveGstAmount(verifiedLines, totalAmount, shippingAmount);
+            finalAmount = totalAmount.add(shippingAmount).setScale(2, RoundingMode.HALF_UP);
+        } else {
+            taxAmount = totalAmount.multiply(TAX_RATE).setScale(2, RoundingMode.HALF_UP);
+            finalAmount = totalAmount.add(taxAmount).add(shippingAmount).setScale(2, RoundingMode.HALF_UP);
+        }
 
         PersistenceResult result = persistNewOrder(
                 customerId, normalizedAddress, idempotencyKey, requestHash,
@@ -459,6 +516,7 @@ public class OrderService {
                 order.setTaxAmount(taxAmount);
                 order.setShippingAmount(shippingAmount);
                 order.setFinalAmount(finalAmount);
+                order.setCurrency(defaultCurrency);
                 order.setOrderStatus(Order.OrderStatus.PENDING);
                 order.setPaymentStatus(Order.PaymentStatus.PENDING);
                 order.setInventoryStatus(Order.InventoryStatus.PENDING);
@@ -481,7 +539,16 @@ public class OrderService {
                 Order persisted = orderRepository.saveAndFlush(order);
                 if (fromCart) {
                     cartRepository.findByCustomerIdForUpdate(customerId).ifPresent(cart -> {
+                        String cartCurrency = cart.getCurrency() != null
+                                ? cart.getCurrency().trim().toUpperCase(Locale.ROOT)
+                                : defaultCurrency;
+                        if (!cart.getItems().isEmpty() && !defaultCurrency.equals(cartCurrency)) {
+                            throw new OrderStateException(
+                                    "Cart currency (" + cartCurrency + ") does not match order currency (" + defaultCurrency + ")",
+                                    "CURRENCY_MISMATCH");
+                        }
                         cart.getItems().clear();
+                        cart.setCurrency(defaultCurrency);
                         cartRepository.save(cart);
                     });
                 }
@@ -588,6 +655,16 @@ public class OrderService {
             Long customerId,
             String attemptId,
             BigDecimal expectedAmount) {
+        return acquirePaymentClaim(orderId, customerId, attemptId, expectedAmount, null);
+    }
+
+    @Transactional
+    public OrderDTO.PaymentClaimSummaryDTO acquirePaymentClaim(
+            Long orderId,
+            Long customerId,
+            String attemptId,
+            BigDecimal expectedAmount,
+            String expectedCurrency) {
         String normalizedAttempt = attemptId != null ? attemptId.trim() : null;
         if (normalizedAttempt == null || normalizedAttempt.isEmpty()) {
             throw new InvalidRequestException("Attempt identifier is required", "INVALID_ATTEMPT_ID");
@@ -598,6 +675,18 @@ public class OrderService {
 
         if (customerId == null || customerId < 1 || !order.getCustomerId().equals(customerId)) {
             throw new AccessDeniedException("You are not authorized to acquire a payment claim for this order");
+        }
+
+        if (expectedCurrency != null && !expectedCurrency.isBlank()) {
+            String normalizedExpectedCurrency = expectedCurrency.trim().toUpperCase(Locale.ROOT);
+            String orderCurrency = order.getCurrency() != null
+                    ? order.getCurrency().trim().toUpperCase(Locale.ROOT)
+                    : defaultCurrency;
+            if (!normalizedExpectedCurrency.equals(orderCurrency)) {
+                throw new OrderStateException(
+                        "Claim currency (" + normalizedExpectedCurrency + ") does not match order currency (" + orderCurrency + ")",
+                        "CURRENCY_MISMATCH");
+            }
         }
 
         if (order.getOrderStatus() == Order.OrderStatus.CANCELLED) {
@@ -1304,11 +1393,14 @@ public class OrderService {
             boolean fromCart,
             Order existingOrder) {
         if (!fromCart) {
-            return consolidateOrderItems(customerId, request, false);
+            return consolidateOrderItems(customerId, request, false, defaultCurrency);
         }
         Optional<Cart> cartOpt = cartRepository.findByCustomerId(customerId);
         if (cartOpt.isPresent() && !cartOpt.get().getItems().isEmpty()) {
-            return consolidateOrderItems(customerId, request, true);
+            String orderCurrency = existingOrder.getCurrency() != null
+                    ? existingOrder.getCurrency().trim().toUpperCase(Locale.ROOT)
+                    : defaultCurrency;
+            return consolidateOrderItems(customerId, request, true, orderCurrency);
         }
         // When a cart-based checkout is retried after the initial request cleared the cart,
         // derive item quantities from the persisted order lines while still verifying address/new cart items.
@@ -1322,7 +1414,8 @@ public class OrderService {
     private Map<Long, Integer> consolidateOrderItems(
             Long customerId,
             OrderDTO.CreateOrderRequest request,
-            boolean fromCart) {
+            boolean fromCart,
+            String expectedCartCurrency) {
         Map<Long, Integer> consolidated = new TreeMap<>();
         if (!fromCart) {
             for (OrderDTO.OrderItemRequest item : request.getItems()) {
@@ -1340,6 +1433,14 @@ public class OrderService {
                 .orElseThrow(() -> new InvalidRequestException("Cart is empty and no items were provided", "EMPTY_CART"));
         if (cart.getItems().isEmpty()) {
             throw new InvalidRequestException("Cart is empty and no items were provided", "EMPTY_CART");
+        }
+        String cartCurrency = cart.getCurrency() != null
+                ? cart.getCurrency().trim().toUpperCase(Locale.ROOT)
+                : expectedCartCurrency;
+        if (!expectedCartCurrency.equals(cartCurrency)) {
+            throw new OrderStateException(
+                    "Cart currency (" + cartCurrency + ") does not match checkout currency (" + expectedCartCurrency + ")",
+                    "CURRENCY_MISMATCH");
         }
         for (CartItem item : cart.getItems()) {
             int merged = consolidated.merge(item.getProductId(), item.getQuantity(), Integer::sum);
@@ -1610,6 +1711,7 @@ public class OrderService {
     private CartDTO emptyCartDTO(Long customerId) {
         CartDTO dto = new CartDTO();
         dto.setCustomerId(customerId);
+        dto.setCurrency(defaultCurrency);
         dto.setItems(List.of());
         dto.setSubtotal(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
         dto.setTotalItems(0);
@@ -1620,6 +1722,7 @@ public class OrderService {
         CartDTO dto = new CartDTO();
         dto.setId(cart.getId());
         dto.setCustomerId(cart.getCustomerId());
+        dto.setCurrency(cart.getCurrency() != null ? cart.getCurrency() : defaultCurrency);
         dto.setSubtotal(cart.getSubtotal().setScale(2, RoundingMode.HALF_UP));
         dto.setTotalItems(cart.getTotalItems());
         dto.setItems(cart.getItems().stream().map(item -> {
@@ -1650,6 +1753,7 @@ public class OrderService {
         dto.setTaxAmount(order.getTaxAmount());
         dto.setShippingAmount(order.getShippingAmount());
         dto.setFinalAmount(order.getFinalAmount());
+        dto.setCurrency(order.getCurrency() != null ? order.getCurrency() : defaultCurrency);
         dto.setOrderStatus(order.getOrderStatus());
         dto.setPaymentStatus(order.getPaymentStatus());
         dto.setPaymentClaimStatus(order.getPaymentClaimStatus());
@@ -1679,6 +1783,7 @@ public class OrderService {
         summary.setOrderNumber(order.getOrderNumber());
         summary.setCustomerId(order.getCustomerId());
         summary.setFinalAmount(order.getFinalAmount());
+        summary.setCurrency(order.getCurrency() != null ? order.getCurrency() : defaultCurrency);
         summary.setOrderStatus(order.getOrderStatus().name());
         summary.setPaymentStatus(order.getPaymentStatus().name());
         summary.setPaymentClaimStatus(order.getPaymentClaimStatus().name());
@@ -1688,13 +1793,100 @@ public class OrderService {
         return summary;
     }
 
+    static int resolveItemGstRatePercent(
+            String sku,
+            Long categoryId,
+            String categoryName,
+            BigDecimal inclusiveUnitPrice) {
+        String normalizedSku = sku != null ? sku.trim().toUpperCase(Locale.ROOT) : "";
+        if (normalizedSku.startsWith("BK-")) {
+            return 0;
+        }
+        if ("HK-001".equals(normalizedSku) || "TOY-001".equals(normalizedSku) || "TOY-003".equals(normalizedSku)) {
+            return 5;
+        }
+        if ("TOY-002".equals(normalizedSku)
+                || normalizedSku.startsWith("ELEC-")
+                || normalizedSku.startsWith("SPT-")
+                || normalizedSku.startsWith("BEA-")
+                || normalizedSku.startsWith("HK-")) {
+            return 18;
+        }
+        String normalizedCategory = categoryName != null ? categoryName.trim().toUpperCase(Locale.ROOT) : "";
+        if ((categoryId != null && categoryId == 4L) || "BOOKS".equals(normalizedCategory)) {
+            return 0;
+        }
+        if (normalizedSku.startsWith("CLO-")
+                || (categoryId != null && categoryId == 2L)
+                || "CLOTHING".equals(normalizedCategory)) {
+            // Apparel/footwear <= ₹2,500 pre-GST (₹2,625.00 inclusive @ 5%) qualifies for 5%; above attracts 18%.
+            return inclusiveUnitPrice != null && inclusiveUnitPrice.compareTo(APPAREL_5_PCT_INCLUSIVE_CEILING) <= 0
+                    ? 5
+                    : 18;
+        }
+        return 18;
+    }
+
+    static BigDecimal calculateInclusiveGstAmount(
+            List<VerifiedOrderLine> lines,
+            BigDecimal totalAmount,
+            BigDecimal shippingAmount) {
+        long totalPaise = toPaise(totalAmount);
+        long shippingPaise = toPaise(shippingAmount);
+        if (totalPaise <= 0 || lines.isEmpty()) {
+            return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        }
+
+        Map<Integer, Long> paiseByRate = new TreeMap<>();
+        for (VerifiedOrderLine line : lines) {
+            long linePaise = toPaise(line.subtotal());
+            if (linePaise > 0) {
+                paiseByRate.merge(line.gstRatePercent(), linePaise, Long::sum);
+            }
+        }
+        if (paiseByRate.isEmpty()) {
+            return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        }
+
+        List<Map.Entry<Integer, Long>> buckets = new ArrayList<>(paiseByRate.entrySet());
+        long remainingShippingPaise = shippingPaise;
+        long totalTaxPaise = 0L;
+
+        for (int i = 0; i < buckets.size(); i++) {
+            int rate = buckets.get(i).getKey();
+            long bucketPaise = buckets.get(i).getValue();
+            long bucketShippingPaise;
+            if (shippingPaise == 0) {
+                bucketShippingPaise = 0L;
+            } else if (i == buckets.size() - 1) {
+                bucketShippingPaise = remainingShippingPaise;
+            } else {
+                bucketShippingPaise = Math.floorDiv(2L * shippingPaise * bucketPaise + totalPaise, 2L * totalPaise);
+                remainingShippingPaise -= bucketShippingPaise;
+            }
+            if (rate > 0) {
+                long inclusiveBucket = bucketPaise + bucketShippingPaise;
+                long denominator = 100L + rate;
+                totalTaxPaise += Math.floorDiv(2L * inclusiveBucket * rate + denominator, 2L * denominator);
+            }
+        }
+        return BigDecimal.valueOf(totalTaxPaise, 2);
+    }
+
+    private static long toPaise(BigDecimal amount) {
+        return amount != null
+                ? amount.setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
+                : 0L;
+    }
+
     private record VerifiedOrderLine(
             Long productId,
             String productName,
             String productSku,
             int quantity,
             BigDecimal unitPrice,
-            BigDecimal subtotal) {}
+            BigDecimal subtotal,
+            int gstRatePercent) {}
 
     private record PersistenceResult(Order savedOrder, OrderDTO replayDto) {}
 

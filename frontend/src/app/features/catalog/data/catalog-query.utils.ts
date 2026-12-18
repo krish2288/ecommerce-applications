@@ -110,7 +110,7 @@ export function validatePriceBounds(minRaw: string, maxRaw: string): PriceValida
         valid: false,
         minPrice: null,
         maxPrice: null,
-        error: 'Minimum price must be a non-negative dollar amount (up to 2 decimals).',
+        error: 'Minimum price must be a non-negative amount (up to 2 decimals).',
       };
     }
     minPrice = roundCurrency(parsedMin);
@@ -124,7 +124,7 @@ export function validatePriceBounds(minRaw: string, maxRaw: string): PriceValida
         valid: false,
         minPrice: null,
         maxPrice: null,
-        error: 'Maximum price must be a non-negative dollar amount (up to 2 decimals).',
+        error: 'Maximum price must be a non-negative amount (up to 2 decimals).',
       };
     }
     maxPrice = roundCurrency(parsedMax);

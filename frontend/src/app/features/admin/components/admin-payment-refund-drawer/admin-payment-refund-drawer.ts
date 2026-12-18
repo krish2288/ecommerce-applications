@@ -18,6 +18,7 @@ import { Drawer, DrawerCloseReason } from '../../../../shared/ui/drawer/drawer';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { Input } from '../../../../shared/ui/input/input';
 import { Textarea } from '../../../../shared/ui/textarea/textarea';
+import { formatCurrencyAmount } from '../../../../core/utils/monetary.utils';
 import { PaymentDto } from '../../../payments/data/payment.model';
 import { AdminRefundEligibility, AdminRefundMode } from '../../data/admin-payment.model';
 import {
@@ -70,13 +71,25 @@ export class AdminPaymentRefundDrawer {
     return pay ? `${pay.paymentReference} · Order #${pay.orderId}` : null;
   });
 
+  protected readonly recordCurrency = computed(
+    () => this.payment()?.currency?.trim().toUpperCase() || 'INR',
+  );
+
   protected readonly remainingCents = computed(
     () => this.eligibility()?.remainingBalanceCents ?? null,
   );
 
   protected readonly parsedPartialAmount = computed(() =>
-    parseExactRefundAmountInputCents(this.amountInput()),
+    parseExactRefundAmountInputCents(this.amountInput(), this.recordCurrency()),
   );
+
+  protected readonly amountHint = computed<string>(() => {
+    const rem = this.remainingCents();
+    const cur = this.recordCurrency();
+    return rem !== null
+      ? `Enter between ${formatCurrencyAmount(0.01, cur)} and ${formatCurrencyAmount(rem / 100, cur)}`
+      : `Enter a positive ${cur} amount`;
+  });
 
   protected readonly effectiveAmountCents = computed<number | null>(() => {
     const rem = this.remainingCents();
@@ -100,7 +113,7 @@ export class AdminPaymentRefundDrawer {
       return parsed.message;
     }
     if (rem !== null && parsed.cents > rem) {
-      return `Requested amount cannot exceed the remaining refundable balance of $${(rem / 100).toFixed(2)}.`;
+      return `Requested amount cannot exceed the remaining refundable balance of ${formatCurrencyAmount(rem / 100, this.recordCurrency())}.`;
     }
     return '';
   });
@@ -193,11 +206,13 @@ export class AdminPaymentRefundDrawer {
       return;
     }
 
-    const amountText = `$${(amountCents / 100).toFixed(2)}`;
-    const afterText = `$${(preview.afterRefundCents / 100).toFixed(2)}`;
+    const cur = this.recordCurrency();
+    const amountText = formatCurrencyAmount(amountCents / 100, cur);
+    const afterText = formatCurrencyAmount(preview.afterRefundCents / 100, cur);
+    const zeroText = formatCurrencyAmount(0, cur);
     const impactNote =
       preview.resultingStatus === 'REFUNDED'
-        ? `Resulting payment status: REFUNDED ($0.00 remaining). Future fulfillment progression for Order #${pay.orderId} will be blocked.`
+        ? `Resulting payment status: REFUNDED (${zeroText} remaining). Future fulfillment progression for Order #${pay.orderId} will be blocked.`
         : `Resulting payment status: PARTIALLY_REFUNDED (${afterText} remaining).`;
 
     this.confirming.set(true);

@@ -39,7 +39,7 @@
       </dd>
     </div>
     <div class="od-payment__row">
-      <dt>Recorded Tax</dt>
+      <dt>{{ presentation().currency === 'INR' ? 'Included GST' : 'Recorded Tax' }}</dt>
       <dd>{{ presentation().taxAmount | currency: presentation().currency : 'symbol' : '1.2-2' }}</dd>
     </div>
     <div class="od-payment__row od-payment__row--grand">

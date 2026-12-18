@@ -14,7 +14,7 @@
       <dd>{{ evaluation().monetary.shippingAmount | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
     </div>
     <div class="conf-pay-summary__row">
-      <dt>Tax</dt>
+      <dt>{{ evaluation().monetary.currency === 'INR' ? 'Included GST' : 'Tax' }}</dt>
       <dd>{{ evaluation().monetary.taxAmount | currency: evaluation().monetary.currency : 'symbol' : '1.2-2' }}</dd>
     </div>
     <div class="conf-pay-summary__row conf-pay-summary__row--total">

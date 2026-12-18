@@ -153,6 +153,22 @@ describe('order-confirmation.utils', () => {
     ).toBe('reconciliation-required');
 
     expect(
+      evaluateOrderConfirmation(
+        makeOrder({ currency: 'USD' }),
+        { kind: 'found', payment: makePayment({ currency: 'INR' }) },
+        10,
+      ).kind,
+    ).toBe('reconciliation-required');
+
+    const settledInr = evaluateOrderConfirmation(
+      makeOrder({ currency: 'INR' }),
+      { kind: 'found', payment: makePayment({ currency: 'INR' }) },
+      10,
+    );
+    expect(settledInr.kind).toBe('confirmed');
+    expect(settledInr.monetary.currency).toBe('INR');
+
+    expect(
       evaluateOrderConfirmation(makeOrder({ paymentClaimStatus: undefined }), { kind: 'found', payment: makePayment() }, 10).kind,
     ).toBe('reconciliation-required');
 

@@ -1,8 +1,8 @@
 export const CHECKOUT_MAX_ITEM_QUANTITY = 1000;
 export const SHIPPING_ADDRESS_MAX_LENGTH = 500;
 export const CHECKOUT_TAX_RATE_PERCENT = 18;
-export const CHECKOUT_FREE_SHIPPING_THRESHOLD = 100;
-export const CHECKOUT_STANDARD_SHIPPING_FEE = 9.99;
+export const CHECKOUT_FREE_SHIPPING_THRESHOLD = 1999;
+export const CHECKOUT_STANDARD_SHIPPING_FEE = 99;
 
 export type CheckoutSourceMode = 'cart' | 'buyNow';
 
@@ -32,6 +32,8 @@ export interface CheckoutLineItem {
   readonly productId: number;
   readonly sku: string;
   readonly name: string;
+  readonly categoryId?: number | null;
+  readonly categoryName?: string | null;
   readonly imageUrl: string | null;
   readonly expectedUnitPrice: number | null;
   readonly currentUnitPrice: number;

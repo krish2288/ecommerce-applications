@@ -1,6 +1,10 @@
 import { computed, effect, inject, Injectable, signal, untracked } from '@angular/core';
 import { AuthStore } from '../../../core/auth/auth.store';
-import { parseExactBackendCents } from '../../../core/utils/monetary.utils';
+import {
+  formatCurrencyAmount,
+  normalizeSupportedCurrency,
+  parseExactBackendCents,
+} from '../../../core/utils/monetary.utils';
 import { SafeStorage } from '../../../core/utils/safe-storage';
 import {
   hasExactAllowedKeys,
@@ -445,7 +449,8 @@ export class AdminRefundMutationRegistry {
         this.markVerificationFailed(payment.id, msg);
         return { cleared: false, noticeKind: 'warning', message: msg };
       }
-      const msg = `Verified exact refund ${opRefund.refundReference} ($${(record.amountCents / 100).toFixed(2)}, key ${record.idempotencyKey}) completed on ${payment.paymentReference} (new status: ${payment.status}).`;
+      const resolvedCurr = normalizeSupportedCurrency(payment.currency) ?? 'INR';
+      const msg = `Verified exact refund ${opRefund.refundReference} (${formatCurrencyAmount(record.amountCents / 100, resolvedCurr)}, key ${record.idempotencyKey}) completed on ${payment.paymentReference} (new status: ${payment.status}).`;
       this.clearPayment(payment.id);
       return { cleared: true, noticeKind: 'success', message: msg };
     }
@@ -489,8 +494,8 @@ export class AdminRefundMutationRegistry {
           entry,
           'pending',
           entry.state === 'ambiguous'
-            ? `Unresolved refund attempt ($${(entry.amountCents / 100).toFixed(2)}, key ${entry.idempotencyKey}) was interrupted earlier. Verify server state before issuing another refund.`
-            : `Refund request ($${(entry.amountCents / 100).toFixed(2)}) did not complete cleanly before page reload. Click Verify Refund Status before acting.`,
+            ? `Unresolved refund attempt (amount ${(entry.amountCents / 100).toFixed(2)}, key ${entry.idempotencyKey}) was interrupted earlier. Verify server state before issuing another refund.`
+            : `Refund request (amount ${(entry.amountCents / 100).toFixed(2)}) did not complete cleanly before page reload. Click Verify Refund Status before acting.`,
         ),
       ),
     );

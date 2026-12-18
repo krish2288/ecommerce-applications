@@ -27,7 +27,7 @@
             <p>{{ conflict.message }}</p>
             <p class="apf-alert__meta tabular-nums">
               Server record: {{ conflict.latestProduct.name }} · Final
-              {{ conflict.latestProduct.finalPrice | currency: 'USD' : 'symbol' : '1.2-2' }} ({{ conflict.latestProduct.status }})
+              {{ conflict.latestProduct.finalPrice | currency: 'INR' : 'symbol' : '1.2-2' }} ({{ conflict.latestProduct.status }})
             </p>
             @if (conflict.latestProduct.status === 'ACTIVE') {
               <app-button
@@ -155,10 +155,10 @@
 
         <div class="apf-two-col">
           <app-input
-            label="Base Price (USD)"
+            label="Base Price (INR)"
             name="price"
             inputMode="decimal"
-            placeholder="149.99"
+            placeholder="1499.00"
             hint="0.01 – 99,999,999.99"
             [required]="true"
             [error]="fieldError('price')"
@@ -180,7 +180,7 @@
           <span class="apf-price-preview__label">Estimated Final Price Preview</span>
           @if (pricePreview().valid && pricePreview().finalPrice !== null) {
             <strong class="apf-price-preview__val">
-              {{ pricePreview().finalPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+              {{ pricePreview().finalPrice | currency: 'INR' : 'symbol' : '1.2-2' }}
             </strong>
           } @else {
             <span class="apf-price-preview__muted">Enter valid price and discount</span>
@@ -190,8 +190,8 @@
           </span>
           @if (isZeroFinalPrice()) {
             <p class="apf-price-preview__warn" role="note">
-              100% discount results in a $0.00 catalog price. Checkout pricing and Payment Service
-              require a positive payable amount (&gt; $0.00) and reject $0.00 orders with
+              100% discount results in a ₹0.00 catalog price. Checkout pricing and Payment Service
+              require a positive payable amount (&gt; ₹0.00) and reject ₹0.00 orders with
               <code>INVALID_ORDER_TOTAL</code>.
             </p>
           }

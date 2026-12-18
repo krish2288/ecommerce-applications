@@ -4,7 +4,7 @@ import {
   calculateOrderTotalsCents,
   createAndPayOrderViaApi,
   createProductWithStockViaAdminApi,
-  formatUsd,
+  formatInr,
   registerAndPromoteAdmin,
   registerCustomerViaApi,
   signInViaUi,
@@ -20,7 +20,7 @@ test.describe('Payment & Refund Lifecycle (Simulated Gateway Only)', () => {
     const admin = await registerAndPromoteAdmin(request, 'ref-adm1');
     const customer = await registerCustomerViaApi(request, 'ref-cust1');
 
-    const unitPriceCents = 8000; // $80.00 -> tax $14.40 + shipping $9.99 = $104.39
+    const unitPriceCents = 150000; // ₹1,500.00 (incl. GST) + shipping ₹99.00 = ₹1,599.00
     const expected = calculateOrderTotalsCents(unitPriceCents, 1);
     const prod = await createProductWithStockViaAdminApi(request, admin.token, {
       name: `Refundable Unit ${tag}`,
@@ -30,7 +30,7 @@ test.describe('Payment & Refund Lifecycle (Simulated Gateway Only)', () => {
     });
     const { order, payment } = await createAndPayOrderViaApi(request, customer.token, prod.id, 1);
 
-    const partialRefundCents = 2500; // $25.00
+    const partialRefundCents = 50000; // ₹500.00
     const remainingCents = expected.finalCents - partialRefundCents;
 
     // 1. Admin issues partial refund via UI
@@ -42,7 +42,7 @@ test.describe('Payment & Refund Lifecycle (Simulated Gateway Only)', () => {
       await expect(adminPage.locator('main')).toContainText(payment.paymentReference);
 
       await adminPage.getByRole('button', { name: 'Partial Refund' }).click();
-      await adminPage.getByLabel(/^Refund Amount \(USD\)/i).fill('25.00');
+      await adminPage.getByLabel(/^Refund Amount \(INR\)/i).fill('500.00');
       await adminPage.getByLabel(/^Refund Reason \(Audit Trail\)/i).fill('Customer partial satisfaction adjustment');
       await adminPage.getByRole('button', { name: 'Review Refund' }).click();
       await adminPage.getByRole('alertdialog').getByRole('button', { name: 'Issue Refund' }).click();
@@ -51,12 +51,12 @@ test.describe('Payment & Refund Lifecycle (Simulated Gateway Only)', () => {
       const adminSummary = adminPage.locator('section[aria-label="Financial summary"] dl.apd__kv-list');
       await expect(
         adminSummary.locator('div', { has: adminPage.locator('dt', { hasText: 'Completed Refunds' }) }).locator('dd'),
-      ).toContainText(formatUsd(partialRefundCents));
+      ).toContainText(formatInr(partialRefundCents));
       await expect(
         adminSummary
           .locator('div', { has: adminPage.locator('dt', { hasText: 'Remaining Financial Balance' }) })
           .locator('dd'),
-      ).toContainText(formatUsd(remainingCents));
+      ).toContainText(formatInr(remainingCents));
       await expect(adminPage.locator('main')).toContainText('CHARGE');
       await expect(adminPage.locator('main')).toContainText('REFUND');
     } finally {
@@ -75,18 +75,18 @@ test.describe('Payment & Refund Lifecycle (Simulated Gateway Only)', () => {
         custSummary
           .locator('.pd-summary__fact', { has: custPage.locator('dt', { hasText: 'Verified Refunded Amount' }) })
           .locator('dd'),
-      ).toContainText(formatUsd(partialRefundCents));
+      ).toContainText(formatInr(partialRefundCents));
       await expect(
         custSummary
           .locator('.pd-summary__fact', { has: custPage.locator('dt', { hasText: 'Remaining Refundable Balance' }) })
           .locator('dd'),
-      ).toContainText(formatUsd(remainingCents));
+      ).toContainText(formatInr(remainingCents));
       await expect(custPage.locator('main')).toContainText('Refund-adjusted simulated receipt is available showing verified partial refund totals.');
       await expect(custPage.getByRole('link', { name: 'View Refund-Adjusted Receipt' })).toBeVisible();
 
       await custPage.goto(`/orders/${order.id}/confirmation`);
       await expect(custPage.locator('main')).toContainText('Simulated Payment Receipt');
-      await expect(custPage.locator('main')).toContainText(formatUsd(partialRefundCents));
+      await expect(custPage.locator('main')).toContainText(formatInr(partialRefundCents));
       await expect(custPage.getByRole('button', { name: /Print \/ Save Receipt as PDF/i }).first()).toBeVisible();
     } finally {
       await custCtx.close();
@@ -111,7 +111,7 @@ test.describe('Payment & Refund Lifecycle (Simulated Gateway Only)', () => {
     const admin = await registerAndPromoteAdmin(request, 'ref-adm2');
     const customer = await registerCustomerViaApi(request, 'ref-cust2');
 
-    const unitPriceCents = 11000; // $110.00 -> free shipping -> $110.00 + $19.80 tax = $129.80
+    const unitPriceCents = 250000; // ₹2,500.00 -> free shipping -> ₹2,500.00 + ₹450.00 tax = ₹2,950.00
     const expected = calculateOrderTotalsCents(unitPriceCents, 1);
     const prod = await createProductWithStockViaAdminApi(request, admin.token, {
       name: `Full Refund Item ${tag}`,
@@ -138,15 +138,15 @@ test.describe('Payment & Refund Lifecycle (Simulated Gateway Only)', () => {
         adminSummary
           .locator('div', { has: adminPage.locator('dt', { hasText: 'Remaining Financial Balance' }) })
           .locator('dd'),
-      ).toContainText('$0.00 (fully refunded)');
+      ).toContainText('₹0.00 (fully refunded)');
       await expect(
         adminSummary.locator('div', { has: adminPage.locator('dt', { hasText: 'Completed Refunds' }) }).locator('dd'),
-      ).toContainText(formatUsd(expected.finalCents));
+      ).toContainText(formatInr(expected.finalCents));
     } finally {
       await adminCtx.close();
     }
 
-    // 2. Customer verifies final REFUNDED status, $0.00 remaining balance, and adjusted receipt wording
+    // 2. Customer verifies final REFUNDED status, ₹0.00 remaining balance, and adjusted receipt wording
     const custCtx = await browser.newContext();
     const custPage = await custCtx.newPage();
     try {
@@ -158,18 +158,18 @@ test.describe('Payment & Refund Lifecycle (Simulated Gateway Only)', () => {
         custSummary
           .locator('.pd-summary__fact', { has: custPage.locator('dt', { hasText: 'Verified Refunded Amount' }) })
           .locator('dd'),
-      ).toContainText(formatUsd(expected.finalCents));
+      ).toContainText(formatInr(expected.finalCents));
       await expect(
         custSummary
           .locator('.pd-summary__fact', { has: custPage.locator('dt', { hasText: 'Remaining Refundable Balance' }) })
           .locator('dd'),
-      ).toContainText('$0.00');
-      await expect(custPage.locator('main')).toContainText('Refund-adjusted simulated receipt is available showing full refund details ($0.00 net settled).');
+      ).toContainText('₹0.00');
+      await expect(custPage.locator('main')).toContainText('Refund-adjusted simulated receipt is available showing full refund details (₹0.00 net settled).');
       await expect(custPage.getByRole('link', { name: 'View Refund-Adjusted Receipt' })).toBeVisible();
 
       await custPage.goto(`/orders/${order.id}/confirmation`);
       await expect(custPage.locator('main')).toContainText(/refunded/i);
-      await expect(custPage.locator('main')).toContainText('$0.00');
+      await expect(custPage.locator('main')).toContainText('₹0.00');
     } finally {
       await custCtx.close();
     }

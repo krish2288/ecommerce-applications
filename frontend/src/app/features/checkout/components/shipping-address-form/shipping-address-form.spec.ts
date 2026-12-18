@@ -118,5 +118,6 @@ describe('ShippingAddressForm', () => {
     await fixture.whenStable();
     expect(form.controls.addressLine1.value).toBe('');
     expect(form.controls.phone.value).toBe('');
+    expect(form.controls.country.value).toBe('India');
   });
 });

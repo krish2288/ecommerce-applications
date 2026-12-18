@@ -17,8 +17,8 @@ describe('PriceDisplay', () => {
     await fixture.whenStable();
 
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('$71.99');
-    expect(el.textContent).toContain('$89.99');
+    expect(el.textContent).toContain('₹71.99');
+    expect(el.textContent).toContain('₹89.99');
     expect(el.textContent).toContain('-20%');
 
     fixture.componentRef.setInput('discountPercentage', 0);

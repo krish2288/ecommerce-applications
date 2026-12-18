@@ -14,6 +14,7 @@ import { FREE_SHIPPING_THRESHOLD, STANDARD_SHIPPING_FEE } from '../../data/cart.
 export class CartSummary {
   readonly subtotal = input.required<number>();
   readonly totalItems = input.required<number>();
+  readonly currency = input<string>('INR');
   readonly busy = input<boolean>(false);
   readonly canCheckout = input<boolean>(true);
 

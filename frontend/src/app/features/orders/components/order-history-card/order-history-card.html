@@ -20,7 +20,7 @@
     <div class="oh-card__total-wrap">
       <span class="oh-card__total-label text-muted">Order Total</span>
       <span class="oh-card__total tabular-nums">
-        {{ vm().order.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+        {{ vm().order.finalAmount | currency: (vm().order.currency || 'INR') : 'symbol' : '1.2-2' }}
       </span>
       <span class="oh-card__counts text-secondary tabular-nums">
         @if (vm().itemsSummary.hasEmbeddedItems) {
@@ -63,12 +63,12 @@
                   SKU {{ entry.item.productSku }} ·
                 }
                 Qty {{ entry.item.quantity }} ×
-                {{ entry.item.unitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+                {{ entry.item.unitPrice | currency: (vm().order.currency || 'INR') : 'symbol' : '1.2-2' }}
               </p>
             </div>
 
             <span class="oh-card__item-subtotal tabular-nums">
-              {{ entry.item.subtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+              {{ entry.item.subtotal | currency: (vm().order.currency || 'INR') : 'symbol' : '1.2-2' }}
             </span>
           </li>
         }

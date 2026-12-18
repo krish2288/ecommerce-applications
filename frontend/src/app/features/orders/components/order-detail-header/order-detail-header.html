@@ -39,7 +39,7 @@
     <div class="od-header__total-box">
       <span class="od-header__total-label text-muted">Order Total</span>
       <span class="od-header__total-value tabular-nums">
-        {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+        {{ order().finalAmount | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }}
       </span>
     </div>
   </div>

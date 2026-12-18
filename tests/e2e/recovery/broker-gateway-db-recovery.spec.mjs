@@ -80,7 +80,7 @@ test.describe.serial('Kafka Broker, Gateway Downstream & Isolated MySQL Failure 
         data: {
           orderId: reservedOrderB.id,
           amount: reservedOrderB.finalAmount,
-          currency: 'USD',
+          currency: 'INR',
           paymentMethod: 'CARD',
         },
       });

@@ -26,9 +26,9 @@ const PRODUCT_1: ProductDto = {
   categoryId: 1,
   categoryName: 'Electronics',
   brand: 'SoundMax',
-  price: 149.99,
+  price: 6990,
   discountPercentage: 10,
-  finalPrice: 134.99,
+  finalPrice: 6291,
   imageUrl: null,
   rating: 4.5,
   status: 'ACTIVE',
@@ -173,8 +173,8 @@ describe('CheckoutPage', () => {
     expect(el.querySelector('h1')?.textContent?.trim()).toBe('Direct Purchase Checkout');
     expect(el.textContent).toContain('Wireless Bluetooth Headphones');
     expect(el.textContent).not.toContain('Unrelated Bag Product');
-    expect(el.textContent).toContain('$269.98');
-    expect(el.textContent).toContain('Complimentary ($0.00)');
+    expect(el.textContent).toContain('₹12,582.00');
+    expect(el.textContent).toContain('Complimentary (₹0.00)');
 
     const placeOrderBtn = Array.from(el.querySelectorAll('app-checkout-summary button')).find((b) =>
       b.textContent?.includes('Place Order'),
@@ -202,7 +202,7 @@ describe('CheckoutPage', () => {
 
     const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('Catalog price update detected');
-    expect(el.textContent).toContain('Price changed from $119.99 to $134.99');
+    expect(el.textContent).toContain('Price changed from ₹119.99 to ₹134.99');
 
     const ackBtn = Array.from(el.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Acknowledge Updated Prices'),
@@ -259,8 +259,8 @@ describe('CheckoutPage', () => {
     const deliveryRate = el.querySelector('.checkout-delivery__rate')?.textContent?.trim();
     const deliveryPolicy = el.querySelector('.checkout-delivery__desc')?.textContent?.trim();
     expect(deliveryRate).toBe('Shipping estimate pending');
-    expect(deliveryPolicy).toContain('$9.99 under $100.00');
-    expect(deliveryPolicy).toContain('Complimentary at $100.00+');
+    expect(deliveryPolicy).toContain('₹99.00 under ₹1,999.00');
+    expect(deliveryPolicy).toContain('Complimentary at ₹1,999.00+');
   });
 
   it('retains unresolved outcome-unknown recovery banner cleanly even when cart refresh returns empty', async () => {

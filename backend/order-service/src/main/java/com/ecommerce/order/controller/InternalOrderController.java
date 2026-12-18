@@ -39,11 +39,18 @@ public class InternalOrderController {
     public ResponseEntity<ApiResponse<OrderDTO.PaymentClaimSummaryDTO>> acquirePaymentClaim(
             @PathVariable Long orderId,
             @Valid @RequestBody OrderDTO.AcquirePaymentClaimRequest request) {
-        OrderDTO.PaymentClaimSummaryDTO claim = orderService.acquirePaymentClaim(
-                orderId,
-                request.getCustomerId(),
-                request.getAttemptId(),
-                request.getExpectedAmount());
+        OrderDTO.PaymentClaimSummaryDTO claim = (request.getExpectedCurrency() != null && !request.getExpectedCurrency().isBlank())
+                ? orderService.acquirePaymentClaim(
+                        orderId,
+                        request.getCustomerId(),
+                        request.getAttemptId(),
+                        request.getExpectedAmount(),
+                        request.getExpectedCurrency())
+                : orderService.acquirePaymentClaim(
+                        orderId,
+                        request.getCustomerId(),
+                        request.getAttemptId(),
+                        request.getExpectedAmount());
         return ResponseEntity.ok(ApiResponse.success("Payment claim acquired", claim));
     }
 

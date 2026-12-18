@@ -47,7 +47,7 @@
             </div>
           </td>
           <td class="apt-amount-cell tabular-nums">
-            <strong>{{ payment.amount | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+            <strong>{{ payment.amount | currency: (payment.currency || 'INR') : 'symbol' : '1.2-2' }}</strong>
             <span class="apt-ids__order">Order #{{ payment.orderId }}</span>
             <span class="apt-ids__cust">Customer #{{ payment.customerId }}</span>
             <span class="apt-amount__sub">{{ monView.listBalanceLabel }}</span>
@@ -94,7 +94,7 @@
           </span>
         </div>
         <strong class="apt-card__amount tabular-nums">
-          {{ payment.amount | currency: 'USD' : 'symbol' : '1.2-2' }}
+          {{ payment.amount | currency: (payment.currency || 'INR') : 'symbol' : '1.2-2' }}
         </strong>
       </div>
 

@@ -342,15 +342,17 @@ class OrderServiceMySqlConcurrencyTest {
 
         try (var conn = java.sql.DriverManager.getConnection(url, user, pass);
              var stmt = conn.createStatement()) {
-            try (var rs = stmt.executeQuery("SELECT id, payment_claim_status, reconciliation_status FROM orders WHERE id IN (7001, 7002) ORDER BY id")) {
+            try (var rs = stmt.executeQuery("SELECT id, payment_claim_status, reconciliation_status, currency FROM orders WHERE id IN (7001, 7002) ORDER BY id")) {
                 assertThat(rs.next()).isTrue();
                 assertThat(rs.getLong("id")).isEqualTo(7001L);
                 assertThat(rs.getString("payment_claim_status")).isEqualTo("NONE");
                 assertThat(rs.getString("reconciliation_status")).isEqualTo("NONE");
+                assertThat(rs.getString("currency")).isEqualTo("USD");
                 assertThat(rs.next()).isTrue();
                 assertThat(rs.getLong("id")).isEqualTo(7002L);
                 assertThat(rs.getString("payment_claim_status")).isEqualTo("NONE");
                 assertThat(rs.getString("reconciliation_status")).isEqualTo("NONE");
+                assertThat(rs.getString("currency")).isEqualTo("USD");
             }
             try (var rs = stmt.executeQuery("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'ecommerce_order_v2_qa' AND table_name = 'order_outbox_events'")) {
                 assertThat(rs.next()).isTrue();

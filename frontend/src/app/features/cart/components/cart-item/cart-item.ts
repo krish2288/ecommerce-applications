@@ -27,6 +27,7 @@ import {
 export class CartItemRow {
   readonly item = input.required<CartItemDto>();
   readonly mode = input<'page' | 'drawer'>('page');
+  readonly currency = input<string>('INR');
   readonly busy = input<boolean>(false);
 
   readonly quantityCommit = output<{ readonly item: CartItemDto; readonly quantity: number }>();

@@ -61,7 +61,7 @@ export class AdminInventoryTable {
       row.inventory.availableQuantity,
       row.inventory.reservedQuantity,
     );
-    return total === 'overflow' ? 'Capacity Overflow' : total.toLocaleString('en-US');
+    return total === 'overflow' ? 'Capacity Overflow' : total.toLocaleString('en-IN');
   }
 
   protected hasUnresolved(productId: number): boolean {

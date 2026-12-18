@@ -107,7 +107,7 @@ export interface PaymentDto {
 export interface ProcessPaymentRequestDto {
   readonly orderId: number;
   readonly amount: number;
-  readonly currency: 'USD';
+  readonly currency: 'INR';
   readonly paymentMethod: SupportedPaymentMethod;
 }
 

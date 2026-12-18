@@ -23,10 +23,10 @@ test.describe.serial('Financial Input Integrity, Fulfillment Fences & Unavailabl
     const prod = await createProductWithStockViaAdminApi(request, admin.token, {
       name: `Financial Guard Item ${uniqueTag('f')}`,
       sku: uniqueTag('SFIN').toUpperCase(),
-      price: 120,
+      price: 2400,
       initialStock: 10,
     });
-    const expectedTotals = calculateOrderTotalsCents(12000, 1); // $120 + $21.60 tax + $0.00 shipping = $141.60 (14160 cents)
+    const expectedTotals = calculateOrderTotalsCents(240000, 1); // ₹2,400.00 (incl. ₹366.10 GST) + ₹0.00 shipping = ₹2,400.00 (240000 paise)
     const custHdrs = { authorization: `Bearer ${customer.token}` };
     const admHdrs = { authorization: `Bearer ${admin.token}` };
 
@@ -50,7 +50,7 @@ test.describe.serial('Financial Input Integrity, Fulfillment Fences & Unavailabl
     const persistedLine = queryQaMysqlRows(
       `SELECT ROUND(unit_price * 100), ROUND(subtotal * 100), quantity FROM ecommerce_order_qa.order_items WHERE order_id = ${Number(createdOrd.id)};`,
     );
-    expect(persistedLine[0]).toEqual(['12000', '12000', '1']);
+    expect(persistedLine[0]).toEqual(['240000', '240000', '1']);
 
     await waitForCondition(
       async () => {
@@ -85,14 +85,16 @@ test.describe.serial('Financial Input Integrity, Fulfillment Fences & Unavailabl
       ).status(),
     ).toBe(400);
 
-    // 3. Payment input tampering: zero, negative, 3-decimal, overflow, mismatch ($0.01 off), unsupported currency
+    // 3. Payment input tampering: zero, negative, 3-decimal, overflow, mismatch (₹0.01 off), unsupported currency (USD/EUR)
+    const finalAmt = expectedTotals.finalCents / 100;
     for (const badPayload of [
       { orderId: createdOrd.id, amount: 0, paymentMethod: 'CARD' },
       { orderId: createdOrd.id, amount: -10.0, paymentMethod: 'CARD' },
-      { orderId: createdOrd.id, amount: 141.605, paymentMethod: 'CARD' },
+      { orderId: createdOrd.id, amount: Number((finalAmt + 0.005).toFixed(3)), paymentMethod: 'CARD' },
       { orderId: createdOrd.id, amount: 999999999, paymentMethod: 'CARD' },
-      { orderId: createdOrd.id, amount: 141.59, paymentMethod: 'CARD' },
-      { orderId: createdOrd.id, amount: 141.6, currency: 'EUR', paymentMethod: 'CARD' },
+      { orderId: createdOrd.id, amount: Number(((expectedTotals.finalCents - 1) / 100).toFixed(2)), paymentMethod: 'CARD' },
+      { orderId: createdOrd.id, amount: finalAmt, currency: 'USD', paymentMethod: 'CARD' },
+      { orderId: createdOrd.id, amount: finalAmt, currency: 'EUR', paymentMethod: 'CARD' },
     ]) {
       const pRes = await request.post(`${BASE_URL}/api/payments`, {
         headers: { ...custHdrs, 'Idempotency-Key': uniqueTag('bad-pay') },
@@ -139,7 +141,7 @@ test.describe.serial('Financial Input Integrity, Fulfillment Fences & Unavailabl
       { expectedStatus: 400, data: { amount: -5, reason: 'Negative refund' } },
       { expectedStatus: 400, data: { amount: 10.123, reason: 'Excess decimal precision' } },
       { expectedStatus: 400, data: { amount: 10.0, reason: 'Unsupported outcome', simulatedOutcome: 'TIMEOUT' } },
-      { expectedStatus: 409, data: { amount: 141.61, reason: 'Exceeds settled balance' } },
+      { expectedStatus: 409, data: { amount: Number(((expectedTotals.finalCents + 1) / 100).toFixed(2)), reason: 'Exceeds settled balance' } },
     ]) {
       const rRes = await request.post(`${BASE_URL}/api/payments/${settledPayment.id}/refund`, {
         headers: { ...admHdrs, 'Idempotency-Key': uniqueTag('bad-rfnd') },
@@ -164,7 +166,7 @@ test.describe.serial('Financial Input Integrity, Fulfillment Fences & Unavailabl
 
     const partialOk = await request.post(`${BASE_URL}/api/payments/${settledPayment.id}/refund`, {
       headers: { ...admHdrs, 'Idempotency-Key': uniqueTag('partial-ok') },
-      data: { amount: 20.0, reason: 'Legitimate post-fulfillment partial adjustment' },
+      data: { amount: 200.0, reason: 'Legitimate post-fulfillment partial adjustment' },
     });
     expect(partialOk.status()).toBe(201);
 
@@ -172,7 +174,12 @@ test.describe.serial('Financial Input Integrity, Fulfillment Fences & Unavailabl
       `SELECT status, ROUND(amount * 100), ROUND(refunded_amount * 100), ROUND((amount - refunded_amount) * 100)
        FROM ecommerce_payment_qa.payments WHERE id = ${Number(settledPayment.id)};`,
     );
-    expect(payDb[0]).toEqual(['PARTIALLY_REFUNDED', '14160', '2000', '12160']);
+    expect(payDb[0]).toEqual([
+      'PARTIALLY_REFUNDED',
+      String(expectedTotals.finalCents),
+      '20000',
+      String(expectedTotals.finalCents - 20_000),
+    ]);
     const rfndDbCount = queryQaMysqlRows(
       `SELECT COUNT(*) FROM ecommerce_payment_qa.payment_refunds WHERE payment_id = ${Number(settledPayment.id)};`,
     );
@@ -188,7 +195,7 @@ test.describe.serial('Financial Input Integrity, Fulfillment Fences & Unavailabl
     const prod = await createProductWithStockViaAdminApi(request, admin.token, {
       name: `Order Unavail Refund Guard ${uniqueTag('v')}`,
       sku: uniqueTag('SOV').toUpperCase(),
-      price: 80,
+      price: 1500,
       initialStock: 5,
     });
     const { order, payment } = await createAndPayOrderViaApi(request, customer.token, prod.id, 1);
@@ -259,7 +266,7 @@ test.describe.serial('Financial Input Integrity, Fulfillment Fences & Unavailabl
         `SELECT status, ROUND(refunded_amount * 100), ROUND((amount - refunded_amount) * 100)
          FROM ecommerce_payment_qa.payments WHERE id = ${Number(payment.id)};`,
       );
-      expect(payState[0]).toEqual(['COMPLETED', '0', '10439']);
+      expect(payState[0]).toEqual(['COMPLETED', '0', '159900']);
 
       // Restart Order Service and verify Admin UI reconciliation clears cleanly with intact balance
       const startOut = restart();
@@ -293,7 +300,7 @@ test.describe.serial('Financial Input Integrity, Fulfillment Fences & Unavailabl
         `SELECT status, ROUND(refunded_amount * 100), ROUND((amount - refunded_amount) * 100)
          FROM ecommerce_payment_qa.payments WHERE id = ${Number(payment.id)};`,
       );
-      expect(postReconcilePay[0]).toEqual(['COMPLETED', '0', '10439']);
+      expect(postReconcilePay[0]).toEqual(['COMPLETED', '0', '159900']);
     });
   });
 });

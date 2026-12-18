@@ -123,7 +123,7 @@
           <div>
             <dt>{{ mon.amountLabel }}</dt>
             <dd>
-              <strong>{{ mon.originalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+              <strong>{{ mon.originalAmount | currency: mon.currency : 'symbol' : '1.2-2' }}</strong>
             </dd>
           </div>
           <div>
@@ -133,7 +133,7 @@
           @if (monView?.isSettledPayment || mon.refundedAmount > 0) {
             <div>
               <dt>Completed Refunds</dt>
-              <dd>{{ mon.refundedAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+              <dd>{{ mon.refundedAmount | currency: mon.currency : 'symbol' : '1.2-2' }}</dd>
             </div>
           }
           <div class="apd__kv-total">
@@ -302,7 +302,7 @@
           <div class="apd__order-box tabular-nums">
             <div class="apd__order-row">
               <strong>{{ ord.orderNumber }}</strong>
-              <span>Order total: {{ ord.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</span>
+              <span>Order total: {{ ord.finalAmount | currency: (ord.currency || current.currency || 'INR') : 'symbol' : '1.2-2' }}</span>
             </div>
             <div class="apd__order-badges">
               @if (orderLifecycleBadge(); as ob) {
@@ -354,7 +354,7 @@
               </div>
               <div class="apd__ledger-meta tabular-nums">
                 <span>
-                  {{ tx.amount | currency: 'USD' : 'symbol' : '1.2-2' }} {{ tx.currency }} · {{ tx.paymentMethod }}
+                  {{ tx.amount | currency: (tx.currency || current.currency || 'INR') : 'symbol' : '1.2-2' }} {{ tx.currency }} · {{ tx.paymentMethod }}
                   @if (tx.simulated) {
                     (Sim)
                   }
@@ -394,15 +394,15 @@
           <dl class="apd__refund-totals tabular-nums">
             <div>
               <dt>Completed ({{ rb.completedCount }})</dt>
-              <dd>{{ rb.completedCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+              <dd>{{ rb.completedCents / 100 | currency: (monetary()?.currency || current.currency || 'INR') : 'symbol' : '1.2-2' }}</dd>
             </div>
             <div>
               <dt>Pending ({{ rb.pendingCount }})</dt>
-              <dd>{{ rb.pendingCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+              <dd>{{ rb.pendingCents / 100 | currency: (monetary()?.currency || current.currency || 'INR') : 'symbol' : '1.2-2' }}</dd>
             </div>
             <div>
               <dt>Failed ({{ rb.failedCount }})</dt>
-              <dd>{{ rb.failedCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+              <dd>{{ rb.failedCents / 100 | currency: (monetary()?.currency || current.currency || 'INR') : 'symbol' : '1.2-2' }}</dd>
             </div>
           </dl>
         } @else if (refundSync()?.status === 'contradictory' || !rb.isValid) {
@@ -424,7 +424,7 @@
                 <app-badge [variant]="rfb.variant">{{ rfb.label }}</app-badge>
               </div>
               <div class="apd__ledger-meta tabular-nums">
-                <strong>{{ rfnd.amount | currency: 'USD' : 'symbol' : '1.2-2' }} {{ rfnd.currency }}</strong>
+                <strong>{{ rfnd.amount | currency: (rfnd.currency || current.currency || 'INR') : 'symbol' : '1.2-2' }} {{ rfnd.currency }}</strong>
                 @if (rfnd.createdAt; as rDate) {
                   <span>{{ rDate | date: 'short' }}</span>
                 }

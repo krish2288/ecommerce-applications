@@ -1432,6 +1432,10 @@ describe('Phase 11.2 Step 2.3 — Linux Zombie Lifecycle, Control Diagnostics & 
       assert.throws(() => parseControlResult('QA_CONTROL_STOP target=kafka status=BAD port=8083', { action: 'stop', target: 'kafka' }), /invalid port|unsafe stop status/i);
       assert.throws(() => parseControlResult('QA_CONTROL_STOP target=kafka status=STOPPED_GRACEFUL port=19092 attempt=other', { action: 'stop', target: 'kafka', expectedAttemptId: 'mine', requireAttempt: true }), /attempt mismatch/i);
       assert.throws(() => parseControlResult(`QA_CONTROL_STOP target=kafka status=STOPPED_GRACEFUL port=19092 session=wrong attempt=m1`, { action: 'stop', target: 'kafka', expectedAttemptId: 'm1', expectedSessionId: sid, requireAttempt: true, requireSession: true }), /session mismatch/i);
+      assert.doesNotThrow(() => parseControlResult(`QA_CONTROL_START target=mysql pid=0 port=3307 session=${sid} attempt=m2`, { action: 'start', target: 'mysql', platform: 'linux', expectedAttemptId: 'm2', expectedSessionId: sid, requireAttempt: true, requireSession: true }));
+      assert.throws(() => parseControlResult(`QA_CONTROL_START target=mysql pid=22024 port=3307 session=${sid} attempt=m3`, { action: 'start', target: 'mysql', platform: 'linux', expectedAttemptId: 'm3', expectedSessionId: sid, requireAttempt: true, requireSession: true }), /invalid start PID/i);
+      assert.doesNotThrow(() => parseControlResult('QA_CONTROL_START target=mysql pid=22024 port=3307', { action: 'start', target: 'mysql', platform: 'win32' }));
+      assert.throws(() => parseControlResult('QA_CONTROL_START target=mysql pid=0 port=3307', { action: 'start', target: 'mysql', platform: 'win32' }), /invalid start PID/i);
     });
   });
 

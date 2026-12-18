@@ -1,8 +1,8 @@
 import { resolveProductMedia } from '../../catalog/data/product.model';
 
 export const CART_MAX_ITEM_QUANTITY = 1000;
-export const STANDARD_SHIPPING_FEE = 9.99;
-export const FREE_SHIPPING_THRESHOLD = 100;
+export const STANDARD_SHIPPING_FEE = 99;
+export const FREE_SHIPPING_THRESHOLD = 1999;
 
 export interface CartItemDto {
   readonly id: number;
@@ -18,6 +18,7 @@ export interface CartItemDto {
 export interface CartDto {
   readonly id: number | null;
   readonly customerId: number;
+  readonly currency?: string | null;
   readonly items: readonly CartItemDto[];
   readonly subtotal: number;
   readonly totalItems: number;

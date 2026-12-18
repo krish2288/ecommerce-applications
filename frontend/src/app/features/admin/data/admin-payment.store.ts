@@ -21,6 +21,7 @@ import {
 import { PageResponse } from '../../../core/api/page-response.model';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ApiError } from '../../../core/errors/api-error.model';
+import { formatCurrencyAmount } from '../../../core/utils/monetary.utils';
 import { OrderApiService } from '../../orders/data/order-api.service';
 import { OrderDto } from '../../orders/data/order.model';
 import { PaymentApiService } from '../../payments/data/payment-api.service';
@@ -804,7 +805,7 @@ export class AdminPaymentStore {
               pay.id,
               `Refund ${refund.refundReference} is currently PENDING gateway confirmation.`,
             );
-            const msg = `Refund ${refund.refundReference} ($${refund.amount.toFixed(2)}) is awaiting gateway confirmation.`;
+            const msg = `Refund ${refund.refundReference} (${formatCurrencyAmount(refund.amount, refund.currency)}) is awaiting gateway confirmation.`;
             this._refundNotice.set({ kind: 'warning', message: msg });
             this.refreshAfterMutation(pay.id);
             onComplete?.({
@@ -833,7 +834,7 @@ export class AdminPaymentStore {
             return;
           }
 
-          const msg = `Refund ${refund.refundReference} for $${refund.amount.toFixed(2)} completed.`;
+          const msg = `Refund ${refund.refundReference} for ${formatCurrencyAmount(refund.amount, refund.currency)} completed.`;
           this._refundNotice.set({ kind: 'success', message: msg });
           this.refreshAfterMutation(pay.id);
           onComplete?.({

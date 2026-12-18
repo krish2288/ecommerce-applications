@@ -72,7 +72,8 @@ function buildMonetarySummary(
   order: OrderDto,
   payment: PaymentDto | null,
 ): ConfirmationMonetarySummary {
-  const currency = payment?.currency?.trim().toUpperCase() || 'USD';
+  const currency =
+    order.currency?.trim().toUpperCase() || payment?.currency?.trim().toUpperCase() || 'INR';
   const recordedAmount =
     payment && typeof payment.amount === 'number' && Number.isFinite(payment.amount)
       ? payment.amount

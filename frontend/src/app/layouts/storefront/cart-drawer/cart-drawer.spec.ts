@@ -130,7 +130,7 @@ describe('CartDrawer', () => {
     await fixture.whenStable();
 
     expect(panel.textContent).toContain('Reference DAC');
-    expect(panel.textContent).toContain('$250.00');
+    expect(panel.textContent).toContain('₹250.00');
     const checkoutBtn = Array.from(panel.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Proceed to Checkout'),
     ) as HTMLButtonElement;

@@ -69,7 +69,7 @@
 
           <app-order-detail-items
             [items]="order.items"
-            [currency]="store.paymentPresentation()?.currency ?? 'USD'"
+            [currency]="store.paymentPresentation()?.currency ?? order.currency ?? 'INR'"
           />
         </div>
 

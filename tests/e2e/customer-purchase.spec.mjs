@@ -3,7 +3,7 @@ import {
   BASE_URL,
   calculateOrderTotalsCents,
   createProductWithStockViaAdminApi,
-  formatUsd,
+  formatInr,
   queryQaMysqlRows,
   registerAndPromoteAdmin,
   uniqueTag,
@@ -19,7 +19,7 @@ test.describe('Customer Purchase Journey & Cross-Service Event Verification', ()
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
     const tag = uniqueTag('cust-buy');
-    const unitPriceCents = 4200; // $42.00 -> qty 1 ($42.00 + $9.99 ship); qty 2 ($84.00 + 18% tax $15.12 + $9.99 ship = $109.11)
+    const unitPriceCents = 149900; // ₹1,499.00 -> qty 1 (₹1,499 + ₹99 ship); qty 2 (₹2,998 >= ₹1,999 -> ₹0 ship + ₹539.64 tax = ₹3,537.64)
     const initialStock = 10;
     const purchaseQty = 2;
 
@@ -59,7 +59,7 @@ test.describe('Customer Purchase Journey & Cross-Service Event Verification', ()
 
     await expect(page).toHaveURL(new RegExp(`/products/${product.id}$`));
     await expect(page.getByRole('heading', { name: productName })).toBeVisible();
-    await expect(page.locator('main')).toContainText('$42.00');
+    await expect(page.locator('main')).toContainText('₹1,499.00');
     await expect(page.locator('main')).toContainText(`${initialStock} in stock`);
 
     // 3. Add to bag & navigate to /cart cleanly after backend POST /api/cart confirmation
@@ -69,7 +69,7 @@ test.describe('Customer Purchase Journey & Cross-Service Event Verification', ()
     ]);
     await page.goto('/cart');
     await expect(page.locator('main')).toContainText(productName);
-    await expect(page.locator('main')).toContainText('$42.00');
+    await expect(page.locator('main')).toContainText('₹1,499.00');
 
     // 4. Change quantity in Cart (1 -> 2) with explicit Update button
     await page.getByRole('button', { name: 'Increase quantity' }).first().click();
@@ -79,7 +79,7 @@ test.describe('Customer Purchase Journey & Cross-Service Event Verification', ()
     }
 
     const expected = calculateOrderTotalsCents(unitPriceCents, purchaseQty);
-    await expect(page.locator('main')).toContainText(formatUsd(expected.subtotalCents));
+    await expect(page.locator('main')).toContainText(formatInr(expected.subtotalCents));
 
     // 5. Proceed to Checkout & validate shipping form guards before filling valid destination
     await page.getByRole('button', { name: /Proceed to Checkout/i }).click();
@@ -89,17 +89,17 @@ test.describe('Customer Purchase Journey & Cross-Service Event Verification', ()
     await expect(placeOrderBtn).toBeDisabled();
 
     await page.getByLabel(/^Recipient Full Name/i).fill('Nora Lindqvist');
-    await page.getByLabel(/^Contact Phone/i).fill('+15550104433');
-    await page.getByLabel(/^Address Line 1/i).fill('450 Nordic Plaza');
-    await page.getByLabel(/^City/i).fill('Seattle');
-    await page.getByLabel(/^State or Region/i).fill('WA');
-    await page.getByLabel(/^Postal Code/i).fill('98101');
-    await page.getByLabel(/^Country/i).fill('United States');
+    await page.getByLabel(/^Contact Phone/i).fill('+919820012345');
+    await page.getByLabel(/^Address Line 1/i).fill('450 Indiranagar 100ft Rd');
+    await page.getByLabel(/^City/i).fill('Bengaluru');
+    await page.getByLabel(/^State or Region/i).fill('Karnataka');
+    await page.getByLabel(/^Postal Code/i).fill('560038');
+    await page.getByLabel(/^Country/i).fill('India');
 
-    await expect(page.locator('main')).toContainText(formatUsd(expected.subtotalCents));
-    await expect(page.locator('main')).toContainText(formatUsd(expected.taxCents));
-    await expect(page.locator('main')).toContainText(formatUsd(expected.shippingCents));
-    await expect(page.locator('main')).toContainText(formatUsd(expected.finalCents));
+    await expect(page.locator('main')).toContainText(formatInr(expected.subtotalCents));
+    await expect(page.locator('main')).toContainText(formatInr(expected.taxCents));
+    await expect(page.locator('main')).toContainText(formatInr(expected.shippingCents));
+    await expect(page.locator('main')).toContainText(formatInr(expected.finalCents));
 
     // 6. Create Order & poll cleanly for Kafka Inventory Reservation (no arbitrary sleep)
     await expect(placeOrderBtn).toBeEnabled();
@@ -110,7 +110,7 @@ test.describe('Customer Purchase Journey & Cross-Service Event Verification', ()
 
     const continueToPaymentBtn = page.getByRole('button', { name: /Continue to Payment/i });
     await expect(continueToPaymentBtn).toBeEnabled({ timeout: 25_000 });
-    await expect(page.locator('main')).toContainText(formatUsd(expected.finalCents));
+    await expect(page.locator('main')).toContainText(formatInr(expected.finalCents));
 
     // 7. Complete simulated CARD payment
     await continueToPaymentBtn.click();
@@ -120,7 +120,7 @@ test.describe('Customer Purchase Journey & Cross-Service Event Verification', ()
     if (!(await cardRadio.isChecked())) {
       await cardRadio.check({ force: true });
     }
-    const payBtn = page.getByRole('button', { name: new RegExp(`Pay \\${formatUsd(expected.finalCents)}`, 'i') });
+    const payBtn = page.getByRole('button', { name: new RegExp(`Pay ${formatInr(expected.finalCents).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i') });
     await expect(payBtn).toBeEnabled();
     await payBtn.click();
 
@@ -129,7 +129,7 @@ test.describe('Customer Purchase Journey & Cross-Service Event Verification', ()
     const mainText = page.locator('main');
     await expect(mainText).toContainText(/ORD-/);
     await expect(mainText).toContainText(/PAY-/);
-    await expect(mainText).toContainText(formatUsd(expected.finalCents));
+    await expect(mainText).toContainText(formatInr(expected.finalCents));
     await expect(mainText).toContainText('Simulated Payment Receipt');
     await expect(mainText).toContainText(productName);
 
@@ -142,11 +142,11 @@ test.describe('Customer Purchase Journey & Cross-Service Event Verification', ()
     await expect(page.locator('main')).toContainText(/ORD-/);
     await page.goto(`/account/orders/${orderId}`);
     await expect(page.locator('main')).toContainText('Confirmed');
-    await expect(page.locator('main')).toContainText(formatUsd(expected.finalCents));
+    await expect(page.locator('main')).toContainText(formatInr(expected.finalCents));
 
     await page.goto('/account/payments');
     await expect(page.locator('main')).toContainText(/PAY-/);
-    await expect(page.locator('main')).toContainText(formatUsd(expected.finalCents));
+    await expect(page.locator('main')).toContainText(formatInr(expected.finalCents));
 
     // Look up customer's JWT-backed payment record to inspect exact paymentId & verify detail view
     const loginRes = await request.post(`${BASE_URL}/api/auth/login`, {
@@ -171,10 +171,10 @@ test.describe('Customer Purchase Journey & Cross-Service Event Verification', ()
           `SELECT available_quantity, reserved_quantity FROM ecommerce_inventory_qa.inventory WHERE product_id = ${product.id};`,
         );
         const ordRows = queryQaMysqlRows(
-          `SELECT order_number, order_status, payment_status, inventory_status, payment_claim_status, final_amount FROM ecommerce_order_qa.orders WHERE id = ${orderId};`,
+          `SELECT order_number, order_status, payment_status, inventory_status, payment_claim_status, final_amount, currency FROM ecommerce_order_qa.orders WHERE id = ${orderId};`,
         );
         const payRows = queryQaMysqlRows(
-          `SELECT payment_reference, status, amount, refunded_amount, order_id FROM ecommerce_payment_qa.payments WHERE id = ${paymentDto.id};`,
+          `SELECT payment_reference, status, amount, refunded_amount, order_id, currency FROM ecommerce_payment_qa.payments WHERE id = ${paymentDto.id};`,
         );
         const notifRows = queryQaMysqlRows(
           `SELECT type, delivery_status FROM ecommerce_notification_qa.notifications WHERE customer_id = ${Number(custLogin.userId)} AND order_id = ${orderId};`,
@@ -205,10 +205,12 @@ test.describe('Customer Purchase Journey & Cross-Service Event Verification', ()
     expect(dbOutcome.ord[3]).toBe('CONFIRMED');
     expect(dbOutcome.ord[4]).toBe('COMPLETED'); // payment_claim_status
     expect(Number(dbOutcome.ord[5])).toBeCloseTo(expected.finalCents / 100, 2);
+    expect(dbOutcome.ord[6]).toBe('INR');
     expect(dbOutcome.pay[0]).toBe(paymentDto.paymentReference);
     expect(dbOutcome.pay[1]).toBe('COMPLETED');
     expect(Number(dbOutcome.pay[3])).toBe(0);
     expect(Number(dbOutcome.pay[4])).toBe(orderId);
+    expect(dbOutcome.pay[5]).toBe('INR');
 
     await page.goto('/account/notifications');
     await expect(page.locator('main')).toContainText(dbOutcome.ord[0]);

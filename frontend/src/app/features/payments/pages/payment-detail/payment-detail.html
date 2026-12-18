@@ -232,7 +232,7 @@
                 <dl class="pd-order-card__facts tabular-nums">
                   <div class="pd-order-card__fact">
                     <dt>Authoritative Order Total</dt>
-                    <dd>{{ ctx.order.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+                    <dd>{{ ctx.order.finalAmount | currency: (ctx.order.currency || pay.currency || 'INR') : 'symbol' : '1.2-2' }}</dd>
                   </div>
                   <div class="pd-order-card__fact">
                     <dt>Inventory Status</dt>
@@ -257,7 +257,7 @@
                     <span>
                       @if (ctx.confirmationEval.printPermitted) {
                         @if (pay.status === 'REFUNDED') {
-                          Refund-adjusted simulated receipt is available showing full refund details ($0.00 net settled).
+                          Refund-adjusted simulated receipt is available showing full refund details ({{ 0 | currency: (store.monetary()?.currency || pay.currency || 'INR') : 'symbol' : '1.2-2' }} net settled).
                         } @else if (pay.status === 'PARTIALLY_REFUNDED') {
                           Refund-adjusted simulated receipt is available showing verified partial refund totals.
                         } @else {

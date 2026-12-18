@@ -12,6 +12,7 @@ public class OrderSummaryResponse {
     private String orderNumber;
     private Long customerId;
     private BigDecimal finalAmount;
+    private String currency;
     private String orderStatus;
     private String paymentStatus;
     private String paymentClaimStatus;
@@ -30,6 +31,9 @@ public class OrderSummaryResponse {
 
     public BigDecimal getFinalAmount() { return finalAmount; }
     public void setFinalAmount(BigDecimal finalAmount) { this.finalAmount = finalAmount; }
+
+    public String getCurrency() { return currency; }
+    public void setCurrency(String currency) { this.currency = currency; }
 
     public String getOrderStatus() { return orderStatus; }
     public void setOrderStatus(String orderStatus) { this.orderStatus = orderStatus; }

@@ -137,9 +137,9 @@
                 @if (item.productSku) {
                   {{ item.productSku }} ·
                 }
-                Qty {{ item.quantity }} &times; {{ item.unitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+                Qty {{ item.quantity }} &times; {{ item.unitPrice | currency: (current.currency || 'INR') : 'symbol' : '1.2-2' }}
               </span>
-              <strong>{{ item.subtotal | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+              <strong>{{ item.subtotal | currency: (current.currency || 'INR') : 'symbol' : '1.2-2' }}</strong>
             </div>
           </li>
         }
@@ -151,19 +151,19 @@
       <dl class="aod__totals tabular-nums">
         <div>
           <dt>Items Subtotal</dt>
-          <dd>{{ current.totalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+          <dd>{{ current.totalAmount | currency: (current.currency || 'INR') : 'symbol' : '1.2-2' }}</dd>
         </div>
         <div>
-          <dt>Estimated Tax</dt>
-          <dd>{{ current.taxAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+          <dt>{{ (current.currency || 'INR') === 'INR' ? 'Included GST' : 'Estimated Tax' }}</dt>
+          <dd>{{ current.taxAmount | currency: (current.currency || 'INR') : 'symbol' : '1.2-2' }}</dd>
         </div>
         <div>
           <dt>Shipping</dt>
-          <dd>{{ current.shippingAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+          <dd>{{ current.shippingAmount | currency: (current.currency || 'INR') : 'symbol' : '1.2-2' }}</dd>
         </div>
         <div class="aod__totals-grand">
           <dt>Order Total</dt>
-          <dd>{{ current.finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+          <dd>{{ current.finalAmount | currency: (current.currency || 'INR') : 'symbol' : '1.2-2' }}</dd>
         </div>
       </dl>
     </section>

@@ -218,7 +218,7 @@ describe('AdminInventoryPage', () => {
 
     const text = fixture.nativeElement.textContent ?? '';
     expect(text).toContain('2,147,483,637');
-    expect(text).toContain('2,147,483,647');
+    expect(text).toContain('2,14,74,83,647');
   });
 
   it('opens provisioning drawer, checks 404 eligibility, and submits initial stock', async () => {

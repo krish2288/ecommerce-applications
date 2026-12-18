@@ -24,18 +24,26 @@ export function uniqueTag(prefix = 'e2e') {
   return `${prefix}-${ts}-${rand}`;
 }
 
-export function formatUsd(cents) {
-  return `$${(cents / 100).toFixed(2)}`;
+const inrFormatter = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+export function formatInr(cents) {
+  return inrFormatter.format(cents / 100);
 }
 
 /**
- * Matches backend OrderService pricing: 18% HALF_UP tax and $9.99 shipping below $100.00.
+ * Matches backend OrderService GST-inclusive pricing for default 18% test items and ₹99.00 shipping below ₹1,999.00.
  */
-export function calculateOrderTotalsCents(unitPriceCents, quantity) {
+export function calculateOrderTotalsCents(unitPriceCents, quantity, gstRatePercent = 18) {
   const subtotalCents = unitPriceCents * quantity;
-  const taxCents = Math.floor((subtotalCents * 18 + 50) / 100);
-  const shippingCents = subtotalCents >= 10_000 ? 0 : 999;
-  const finalCents = subtotalCents + taxCents + shippingCents;
+  const shippingCents = subtotalCents >= 199_900 ? 0 : 9_900;
+  const finalCents = subtotalCents + shippingCents;
+  const denom = 100 + gstRatePercent;
+  const taxCents = gstRatePercent > 0 ? Math.floor((2 * finalCents * gstRatePercent + denom) / (2 * denom)) : 0;
   return { subtotalCents, taxCents, shippingCents, finalCents };
 }
 
@@ -176,7 +184,7 @@ function readControlFailureContext(runtimeDir, diagFile, err, extraSecrets = [])
   return parts.join(' | ');
 }
 
-export function parseControlResult(resultText, { action, target, expectedAttemptId = '', expectedSessionId = '', requireAttempt = false, requireSession = false } = {}) {
+export function parseControlResult(resultText, { action, target, platform = process.platform, expectedAttemptId = '', expectedSessionId = '', requireAttempt = false, requireSession = false } = {}) {
   const trimmed = String(resultText ?? '').replace(/^\uFEFF/, '').trim();
   if (!trimmed) {
     throw new Error(`Service control produced empty status file for ${action} ${target}.`);
@@ -213,7 +221,7 @@ export function parseControlResult(resultText, { action, target, expectedAttempt
     }
   } else if (action === 'start') {
     const pid = Number(fields.get('pid'));
-    const validPid = target === 'mysql' ? pid === 0 : Number.isSafeInteger(pid) && pid > 0;
+    const validPid = target === 'mysql' && platform === 'linux' ? pid === 0 : Number.isSafeInteger(pid) && pid > 0;
     if (!validPid) {
       throw new Error(`Service control invalid start PID '${fields.get('pid') ?? 'missing'}'.`);
     }
@@ -366,14 +374,46 @@ export function controlQaService(action, target, opts = {}) {
     throw new Error(`Unsupported QA control platform '${platform}'. Supported: win32, linux.`);
   }
 
+  const useWinFileStdio = !opts.execFn && platform === 'win32';
+  const winStdoutFile = useWinFileStdio
+    ? path.join(logsDir, `control-${action}-${target}-${attemptId}.stdout.log`)
+    : '';
+  const winStderrFile = useWinFileStdio
+    ? path.join(logsDir, `control-${action}-${target}-${attemptId}.stderr.log`)
+    : '';
+
   try {
+    let outFd = null;
+    let errFd = null;
     try {
+      let stdio = ['ignore', 'pipe', 'pipe'];
+      if (useWinFileStdio) {
+        outFd = fs.openSync(winStdoutFile, 'w');
+        errFd = fs.openSync(winStderrFile, 'w');
+        stdio = ['ignore', outFd, errFd];
+      }
       execFn(cmd, args, {
         encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio,
         timeout,
       });
     } catch (err) {
+      if (useWinFileStdio && err && typeof err === 'object') {
+        try {
+          if (!err.stdout && fs.existsSync(winStdoutFile)) {
+            err.stdout = fs.readFileSync(winStdoutFile, 'utf8');
+          }
+        } catch {
+          // Ignore file read failures while collecting failure diagnostics
+        }
+        try {
+          if (!err.stderr && fs.existsSync(winStderrFile)) {
+            err.stderr = fs.readFileSync(winStderrFile, 'utf8');
+          }
+        } catch {
+          // Ignore file read failures while collecting failure diagnostics
+        }
+      }
       const context = readControlFailureContext(runtimeDir, diagFile, err, extraSecrets);
       const safeErr = new Error(
         `QA service control failed (${action} ${target}, attempt=${attemptId}, status=${err?.status ?? 'err'}, signal=${err?.signal ?? 'none'}): ${context}`,
@@ -385,6 +425,25 @@ export function controlQaService(action, target, opts = {}) {
       safeErr.target = target;
       safeErr.attemptId = attemptId;
       throw sanitizeErrorObject(safeErr, { extraSecrets });
+    } finally {
+      for (const fd of [outFd, errFd]) {
+        if (fd !== null) {
+          try {
+            fs.closeSync(fd);
+          } catch {
+            // Ignore close failures
+          }
+        }
+      }
+      if (useWinFileStdio) {
+        for (const tmp of [winStdoutFile, winStderrFile]) {
+          try {
+            fs.rmSync(tmp, { force: true });
+          } catch {
+            // Ignore temp stdio log removal failures
+          }
+        }
+      }
     }
 
     if (!fs.existsSync(resultFile)) {
@@ -397,6 +456,7 @@ export function controlQaService(action, target, opts = {}) {
     const parsed = parseControlResult(resultText, {
       action,
       target,
+      platform,
       expectedAttemptId: attemptId,
       expectedSessionId,
       requireAttempt: platform === 'linux' && !opts.allowLegacyResult,

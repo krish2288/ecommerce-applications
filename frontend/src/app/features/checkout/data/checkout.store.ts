@@ -62,8 +62,8 @@ type ResolveOutcome =
       readonly errorMessage: string;
     };
 
-function cartItemsSignature(items: readonly CartItemDto[]): string {
-  return items
+function cartItemsSignature(items: readonly CartItemDto[], currency = 'INR'): string {
+  return `${currency}|` + items
     .map((i) => `${i.productId}:${i.quantity}:${i.unitPrice}`)
     .sort()
     .join('|');
@@ -131,6 +131,12 @@ export class CheckoutStore {
   );
 
   readonly pricingEstimate = computed<CheckoutPricingEstimate | null>(() => {
+    if (this._intent().mode === 'cart') {
+      const cartCurrency = this.cartStore.cart?.()?.currency?.trim().toUpperCase();
+      if (cartCurrency && cartCurrency !== 'INR') {
+        return null;
+      }
+    }
     if (this._status() !== 'ready' || this._items().length === 0) {
       return null;
     }
@@ -141,6 +147,9 @@ export class CheckoutStore {
       this._items().map((item) => ({
         unitPrice: item.currentUnitPrice,
         quantity: item.quantity,
+        sku: item.sku,
+        categoryId: item.categoryId,
+        categoryName: item.categoryName,
       })),
     );
   });
@@ -152,6 +161,12 @@ export class CheckoutStore {
     const currentIntent = this._intent();
     if (currentIntent.mode === 'invalid') {
       return false;
+    }
+    if (currentIntent.mode === 'cart') {
+      const cartCurrency = this.cartStore.cart?.()?.currency?.trim().toUpperCase();
+      if (cartCurrency && cartCurrency !== 'INR') {
+        return false;
+      }
     }
     if (this._status() !== 'ready' || this._items().length === 0) {
       return false;
@@ -321,7 +336,8 @@ export class CheckoutStore {
         }
 
         if (this._status() === 'ready') {
-          const liveSig = cartItemsSignature(cartItems);
+          const liveCurrency = this.cartStore.cart?.()?.currency?.trim().toUpperCase() || 'INR';
+          const liveSig = cartItemsSignature(cartItems, liveCurrency);
           if (
             cartStatus === 'error' ||
             cartUncertain ||
@@ -448,6 +464,17 @@ export class CheckoutStore {
       return;
     }
 
+    const cartCurrency = this.cartStore.cart?.()?.currency?.trim().toUpperCase() || 'INR';
+    if (cartCurrency !== 'INR') {
+      this.activeRevision += 1;
+      this._items.set([]);
+      this._status.set('error');
+      this._statusMessage.set(
+        `Your shopping bag contains items priced in ${cartCurrency} from an earlier currency version. Clear your shopping bag before checking out in INR.`,
+      );
+      return;
+    }
+
     const revision = ++this.activeRevision;
     this._status.set('loading');
     this._statusMessage.set(null);
@@ -457,7 +484,7 @@ export class CheckoutStore {
       userId,
       intent: { mode: 'cart' },
       cartItemsSnapshot: cartItems,
-      cartSignature: cartItemsSignature(cartItems),
+      cartSignature: cartItemsSignature(cartItems, cartCurrency),
     });
   }
 
@@ -483,6 +510,8 @@ export class CheckoutStore {
             productId: product.id,
             sku: product.sku,
             name: product.name,
+            categoryId: product.categoryId ?? null,
+            categoryName: product.categoryName ?? null,
             imageUrl: product.imageUrl,
             expectedUnitPrice: target.expectedUnitPrice,
             currentUnitPrice: currentPrice,
@@ -501,6 +530,8 @@ export class CheckoutStore {
             productId: product.id,
             sku: product.sku,
             name: product.name,
+            categoryId: product.categoryId ?? null,
+            categoryName: product.categoryName ?? null,
             imageUrl: product.imageUrl,
             expectedUnitPrice: target.expectedUnitPrice,
             currentUnitPrice: currentPrice,
@@ -534,6 +565,8 @@ export class CheckoutStore {
               productId: product.id,
               sku: product.sku,
               name: product.name,
+              categoryId: product.categoryId ?? null,
+              categoryName: product.categoryName ?? null,
               imageUrl: product.imageUrl,
               expectedUnitPrice: target.expectedUnitPrice,
               currentUnitPrice: currentPrice,
@@ -552,6 +585,8 @@ export class CheckoutStore {
               productId: product.id,
               sku: product.sku,
               name: product.name,
+              categoryId: product.categoryId ?? null,
+              categoryName: product.categoryName ?? null,
               imageUrl: product.imageUrl,
               expectedUnitPrice: target.expectedUnitPrice,
               currentUnitPrice: currentPrice,

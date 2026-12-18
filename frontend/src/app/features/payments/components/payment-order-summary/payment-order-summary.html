@@ -1,7 +1,7 @@
 <aside class="pay-summary surface-card" aria-labelledby="pay-summary-heading">
   <div class="pay-summary__top">
     <h2 id="pay-summary-heading" class="pay-summary__title">Authoritative Order Summary</h2>
-    <span class="pay-summary__currency">USD · Server Locked</span>
+    <span class="pay-summary__currency">{{ (order().currency || 'INR') }} · Server Locked</span>
   </div>
 
   <p class="pay-summary__subtitle text-secondary">
@@ -15,7 +15,7 @@
           {{ item.productName }}
           <span class="text-muted tabular-nums">× {{ item.quantity }}</span>
         </span>
-        <span class="tabular-nums">{{ item.subtotal | currency: 'USD' : 'symbol' : '1.2-2' }}</span>
+        <span class="tabular-nums">{{ item.subtotal | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }}</span>
       </li>
     }
   </ul>
@@ -24,25 +24,25 @@
     <div class="pay-summary__row">
       <dt>Items Subtotal</dt>
       <dd class="tabular-nums">
-        {{ order().totalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+        {{ order().totalAmount | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }}
       </dd>
     </div>
     <div class="pay-summary__row">
       <dt>Standard Shipping</dt>
       <dd class="tabular-nums">
-        {{ order().shippingAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+        {{ order().shippingAmount | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }}
       </dd>
     </div>
     <div class="pay-summary__row">
-      <dt>Tax</dt>
+      <dt>{{ (order().currency || 'INR') === 'INR' ? 'Included GST' : 'Tax' }}</dt>
       <dd class="tabular-nums">
-        {{ order().taxAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+        {{ order().taxAmount | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }}
       </dd>
     </div>
     <div class="pay-summary__row pay-summary__row--grand">
-      <dt>Authoritative Total (USD)</dt>
+      <dt>Authoritative Total ({{ (order().currency || 'INR') }})</dt>
       <dd class="tabular-nums">
-        {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+        {{ order().finalAmount | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }}
       </dd>
     </div>
   </dl>
@@ -86,7 +86,7 @@
           submitting()
             ? 'Processing simulated payment'
             : canPay()
-              ? 'Pay ' + (order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2') + ' simulated payment'
+              ? 'Pay ' + (order().finalAmount | currency: (order().currency || 'INR') : 'symbol' : '1.2-2') + ' simulated payment'
               : 'Payment action unavailable'
         "
         (pressed)="onPayClick()"
@@ -94,7 +94,7 @@
         @if (submitting()) {
           Processing Simulated Payment...
         } @else {
-          Pay {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }} — Simulated Payment
+          Pay {{ order().finalAmount | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }} — Simulated Payment
         }
       </app-button>
     }

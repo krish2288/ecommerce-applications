@@ -202,6 +202,8 @@ class OrderSecurityIntegrationTest {
         claimSummary.setPaymentClaimAttemptId("TXN-ABC123");
         when(orderService.acquirePaymentClaim(eq(55L), eq(10L), eq("TXN-ABC123"), any(BigDecimal.class)))
                 .thenReturn(claimSummary);
+        when(orderService.acquirePaymentClaim(eq(55L), eq(10L), eq("TXN-ABC123"), any(BigDecimal.class), any()))
+                .thenReturn(claimSummary);
 
         mockMvc.perform(post("/api/internal/orders/55/payment-claim")
                         .header("X-Internal-Service-Token", "test-internal-service-secret-for-mvc-checks")

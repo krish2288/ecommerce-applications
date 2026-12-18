@@ -127,8 +127,8 @@ describe('StorefrontHeader', () => {
     await fixture.whenStable();
 
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('Complimentary shipping on orders $100+');
-    expect(el.textContent).toContain('$9.99 flat standard shipping');
+    expect(el.textContent).toContain('Complimentary shipping on orders ₹1,999+');
+    expect(el.textContent).toContain('₹99.00 flat standard shipping');
     expect(el.querySelector('.storefront-header__signin-link')?.getAttribute('aria-label')).toBe(
       'Sign in',
     );

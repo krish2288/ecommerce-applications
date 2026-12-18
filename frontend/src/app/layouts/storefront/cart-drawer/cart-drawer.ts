@@ -42,6 +42,13 @@ export class CartDrawer {
   protected readonly freeShippingThreshold = FREE_SHIPPING_THRESHOLD;
   protected readonly standardShippingFee = STANDARD_SHIPPING_FEE;
 
+  protected readonly cartCurrency = computed(() =>
+    (this.cartStore.cart()?.currency ?? 'INR').trim().toUpperCase() || 'INR',
+  );
+  protected readonly hasLegacyCurrencyMismatch = computed(
+    () => this.cartStore.items().length > 0 && this.cartCurrency() !== 'INR',
+  );
+
   protected readonly canProceedToCheckout = computed(
     () =>
       this.authStore.isAuthenticated() &&
@@ -49,6 +56,7 @@ export class CartDrawer {
       !this.cartStore.hasError() &&
       !this.cartStore.isMutating() &&
       !this.cartStore.isUncertain() &&
+      !this.hasLegacyCurrencyMismatch() &&
       this.cartStore.items().length > 0,
   );
 

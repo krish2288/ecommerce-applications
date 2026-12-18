@@ -1,3 +1,4 @@
+import { formatCurrencyAmount } from '../../../core/utils/monetary.utils';
 import {
   isKnownPaymentRecordStatus,
   PaymentDto,
@@ -286,7 +287,8 @@ export function evaluateOrderDetailPayment(
       : null;
 
   const payment = paymentLookup?.kind === 'found' ? paymentLookup.payment : null;
-  const currency = payment?.currency?.trim().toUpperCase() || 'USD';
+  const currency =
+    payment?.currency?.trim().toUpperCase() || order.currency?.trim().toUpperCase() || 'INR';
   const methodLabel = payment ? describePaymentMethodLabel(payment.paymentMethod) : null;
   const refundedAmount =
     payment && typeof payment.refundedAmount === 'number' && Number.isFinite(payment.refundedAmount)
@@ -387,7 +389,7 @@ export function evaluateOrderDetailPayment(
         attemptedAmountLabel: null,
         attemptedAmount: null,
         settledAmount: 0,
-        settledAmountText: '$0.00',
+        settledAmountText: formatCurrencyAmount(0, currency),
         refundedAmount: 0,
         refundableBalance: null,
         hasRefundActivity: false,
@@ -489,7 +491,7 @@ export function evaluateOrderDetailPayment(
         attemptedAmountLabel: null,
         attemptedAmount: null,
         settledAmount: 0,
-        settledAmountText: '$0.00',
+        settledAmountText: formatCurrencyAmount(0, currency),
         refundedAmount: 0,
         refundableBalance: null,
         hasRefundActivity: false,
@@ -525,7 +527,7 @@ export function evaluateOrderDetailPayment(
       attemptedAmountLabel: null,
       attemptedAmount: null,
       settledAmount: 0,
-      settledAmountText: '$0.00',
+      settledAmountText: formatCurrencyAmount(0, currency),
       refundedAmount: 0,
       refundableBalance: null,
       hasRefundActivity: false,
@@ -668,7 +670,7 @@ export function evaluateOrderDetailPayment(
       attemptedAmountLabel: 'Attempted Payment Amount',
       attemptedAmount: foundPayment.amount,
       settledAmount: 0,
-      settledAmountText: '$0.00 (No charge settled)',
+      settledAmountText: `${formatCurrencyAmount(0, currency)} (No charge settled)`,
       refundedAmount: 0,
       refundableBalance: null,
       hasRefundActivity: false,

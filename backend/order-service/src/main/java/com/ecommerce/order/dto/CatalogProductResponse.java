@@ -14,6 +14,8 @@ public class CatalogProductResponse {
     private BigDecimal discountPercentage;
     private BigDecimal finalPrice;
     private String imageUrl;
+    private Long categoryId;
+    private String categoryName;
     private String status;
 
     public Long getId() { return id; }
@@ -36,6 +38,12 @@ public class CatalogProductResponse {
 
     public String getImageUrl() { return imageUrl; }
     public void setImageUrl(String imageUrl) { this.imageUrl = imageUrl; }
+
+    public Long getCategoryId() { return categoryId; }
+    public void setCategoryId(Long categoryId) { this.categoryId = categoryId; }
+
+    public String getCategoryName() { return categoryName; }
+    public void setCategoryName(String categoryName) { this.categoryName = categoryName; }
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }

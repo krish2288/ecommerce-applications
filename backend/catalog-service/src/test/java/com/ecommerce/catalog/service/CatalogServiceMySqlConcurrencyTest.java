@@ -576,15 +576,15 @@ class CatalogServiceMySqlConcurrencyTest {
 
     @Test
     void flywayV3_replacesUnmodifiedDemoSeedsAndPreservesCustomizations() throws Exception {
-        // 1. Fresh DB migrated V1 -> V2 -> V3 preserves IDs, SKUs, categories, pricing & updates 6 demo rows
+        // 1. Fresh DB migrated V1 -> V4 preserves IDs, SKUs, categories, images & localizes 31 demo prices to INR
         Product bk001 = productRepository.findBySku("BK-001").orElseThrow();
         assertThat(bk001.getId()).isEqualTo(16L);
         assertThat(bk001.getName()).isEqualTo("Readable Code Workbook");
         assertThat(bk001.getBrand()).isEqualTo("Brevik Press");
         assertThat(bk001.getDescription()).startsWith("Fictional demo catalog item:");
         assertThat(bk001.getImageUrl()).isEqualTo("/images/products/bk-001-readable-code-workbook.webp");
-        assertThat(bk001.getPrice()).isEqualByComparingTo("39.99");
-        assertThat(bk001.getFinalPrice()).isEqualByComparingTo("35.99");
+        assertThat(bk001.getPrice()).isEqualByComparingTo("790.00");
+        assertThat(bk001.getFinalPrice()).isEqualByComparingTo("711.00");
 
         Product spt004 = productRepository.findBySku("SPT-004").orElseThrow();
         assertThat(spt004.getId()).isEqualTo(24L);
@@ -592,7 +592,15 @@ class CatalogServiceMySqlConcurrencyTest {
         assertThat(spt004.getBrand()).isEqualTo("TrailVessel");
         assertThat(spt004.getDescription()).startsWith("Fictional demo catalog item:");
         assertThat(spt004.getImageUrl()).isEqualTo("/images/products/spt-004-stainless-steel-water-bottle.webp");
-        assertThat(spt004.getPrice()).isEqualByComparingTo("24.99");
+        assertThat(spt004.getPrice()).isEqualByComparingTo("1099.00");
+
+        Product elec001 = productRepository.findBySku("ELEC-001").orElseThrow();
+        assertThat(elec001.getId()).isEqualTo(1L);
+        assertThat(elec001.getPrice()).isEqualByComparingTo("6990.00");
+        assertThat(elec001.getFinalPrice()).isEqualByComparingTo("6291.00");
+        assertThat(productRepository.findAll().stream()
+                .filter(p -> p.getId() != null && p.getId() <= 31L)
+                .count()).isEqualTo(31L);
 
         // 2. Previously migrated DB (V1 -> V2 -> custom edits -> V3) skips customized row and upgrades unmodified seeds
         String host = System.getProperty("qa.mysql.host", "127.0.0.1");
@@ -635,14 +643,20 @@ class CatalogServiceMySqlConcurrencyTest {
                     .isEqualTo("Custom Preserved Workbook");
             assertThat(jdbc.queryForObject("SELECT brand FROM products WHERE sku = 'BK-001'", String.class))
                     .isEqualTo("Prentice Hall");
+            assertThat(jdbc.queryForObject("SELECT price FROM products WHERE sku = 'BK-001'", BigDecimal.class))
+                    .isEqualByComparingTo("790.00");
             assertThat(jdbc.queryForObject("SELECT image_url FROM products WHERE sku = 'BK-002'", String.class))
                     .isEqualTo("/images/custom-pattern.webp");
             assertThat(jdbc.queryForObject("SELECT name FROM products WHERE sku = 'BK-002'", String.class))
                     .isEqualTo("Design Patterns");
+            assertThat(jdbc.queryForObject("SELECT price FROM products WHERE sku = 'BK-002'", BigDecimal.class))
+                    .isEqualByComparingTo("990.00");
             assertThat(jdbc.queryForObject("SELECT name FROM products WHERE sku = 'BK-003'", String.class))
                     .isEqualTo("spring boot in action");
             assertThat(jdbc.queryForObject("SELECT brand FROM products WHERE sku = 'BK-003'", String.class))
                     .isEqualTo("Manning");
+            assertThat(jdbc.queryForObject("SELECT price FROM products WHERE sku = 'CUSTOM-001'", BigDecimal.class))
+                    .isEqualByComparingTo("19.00");
             assertThat(jdbc.queryForObject("SELECT name FROM products WHERE sku = 'CUSTOM-001'", String.class))
                     .isEqualTo("Custom Demo Tool");
             assertThat(jdbc.queryForObject("SELECT name FROM products WHERE sku = 'BK-004'", String.class))

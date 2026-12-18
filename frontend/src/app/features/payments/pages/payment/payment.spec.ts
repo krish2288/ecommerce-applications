@@ -53,7 +53,7 @@ function makePayment(overrides: Partial<PaymentDto> = {}): PaymentDto {
     orderId: 91,
     customerId: 10,
     amount: 159.29,
-    currency: 'USD',
+    currency: 'INR',
     refundedAmount: 0,
     refundableBalance: 159.29,
     paymentMethod: 'CARD',
@@ -184,7 +184,7 @@ describe('PaymentPage', () => {
 
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('h1')?.textContent).toContain('Complete Payment — ORD-091');
-    expect(el.textContent).toContain('$159.29');
+    expect(el.textContent).toContain('₹159.29');
     expect(el.textContent).toContain('Debit or Credit Card');
     expect(el.textContent).toContain('Unified Payments Interface (UPI)');
     expect(el.textContent).toContain('Online Bank Transfer');
@@ -203,7 +203,7 @@ describe('PaymentPage', () => {
     expect(el.textContent).toContain('Eligible for simulated Unified Payments Interface (UPI) payment');
 
     const payBtn = Array.from(el.querySelectorAll('app-payment-order-summary button')).find((b) =>
-      b.textContent?.includes('Pay $159.29'),
+      b.textContent?.includes('Pay ₹159.29'),
     ) as HTMLButtonElement;
     expect(payBtn?.disabled).toBe(false);
     expect(payBtn?.textContent).toContain('Simulated Payment');

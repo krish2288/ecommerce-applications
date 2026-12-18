@@ -78,6 +78,7 @@
             <app-cart-item
               [item]="item"
               mode="drawer"
+              [currency]="cartCurrency()"
               [busy]="cartStore.isMutating()"
               (quantityCommit)="onQuantityCommit($event)"
               (removeRequested)="onRemoveItem($event)"
@@ -94,14 +95,17 @@
       <div class="cart-drawer__subtotal-row">
         <span class="cart-drawer__subtotal-label">Items Subtotal</span>
         <span class="cart-drawer__subtotal-value tabular-nums">
-          {{ cartStore.subtotal() | currency: 'USD' : 'symbol' : '1.2-2' }}
+          {{ cartStore.subtotal() | currency: cartCurrency() : 'symbol' : '1.2-2' }}
         </span>
       </div>
       <p class="cart-drawer__shipping-note text-muted tabular-nums">
-        Standard shipping is {{ standardShippingFee | currency: 'USD' : 'symbol' : '1.2-2' }}
-        (complimentary on orders
-        {{ freeShippingThreshold | currency: 'USD' : 'symbol' : '1.0-0' }}+). Taxes finalize at
-        checkout.
+        @if (hasLegacyCurrencyMismatch()) {
+          Bag priced in {{ cartCurrency() }}. Clear bag in Shopping Bag view to check out in INR.
+        } @else {
+          Standard shipping is {{ standardShippingFee | currency: 'INR' : 'symbol' : '1.2-2' }}
+          (complimentary on orders
+          {{ freeShippingThreshold | currency: 'INR' : 'symbol' : '1.0-0' }}+). Taxes are included.
+        }
       </p>
       <div class="cart-drawer__footer-actions">
         <app-button

@@ -7,16 +7,18 @@
   <dl class="cart-summary__rows">
     <div class="cart-summary__row">
       <dt>Items Subtotal ({{ totalItems() }})</dt>
-      <dd class="tabular-nums">{{ subtotal() | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+      <dd class="tabular-nums">{{ subtotal() | currency: currency() : 'symbol' : '1.2-2' }}</dd>
     </div>
 
     <div class="cart-summary__row">
       <dt>Standard Shipping</dt>
       <dd class="tabular-nums">
-        @if (qualifiesFreeShipping()) {
-          <span class="cart-summary__free">Complimentary ($0.00)</span>
+        @if (currency() !== 'INR') {
+          <span class="text-muted">Clear legacy bag</span>
+        } @else if (qualifiesFreeShipping()) {
+          <span class="cart-summary__free">Complimentary (₹0.00)</span>
         } @else {
-          <span>{{ standardShippingFee | currency: 'USD' : 'symbol' : '1.2-2' }}</span>
+          <span>{{ standardShippingFee | currency: 'INR' : 'symbol' : '1.2-2' }}</span>
         }
       </dd>
     </div>
@@ -24,8 +26,8 @@
 
   <p class="cart-summary__policy text-secondary tabular-nums">
     Complimentary standard shipping applies to orders of
-    {{ freeShippingThreshold | currency: 'USD' : 'symbol' : '1.0-0' }}+ (otherwise
-    {{ standardShippingFee | currency: 'USD' : 'symbol' : '1.2-2' }}). Shipping and applicable
+    {{ freeShippingThreshold | currency: 'INR' : 'symbol' : '1.0-0' }}+ (otherwise
+    {{ standardShippingFee | currency: 'INR' : 'symbol' : '1.2-2' }}). Shipping and applicable
     taxes are finalized at checkout.
   </p>
 

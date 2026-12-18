@@ -24,9 +24,9 @@
               <strong>Final Authoritative Order Total Updated</strong>
               <p class="tabular-nums">
                 Estimated total at submission:
-                {{ comp.reviewedFinalCents / 100 | currency: 'USD' : 'symbol' : '1.2-2' }} ·
+                {{ comp.reviewedFinalCents / 100 | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }} ·
                 Authoritative server total:
-                {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}.
+                {{ order().finalAmount | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }}.
               </p>
             </div>
             <app-button
@@ -48,7 +48,7 @@
             <p class="tabular-nums">
               This order was opened directly or without its original session review snapshot.
               Verify the shipping destination, line items, and payable total of
-              {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }} below before
+              {{ order().finalAmount | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }} below before
               confirming payment eligibility.
             </p>
           </div>
@@ -87,7 +87,7 @@
                   SKU {{ item.productSku }} ·
                 }
                 Qty {{ item.quantity }} ×
-                {{ item.unitPrice | currency: 'USD' : 'symbol' : '1.2-2' }}
+                {{ item.unitPrice | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }}
               </p>
             </div>
 
@@ -96,7 +96,7 @@
                 {{ itemStatusLabel(item.reservationStatus) }}
               </span>
               <span class="auth-item__subtotal tabular-nums">
-                {{ item.subtotal | currency: 'USD' : 'symbol' : '1.2-2' }}
+                {{ item.subtotal | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }}
               </span>
             </div>
           </li>
@@ -108,7 +108,7 @@
   <aside class="auth-summary surface-card" aria-labelledby="auth-summary-heading">
     <div class="auth-summary__top">
       <h2 id="auth-summary-heading" class="auth-summary__title">Authoritative Order Total</h2>
-      <span class="auth-summary__currency">USD · Server Locked</span>
+      <span class="auth-summary__currency">{{ (order().currency || 'INR') }} · Server Locked</span>
     </div>
 
     <p class="auth-summary__subtitle text-secondary">
@@ -119,25 +119,25 @@
       <div class="auth-summary__row">
         <dt>Items Subtotal</dt>
         <dd class="tabular-nums">
-          {{ order().totalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+          {{ order().totalAmount | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }}
         </dd>
       </div>
       <div class="auth-summary__row">
         <dt>Standard Shipping</dt>
         <dd class="tabular-nums">
-          {{ order().shippingAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+          {{ order().shippingAmount | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }}
         </dd>
       </div>
       <div class="auth-summary__row">
-        <dt>Tax</dt>
+        <dt>{{ (order().currency || 'INR') === 'INR' ? 'Included GST' : 'Tax' }}</dt>
         <dd class="tabular-nums">
-          {{ order().taxAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+          {{ order().taxAmount | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }}
         </dd>
       </div>
       <div class="auth-summary__row auth-summary__row--grand">
-        <dt>Payable Total (USD)</dt>
+        <dt>Payable Total ({{ (order().currency || 'INR') }})</dt>
         <dd class="tabular-nums">
-          {{ order().finalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+          {{ order().finalAmount | currency: (order().currency || 'INR') : 'symbol' : '1.2-2' }}
         </dd>
       </div>
     </dl>

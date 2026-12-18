@@ -22,9 +22,9 @@ const INITIAL_CART: CartDto = {
       productId: 1,
       productName: 'Wireless Bluetooth Headphones',
       productSku: 'ELEC-001',
-      unitPrice: 134.99,
+      unitPrice: 6291,
       quantity: 1,
-      subtotal: 134.99,
+      subtotal: 6291,
       imageUrl: null,
     },
     {
@@ -32,13 +32,13 @@ const INITIAL_CART: CartDto = {
       productId: 3,
       productName: 'USB-C Hub Adapter',
       productSku: 'ELEC-003',
-      unitPrice: 47.49,
+      unitPrice: 1791,
       quantity: 2,
-      subtotal: 94.98,
+      subtotal: 3582,
       imageUrl: null,
     },
   ],
-  subtotal: 229.97,
+  subtotal: 9873,
   totalItems: 3,
 };
 
@@ -48,7 +48,7 @@ describe('CartPage', () => {
     TestBed.inject(OverlayContainer).ngOnDestroy();
   });
 
-  function setup(options?: { failInitial?: boolean }) {
+  function setup(options?: { failInitial?: boolean; currencyOverride?: 'USD' }) {
     const isAuthSig = signal(true);
     const epochSig = signal(1);
     const userSig = signal<AuthUser | null>({
@@ -76,7 +76,17 @@ describe('CartPage', () => {
             }),
         );
       }
-      return of({ success: true, message: 'OK', data: INITIAL_CART, timestamp: '' });
+      const payload =
+        options?.currencyOverride === 'USD'
+          ? {
+              ...INITIAL_CART,
+              currency: 'USD',
+              items: [{ ...INITIAL_CART.items[0], unitPrice: 134.99, subtotal: 134.99 }],
+              subtotal: 134.99,
+              totalItems: 1,
+            }
+          : INITIAL_CART;
+      return of({ success: true, message: 'OK', data: payload, timestamp: '' });
     });
 
     const putSpy = vi.fn().mockReturnValue(
@@ -86,10 +96,10 @@ describe('CartPage', () => {
         data: {
           ...INITIAL_CART,
           items: [
-            { ...INITIAL_CART.items[0], quantity: 2, subtotal: 269.98 },
+            { ...INITIAL_CART.items[0], quantity: 2, subtotal: 12582 },
             INITIAL_CART.items[1],
           ],
-          subtotal: 364.96,
+          subtotal: 16164,
           totalItems: 4,
         },
         timestamp: '',
@@ -106,7 +116,7 @@ describe('CartPage', () => {
         data: {
           ...INITIAL_CART,
           items: [INITIAL_CART.items[1]],
-          subtotal: 94.98,
+          subtotal: 3582,
           totalItems: 2,
         },
         timestamp: '',
@@ -158,7 +168,7 @@ describe('CartPage', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('h1')?.textContent?.trim()).toBe('Shopping Bag');
     expect(el.textContent).toContain('Wireless Bluetooth Headphones');
-    expect(el.textContent).toContain('$229.97');
+    expect(el.textContent).toContain('₹9,873.00');
     expect(el.textContent).toContain('Complimentary standard shipping unlocked');
 
     const checkoutBtn = Array.from(el.querySelectorAll('app-cart-summary button')).find((b) =>
@@ -178,7 +188,7 @@ describe('CartPage', () => {
 
     expect(checkAvailability).toHaveBeenCalledWith(1, 2);
     expect(putSpy).toHaveBeenCalledWith('/cart/items/1', { quantity: 2 });
-    expect(el.textContent).toContain('$364.96');
+    expect(el.textContent).toContain('₹16,164.00');
   });
 
   it('supports canceling Clear Shopping Bag confirmation without calling DELETE /cart, then confirming clear', async () => {
@@ -243,5 +253,18 @@ describe('CartPage', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('Shopping bag temporarily unavailable');
     expect(el.textContent).not.toContain('Your shopping bag is empty');
+  });
+
+  it('displays legacy USD cart items in USD and blocks INR checkout until bag is cleared', async () => {
+    const { fixture } = setup({ currencyOverride: 'USD' });
+    await fixture.whenStable();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Legacy USD shopping bag detected');
+    expect(el.textContent).toContain('$134.99');
+    const proceedBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Proceed to Checkout'),
+    ) as HTMLButtonElement;
+    expect(proceedBtn.disabled).toBe(true);
   });
 });

@@ -49,10 +49,10 @@
     </section>
 
     <section class="catalog-filters__group" aria-label="Price range filter">
-      <p class="catalog-filters__group-label">Price Range ($)</p>
+      <p class="catalog-filters__group-label">Price Range (₹)</p>
       <div class="catalog-filters__price-row">
         <app-input
-          label="Min ($)"
+          label="Min (₹)"
           type="number"
           inputMode="decimal"
           placeholder="0"
@@ -60,10 +60,10 @@
           (valueChange)="onMinInput($event)"
         />
         <app-input
-          label="Max ($)"
+          label="Max (₹)"
           type="number"
           inputMode="decimal"
-          placeholder="500"
+          placeholder="25000"
           [value]="draftMaxPrice()"
           (valueChange)="onMaxInput($event)"
         />

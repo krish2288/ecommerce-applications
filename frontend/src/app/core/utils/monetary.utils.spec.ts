@@ -1,4 +1,5 @@
 import {
+  formatCurrencyAmount,
   hasUniqueIdAndReference,
   parseDecimal2ToCents,
   parseExactBackendCents,
@@ -47,5 +48,11 @@ describe('monetary.utils', () => {
         (r) => r.ref,
       ),
     ).toBe(false);
+  });
+
+  it('formats INR with en-IN grouping (lakhs/crores) while preserving explicit historical USD display', () => {
+    expect(formatCurrencyAmount(1499, 'INR')).toBe('₹1,499.00');
+    expect(formatCurrencyAmount(125000, 'INR')).toBe('₹1,25,000.00');
+    expect(formatCurrencyAmount(149.99, 'USD')).toBe('$149.99');
   });
 });

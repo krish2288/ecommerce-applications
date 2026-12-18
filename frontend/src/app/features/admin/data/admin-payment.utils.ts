@@ -1,10 +1,13 @@
 import { Params } from '@angular/router';
 import { PageResponse } from '../../../core/api/page-response.model';
 import {
+  DEFAULT_CURRENCY_CODE_VALUE,
+  formatCurrencyAmount,
   MAX_SAFE_WHOLE_DOLLARS,
   parseDecimal2ToCents,
   parseExactBackendCents,
   safeAddCents,
+  SUPPORTED_LEDGER_CURRENCIES,
 } from '../../../core/utils/monetary.utils';
 export { safeAddCents };
 import {
@@ -209,14 +212,16 @@ export function serializeAdminPaymentQueryParams(query: AdminPaymentQuery): Para
 export { parseExactBackendCents };
 
 /**
- * Parses administrator-entered refund amount strings into exact USD cents without float rounding.
+ * Parses administrator-entered refund amount strings into exact integer minor units without float rounding.
  */
 export function parseExactRefundAmountInputCents(
   raw: string,
+  currency: string = DEFAULT_CURRENCY_CODE_VALUE,
 ): { readonly ok: true; readonly cents: number; readonly amount: number } | { readonly ok: false; readonly message: string } {
+  const resolvedCurrency = currency.trim().toUpperCase() || DEFAULT_CURRENCY_CODE_VALUE;
   const trimmed = raw.trim();
   if (!trimmed) {
-    return { ok: false, message: 'Enter a refund amount in USD.' };
+    return { ok: false, message: `Enter a refund amount in ${resolvedCurrency}.` };
   }
   if (!STRICT_DECIMAL_2_PATTERN.test(trimmed)) {
     return {
@@ -228,7 +233,7 @@ export function parseExactRefundAmountInputCents(
   if (cents === null || cents > 9_999_999_999) {
     return {
       ok: false,
-      message: 'Refund amount must be between $0.01 and $99,999,999.99.',
+      message: `Refund amount must be between ${formatCurrencyAmount(0.01, resolvedCurrency)} and ${formatCurrencyAmount(99_999_999.99, resolvedCurrency)}.`,
     };
   }
   return {
@@ -259,16 +264,13 @@ export function createRefundIdempotencyKey(paymentId: number): string {
   return `admin-refund-${paymentId}-${Date.now()}-${rand}`;
 }
 
-function formatCentsUsd(cents: number): string {
-  return `$${(cents / 100).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+function formatCentsCurrency(cents: number, currency: string = DEFAULT_CURRENCY_CODE_VALUE): string {
+  return formatCurrencyAmount(cents / 100, currency);
 }
 
 export function isValidAdminTransactionRecord(
   tx: unknown,
-  expectedCurrency = 'USD',
+  expectedCurrency: string = DEFAULT_CURRENCY_CODE_VALUE,
 ): tx is PaymentTransactionDto {
   return isValidTransactionRecord(tx, expectedCurrency, { normalizeEnums: true });
 }
@@ -281,7 +283,7 @@ export function verifyAdminTransactionLedger(
     return { status: 'empty', count: 0, message: null };
   }
   const currency = typeof payment.currency === 'string' ? payment.currency.trim().toUpperCase() : '';
-  if (currency !== 'USD') {
+  if (!SUPPORTED_LEDGER_CURRENCIES.has(currency)) {
     return {
       status: 'invalid',
       count: list.length,
@@ -322,7 +324,7 @@ function isValidAdminRefundRecord(
 }
 
 /**
- * Validates structural shape, identifiers, currency (`USD`), strict 2-decimal precision,
+ * Validates structural shape, identifiers, supported currency (`INR` / legacy `USD`), strict 2-decimal precision,
  * safe integer bounds, and nested transaction entries without hiding contradictory refund
  * totals that detail reconciliation reports explicitly to administrators.
  */
@@ -352,7 +354,7 @@ export function isStructurallyValidAdminPayment(raw: unknown): raw is PaymentDto
   }
 
   const currency = typeof p.currency === 'string' ? p.currency.trim().toUpperCase() : '';
-  if (currency !== 'USD') {
+  if (!SUPPORTED_LEDGER_CURRENCIES.has(currency)) {
     return false;
   }
 
@@ -716,7 +718,7 @@ export function reconcileAdminPaymentRefunds(
       ? null
       : parseExactBackendCents(payment.refundableBalance, { allowZero: true });
 
-  if (currency !== 'USD' || amountCents === null || refundedCents === null) {
+  if (!SUPPORTED_LEDGER_CURRENCIES.has(currency) || amountCents === null || refundedCents === null) {
     return {
       status: 'contradictory',
       refunds: [],
@@ -892,7 +894,7 @@ export function buildAdminPaymentMonetarySummary(
       : parseExactBackendCents(payment.refundableBalance, { allowZero: true });
 
   const numbersConsistent =
-    currency === 'USD' &&
+    SUPPORTED_LEDGER_CURRENCIES.has(currency) &&
     amountCents !== null &&
     refundedCents !== null &&
     balanceCents !== null &&
@@ -905,8 +907,9 @@ export function buildAdminPaymentMonetarySummary(
     (refundSync?.status === 'unavailable' && hasRefundSignal(payment));
 
   const isMonetaryConsistent = numbersConsistent && refundSync?.status !== 'contradictory';
-  const balFormatted = balanceCents !== null ? formatCentsUsd(balanceCents) : 'Unverified';
-  const refFormatted = refundedCents !== null ? formatCentsUsd(refundedCents) : 'Unverified';
+  const balFormatted = balanceCents !== null ? formatCentsCurrency(balanceCents, currency) : 'Unverified';
+  const refFormatted = refundedCents !== null ? formatCentsCurrency(refundedCents, currency) : 'Unverified';
+  const zeroFormatted = formatCentsCurrency(0, currency);
 
   if (isContradictoryOrUnverified) {
     const label =
@@ -1038,11 +1041,11 @@ export function buildAdminPaymentMonetarySummary(
         showNumericRefundableBalance: false,
         isSettledPayment: true,
         isMonetaryConsistent,
-        listBalanceLabel: `Refunded: ${refFormatted} ($0.00 bal.)`,
+        listBalanceLabel: `Refunded: ${refFormatted} (${zeroFormatted} bal.)`,
         mobileBalanceLabel: 'Refunded / Bal.',
-        mobileBalanceValue: `${refFormatted} / $0.00`,
+        mobileBalanceValue: `${refFormatted} / ${zeroFormatted}`,
         detailBalanceLabel: 'Remaining Financial Balance',
-        detailBalanceDisplay: '$0.00 (fully refunded)',
+        detailBalanceDisplay: `${zeroFormatted} (fully refunded)`,
         eligibilityDisclosure: 'Payment is fully refunded with zero remaining balance.',
       };
     case 'REFUND_PENDING':
@@ -1398,8 +1401,10 @@ export function evaluateAdminRefundEligibility(
   }
 
   const currency = typeof payment.currency === 'string' ? payment.currency.trim().toUpperCase() : '';
-  if (currency !== 'USD') {
-    return ineligible(`Unsupported payment currency "${payment.currency}" — only USD refunds are supported.`);
+  if (!SUPPORTED_LEDGER_CURRENCIES.has(currency)) {
+    return ineligible(
+      `Unsupported payment currency "${payment.currency}" — only ${Array.from(SUPPORTED_LEDGER_CURRENCIES).join(' / ')} refunds are supported.`,
+    );
   }
 
   if (!monetaryView.isMonetaryConsistent) {
@@ -1427,7 +1432,9 @@ export function evaluateAdminRefundEligibility(
   if (!REFUNDABLE_PAYMENT_STATUSES.has(payment.status)) {
     switch (payment.status) {
       case 'REFUNDED':
-        return ineligible('Payment has already been fully refunded ($0.00 remaining).');
+        return ineligible(
+          `Payment has already been fully refunded (${formatCurrencyAmount(0, currency)} remaining).`,
+        );
       case 'FAILED':
         return ineligible('Failed payments were never settled and cannot be refunded.');
       case 'INITIATED':

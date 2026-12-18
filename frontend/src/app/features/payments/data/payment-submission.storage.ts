@@ -237,7 +237,7 @@ export class PaymentSubmissionStorage {
     const req = v.request;
     if (
       req.orderId !== expectedOrderId ||
-      req.currency !== 'USD' ||
+      req.currency !== 'INR' ||
       req.paymentMethod !== v.method ||
       typeof req.amount !== 'number' ||
       !Number.isFinite(req.amount) ||

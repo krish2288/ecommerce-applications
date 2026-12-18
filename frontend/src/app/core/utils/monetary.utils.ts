@@ -1,9 +1,44 @@
+import { registerLocaleData } from '@angular/common';
+import localeIn from '@angular/common/locales/en-IN';
+
+export const DEFAULT_LOCALE = 'en-IN';
+export const DEFAULT_CURRENCY_CODE_VALUE = 'INR';
+export const SUPPORTED_LEDGER_CURRENCIES: ReadonlySet<string> = new Set(['INR', 'USD']);
+
+registerLocaleData(localeIn, DEFAULT_LOCALE);
+
 const STRICT_DECIMAL_2_PATTERN = /^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/;
 export const MAX_SAFE_WHOLE_DOLLARS = 90_071_992_547_409;
 
+export function normalizeSupportedCurrency(
+  raw: unknown,
+  fallback: string = DEFAULT_CURRENCY_CODE_VALUE,
+): string {
+  if (typeof raw !== 'string') {
+    return fallback;
+  }
+  const normalized = raw.trim().toUpperCase();
+  return normalized || fallback;
+}
+
+export function formatCurrencyAmount(
+  amount: number,
+  currency: string = DEFAULT_CURRENCY_CODE_VALUE,
+  minimumFractionDigits = 2,
+  maximumFractionDigits = 2,
+): string {
+  const resolvedCurrency = normalizeSupportedCurrency(currency);
+  return new Intl.NumberFormat(DEFAULT_LOCALE, {
+    style: 'currency',
+    currency: resolvedCurrency,
+    minimumFractionDigits,
+    maximumFractionDigits,
+  }).format(amount);
+}
+
 /**
- * Parses a decimal string with at most two fractional digits into integer USD cents
- * without floating-point drift or implicit rounding.
+ * Parses a decimal string with at most two fractional digits into integer minor units
+ * (paise/cents) without floating-point drift or implicit rounding.
  */
 export function parseDecimal2ToCents(
   repr: string,
@@ -29,8 +64,8 @@ export function parseDecimal2ToCents(
 }
 
 /**
- * Parses an authoritative backend monetary number into exact integer USD cents without
- * silent rounding. Rejects non-finite, negative, non-numeric, scientific-notation,
+ * Parses an authoritative backend monetary number into exact integer minor units (paise/cents)
+ * without silent rounding. Rejects non-finite, negative, non-numeric, scientific-notation,
  * over-precision (>2 decimal places), and unsafe integer values.
  */
 export function parseExactBackendCents(

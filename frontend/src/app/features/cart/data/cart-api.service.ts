@@ -45,9 +45,15 @@ export function normalizeCartDto(raw: CartDto | null | undefined): CartDto | nul
     ? Number(raw.subtotal)
     : items.reduce((sum, item) => sum + item.subtotal, 0);
 
+  const normalizedCurrency =
+    typeof raw.currency === 'string' && raw.currency.trim().length > 0
+      ? raw.currency.trim().toUpperCase()
+      : 'INR';
+
   return {
     id: raw.id === null || raw.id === undefined ? null : Number(raw.id),
     customerId: Number(raw.customerId),
+    currency: normalizedCurrency,
     items,
     subtotal,
     totalItems,

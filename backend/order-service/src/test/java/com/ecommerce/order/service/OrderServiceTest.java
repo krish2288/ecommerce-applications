@@ -147,7 +147,7 @@ class OrderServiceTest {
 
     @Test
     void createOrder_consolidatesDuplicateProductsAndAppliesServerTotalsWithFreeShipping() {
-        CatalogProductResponse p1 = activeProduct(1L, "SKU-1", "Laptop Stand", "60.00");
+        CatalogProductResponse p1 = activeProduct(1L, "SKU-1", "Laptop Stand", "1200.00");
         when(catalogClient.getProductById(1L)).thenReturn(p1);
         when(inventoryClient.checkAvailability(1L, 2)).thenReturn(true);
 
@@ -164,13 +164,14 @@ class OrderServiceTest {
 
         OrderDTO created = orderService.createOrder(10L, req, "idem-1");
 
-        // 2 * 60.00 = 120.00 (>= 100 threshold -> free shipping), 18% tax = 21.60, final = 141.60
+        // 2 * 1200.00 = 2400.00 (>= 1999 threshold -> free shipping), tax-inclusive 18% GST = 2400 * 18 / 118 = 366.10, final = 2400.00
         assertThat(created.getItems()).hasSize(1);
         assertThat(created.getItems().get(0).getQuantity()).isEqualTo(2);
-        assertThat(created.getTotalAmount()).isEqualByComparingTo("120.00");
-        assertThat(created.getTaxAmount()).isEqualByComparingTo("21.60");
+        assertThat(created.getTotalAmount()).isEqualByComparingTo("2400.00");
+        assertThat(created.getTaxAmount()).isEqualByComparingTo("366.10");
         assertThat(created.getShippingAmount()).isEqualByComparingTo("0.00");
-        assertThat(created.getFinalAmount()).isEqualByComparingTo("141.60");
+        assertThat(created.getFinalAmount()).isEqualByComparingTo("2400.00");
+        assertThat(created.getCurrency()).isEqualTo("INR");
         assertThat(created.getOrderStatus()).isEqualTo(Order.OrderStatus.PENDING);
         assertThat(created.getInventoryStatus()).isEqualTo(Order.InventoryStatus.PENDING);
 
@@ -198,12 +199,56 @@ class OrderServiceTest {
 
         OrderDTO created = orderService.createOrder(10L, req, null);
 
-        // Authoritative catalog price (20.00 * 2 = 40.00), tax = 7.20, shipping = 9.99, final = 57.19
+        // Authoritative catalog price (20.00 * 2 = 40.00) + INR shipping 99.00 = 139.00; included 18% GST = (40 + 99) * 18 / 118 = 21.20
         assertThat(created.getTotalAmount()).isEqualByComparingTo("40.00");
-        assertThat(created.getTaxAmount()).isEqualByComparingTo("7.20");
-        assertThat(created.getShippingAmount()).isEqualByComparingTo("9.99");
-        assertThat(created.getFinalAmount()).isEqualByComparingTo("57.19");
+        assertThat(created.getTaxAmount()).isEqualByComparingTo("21.20");
+        assertThat(created.getShippingAmount()).isEqualByComparingTo("99.00");
+        assertThat(created.getFinalAmount()).isEqualByComparingTo("139.00");
+        assertThat(created.getCurrency()).isEqualTo("INR");
         assertThat(cart.getItems()).isEmpty();
+    }
+
+    @Test
+    void createOrder_freeShippingAtInrThresholdAndRejectsMixedCurrencyCart() {
+        OrderDTO.OrderItemRequest freeShipLine = new OrderDTO.OrderItemRequest();
+        freeShipLine.setProductId(5L);
+        freeShipLine.setQuantity(1);
+        OrderDTO.CreateOrderRequest directReq = new OrderDTO.CreateOrderRequest();
+        directReq.setShippingAddress("MG Road, Bengaluru");
+        directReq.setItems(List.of(freeShipLine));
+
+        CatalogProductResponse freeShipProd = activeProduct(5L, "HK-001", "Cookware Set", "1999.00");
+        when(catalogClient.getProductById(5L)).thenReturn(freeShipProd);
+        when(inventoryClient.checkAvailability(5L, 1)).thenReturn(true);
+
+        OrderDTO freeOrder = orderService.createOrder(10L, directReq, null);
+        assertThat(freeOrder.getShippingAmount()).isEqualByComparingTo("0.00");
+        assertThat(freeOrder.getCurrency()).isEqualTo("INR");
+
+        Cart legacyCart = new Cart();
+        legacyCart.setCustomerId(10L);
+        legacyCart.setCurrency("USD");
+        CartItem usdItem = new CartItem();
+        usdItem.setProductId(2L);
+        usdItem.setUnitPrice(new BigDecimal("20.00"));
+        usdItem.setQuantity(1);
+        legacyCart.addItem(usdItem);
+        when(cartRepository.findByCustomerId(10L)).thenReturn(Optional.of(legacyCart));
+
+        OrderDTO.CreateOrderRequest cartReq = new OrderDTO.CreateOrderRequest();
+        cartReq.setShippingAddress("MG Road, Bengaluru");
+        assertThatThrownBy(() -> orderService.createOrder(10L, cartReq, null))
+                .isInstanceOf(OrderStateException.class)
+                .extracting(ex -> ((OrderStateException) ex).getErrorCode())
+                .isEqualTo("CURRENCY_MISMATCH");
+
+        Order inrOrder = sampleOrder(55L, 10L, Order.OrderStatus.PENDING, Order.InventoryStatus.RESERVED);
+        inrOrder.setCurrency("INR");
+        when(orderRepository.findByIdForUpdate(55L)).thenReturn(Optional.of(inrOrder));
+        assertThatThrownBy(() -> orderService.acquirePaymentClaim(55L, 10L, "TXN-USD", new BigDecimal("118.00"), "USD"))
+                .isInstanceOf(OrderStateException.class)
+                .extracting(ex -> ((OrderStateException) ex).getErrorCode())
+                .isEqualTo("CURRENCY_MISMATCH");
     }
 
     @Test
@@ -320,6 +365,127 @@ class OrderServiceTest {
         assertThatThrownBy(() -> orderService.createOrder(10L, req, "retry-key"))
                 .isInstanceOf(ServiceUnavailableException.class);
         assertThat(orderStub.getFailureReason()).contains("Event broker unavailable");
+    }
+
+    @Test
+    void createOrder_appliesProductSpecificGstSlabsCompositeShippingAndNoDoubleGst() {
+        // 1. Printed Book (0% GST + composite 0% shipping) -> total 711 + 99 = 810, included GST = 0.00
+        CatalogProductResponse book = activeProduct(16L, "BK-001", "Readable Code Workbook", "711.00");
+        book.setCategoryId(4L);
+        book.setCategoryName("Books");
+        when(catalogClient.getProductById(16L)).thenReturn(book);
+        when(inventoryClient.checkAvailability(16L, 1)).thenReturn(true);
+
+        OrderDTO.OrderItemRequest bookLine = new OrderDTO.OrderItemRequest();
+        bookLine.setProductId(16L);
+        bookLine.setQuantity(1);
+        OrderDTO.CreateOrderRequest bookReq = new OrderDTO.CreateOrderRequest();
+        bookReq.setShippingAddress("Indiranagar, Bengaluru");
+        bookReq.setItems(List.of(bookLine));
+        OrderDTO bookOrder = orderService.createOrder(10L, bookReq, null);
+        assertThat(bookOrder.getTaxAmount()).isEqualByComparingTo("0.00");
+        assertThat(bookOrder.getShippingAmount()).isEqualByComparingTo("99.00");
+        assertThat(bookOrder.getFinalAmount()).isEqualByComparingTo("810.00");
+
+        // 2. Stainless steel cookware (HK-001, 5% GST) -> 4792 * 5 / 105 = 228.19, final = 4792.00
+        CatalogProductResponse cookware = activeProduct(11L, "HK-001", "Cookware Set", "4792.00");
+        cookware.setCategoryId(3L);
+        when(catalogClient.getProductById(11L)).thenReturn(cookware);
+        when(inventoryClient.checkAvailability(11L, 1)).thenReturn(true);
+        OrderDTO.OrderItemRequest hkLine = new OrderDTO.OrderItemRequest();
+        hkLine.setProductId(11L);
+        hkLine.setQuantity(1);
+        OrderDTO.CreateOrderRequest hkReq = new OrderDTO.CreateOrderRequest();
+        hkReq.setShippingAddress("Indiranagar, Bengaluru");
+        hkReq.setItems(List.of(hkLine));
+        OrderDTO hkOrder = orderService.createOrder(10L, hkReq, null);
+        assertThat(hkOrder.getTaxAmount()).isEqualByComparingTo("228.19");
+        assertThat(hkOrder.getShippingAmount()).isEqualByComparingTo("0.00");
+        assertThat(hkOrder.getFinalAmount()).isEqualByComparingTo("4792.00");
+
+        // 3. Mixed 0% book (711.00) + 18% exercise mat (SPT-001, 999.00) + 99.00 shipping
+        // Shipping proportionally allocated: 41.16 to 0% book (0 tax), 57.84 to 18% mat -> (999 + 57.84) * 18 / 118 = 161.21
+        CatalogProductResponse mat = activeProduct(21L, "SPT-001", "Yoga Mat Premium", "999.00");
+        mat.setCategoryId(5L);
+        when(catalogClient.getProductById(21L)).thenReturn(mat);
+        when(inventoryClient.checkAvailability(21L, 1)).thenReturn(true);
+        OrderDTO.OrderItemRequest matLine = new OrderDTO.OrderItemRequest();
+        matLine.setProductId(21L);
+        matLine.setQuantity(1);
+        OrderDTO.CreateOrderRequest mixedReq = new OrderDTO.CreateOrderRequest();
+        mixedReq.setShippingAddress("Indiranagar, Bengaluru");
+        mixedReq.setItems(List.of(bookLine, matLine));
+        OrderDTO mixedOrder = orderService.createOrder(10L, mixedReq, null);
+        assertThat(mixedOrder.getTotalAmount()).isEqualByComparingTo("1710.00");
+        assertThat(mixedOrder.getShippingAmount()).isEqualByComparingTo("99.00");
+        assertThat(mixedOrder.getTaxAmount()).isEqualByComparingTo("161.21");
+        assertThat(mixedOrder.getFinalAmount()).isEqualByComparingTo("1809.00");
+
+        // 4. Direct classification threshold check across apparel, toys, and custom categories
+        assertThat(OrderService.resolveItemGstRatePercent("CLO-002", 2L, "Clothing", new BigDecimal("2511.00"))).isEqualTo(5);
+        assertThat(OrderService.resolveItemGstRatePercent("CLO-005", 2L, "Clothing", new BigDecimal("3992.00"))).isEqualTo(18);
+        assertThat(OrderService.resolveItemGstRatePercent("TOY-001", 7L, "Toys", new BigDecimal("1161.00"))).isEqualTo(5);
+        assertThat(OrderService.resolveItemGstRatePercent("TOY-002", 7L, "Toys", new BigDecimal("1521.00"))).isEqualTo(18);
+        assertThat(OrderService.resolveItemGstRatePercent("CUSTOM-1", 4L, "Books", new BigDecimal("500.00"))).isEqualTo(0);
+        assertThat(OrderService.resolveItemGstRatePercent("CUSTOM-2", 2L, "Clothing", new BigDecimal("2625.00"))).isEqualTo(5);
+        assertThat(OrderService.resolveItemGstRatePercent("CUSTOM-3", 2L, "Clothing", new BigDecimal("2625.01"))).isEqualTo(18);
+    }
+
+    @Test
+    void updateCartItem_rejectsLegacyUsdCartAndPreservesUsdIdempotentOrderRecovery() {
+        Cart usdCart = new Cart();
+        usdCart.setCustomerId(10L);
+        usdCart.setCurrency("USD");
+        CartItem usdLine = new CartItem();
+        usdLine.setProductId(1L);
+        usdLine.setUnitPrice(new BigDecimal("134.99"));
+        usdLine.setQuantity(1);
+        usdCart.addItem(usdLine);
+        when(cartRepository.findByCustomerId(10L)).thenReturn(Optional.of(usdCart));
+        when(catalogClient.getProductById(1L)).thenReturn(activeProduct(1L, "ELEC-001", "Headphones", "6291.00"));
+        when(inventoryClient.checkAvailability(1L, 2)).thenReturn(true);
+
+        assertThatThrownBy(() -> orderService.updateCartItem(10L, 1L, 2))
+                .isInstanceOf(OrderStateException.class)
+                .extracting(ex -> ((OrderStateException) ex).getErrorCode())
+                .isEqualTo("CURRENCY_MISMATCH");
+
+        // Pre-V7 USD order with failed Kafka dispatch marker recovers cleanly on exact idempotent retry
+        Order legacyOrder = sampleOrder(88L, 10L, Order.OrderStatus.PENDING, Order.InventoryStatus.PENDING);
+        legacyOrder.setCurrency("USD");
+        legacyOrder.setFailureReason("Event broker unavailable");
+        when(orderRepository.findByCustomerIdAndIdempotencyKey(10L, "legacy-ord-key"))
+                .thenReturn(Optional.of(legacyOrder));
+        when(orderRepository.findByIdForUpdate(88L)).thenReturn(Optional.of(legacyOrder));
+
+        OrderDTO.OrderItemRequest itemReq = new OrderDTO.OrderItemRequest();
+        itemReq.setProductId(1L);
+        itemReq.setQuantity(2);
+        OrderDTO.CreateOrderRequest req = new OrderDTO.CreateOrderRequest();
+        req.setShippingAddress("221B Baker Street");
+        req.setItems(List.of(itemReq));
+
+        OrderDTO recovered = orderService.createOrder(10L, req, "legacy-ord-key");
+        assertThat(recovered.getCurrency()).isEqualTo("USD");
+        assertThat(recovered.getFinalAmount()).isEqualByComparingTo("118.00");
+        assertThat(recovered.getFailureReason()).isNull();
+
+        // Cart-based legacy USD idempotent replay also succeeds when matching non-empty USD cart remains
+        CartItem usdCartReplayItem = new CartItem();
+        usdCartReplayItem.setProductId(1L);
+        usdCartReplayItem.setUnitPrice(new BigDecimal("50.00"));
+        usdCartReplayItem.setQuantity(2);
+        Cart replayUsdCart = new Cart();
+        replayUsdCart.setCustomerId(10L);
+        replayUsdCart.setCurrency("USD");
+        replayUsdCart.addItem(usdCartReplayItem);
+        when(cartRepository.findByCustomerId(10L)).thenReturn(Optional.of(replayUsdCart));
+
+        OrderDTO.CreateOrderRequest cartReplayReq = new OrderDTO.CreateOrderRequest();
+        cartReplayReq.setShippingAddress("221B Baker Street");
+        OrderDTO cartRecovered = orderService.createOrder(10L, cartReplayReq, "legacy-ord-key");
+        assertThat(cartRecovered.getCurrency()).isEqualTo("USD");
+        assertThat(cartRecovered.getFinalAmount()).isEqualByComparingTo("118.00");
     }
 
     @Test

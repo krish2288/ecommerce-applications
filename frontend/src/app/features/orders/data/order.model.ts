@@ -98,6 +98,7 @@ export interface OrderDto {
   readonly taxAmount: number;
   readonly shippingAmount: number;
   readonly finalAmount: number;
+  readonly currency?: string | null;
   readonly orderStatus: OrderStatus;
   readonly paymentStatus: OrderPaymentStatus;
   readonly paymentClaimStatus?: OrderPaymentClaimStatus | null;
