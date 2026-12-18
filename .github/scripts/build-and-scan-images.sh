@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds and Trivy-scans all 10 required BREVIK production images (8 app + 2 core
-# infra: mysql, kafka) plus optional advisory scan for the TLS overlay (caddy),
-# WITHOUT stopping on the first failure. Generates summary.json + summary.md and
-# fails closed at the end if any required image failed to build, failed to scan,
-# produced invalid output, or has fixed CRITICAL/HIGH vulnerabilities.
+# Builds and Trivy-scans all 11 required BREVIK production images (8 app + 3 infra:
+# mysql, kafka, and optional HTTPS overlay caddy) WITHOUT stopping on the first
+# failure. Generates summary.json + summary.md and fails closed at the end if any
+# required image failed to build, failed to scan, produced invalid output, or has
+# fixed CRITICAL/HIGH vulnerabilities.
 
 IMAGE_PREFIX="${IMAGE_PREFIX:?IMAGE_PREFIX must be set}"
 IMAGE_TAG="${IMAGE_TAG:?IMAGE_TAG must be set}"
 TRIVY_CACHE_DIR="${TRIVY_CACHE_DIR:?TRIVY_CACHE_DIR must be set}"
 REPORT_DIR="${REPORT_DIR:-reports/image-security}"
-SCAN_INFRA="${SCAN_INFRA:-0}"
 
 export DOCKER_BUILDKIT=1
 
@@ -22,7 +21,7 @@ RESULTS_NDJSON="${REPORT_DIR}/results.ndjson"
 
 # Pull each upstream base image once before the loop to pick up fresh patches
 # without repeating registry requests or hitting Docker Hub rate limits.
-for base_img in eclipse-temurin:17-jdk-noble eclipse-temurin:17-jre-noble node:24-alpine nginx/nginx-unprivileged:1.30-alpine golang:1.27-alpine mysql:8.4 apache/kafka:4.3.2; do
+for base_img in eclipse-temurin:17-jdk-noble eclipse-temurin:17-jre-noble node:24-alpine nginx/nginx-unprivileged:1.30-alpine golang:1.27-alpine mysql:8.4 apache/kafka:4.3.2 caddy:2.11.9-alpine; do
   echo "=== Pulling base image ${base_img} ==="
   docker pull "${base_img}" >/dev/null || echo "WARN: failed to refresh base image ${base_img}; falling back to local/build pull" >&2
 done
@@ -194,29 +193,9 @@ build_and_scan_infra() {
 
 build_and_scan_infra "mysql" "infrastructure/docker/mysql"
 build_and_scan_infra "kafka" "infrastructure/docker/kafka"
+build_and_scan_infra "caddy" "infrastructure/docker/caddy"
 
-if [ "${SCAN_INFRA}" = "1" ]; then
-  # Caddy is only used in the optional docker-compose.tls.yml overlay (outside core 10-container topology).
-  INFRA_IMAGES=(
-    "infra-caddy:caddy:2.11.9-alpine"
-  )
-  for entry in "${INFRA_IMAGES[@]}"; do
-    name="${entry%%:*}"
-    img="${entry#*:}"
-    echo "=== Pulling & advisory-scanning optional ${img} ==="
-    set +e
-    docker pull "${img}" >/dev/null
-    pull_rc=$?
-    set -e
-    if [ "${pull_rc}" -ne 0 ]; then
-      record_result "${name}" "infra-advisory" "${img}" "PULL_FAILED" "UNAVAILABLE" "" "docker pull exit=${pull_rc}"
-    else
-      scan_one_image "${name}" "infra-advisory" "${img}"
-    fi
-  done
-fi
-
-# Consolidate JSON + Markdown report and enforce fail-closed gate on all 10 required images (8 app + 2 core infra).
+# Consolidate JSON + Markdown report and enforce fail-closed gate on all 11 required images (8 app + 3 infra incl. HTTPS Caddy).
 python3 - "${RESULTS_NDJSON}" "${REPORT_DIR}/summary.json" "${REPORT_DIR}/summary.md" <<'PY'
 import json, sys
 
@@ -239,6 +218,7 @@ expected_required = {
     "frontend",
     "mysql",
     "kafka",
+    "caddy",
 }
 app_rows = [r for r in rows if r["kind"] == "app"]
 infra_req_rows = [r for r in rows if r["kind"] == "infra-required"]

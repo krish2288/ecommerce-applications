@@ -88,18 +88,19 @@ jobs:
           key: trivy-db-linux-${{ steps.week.outputs.key }}
           restore-keys: trivy-db-linux-
 
-      - name: Refresh Trivy vulnerability DB and build/scan 8 app + 2 required infra + 1 optional Caddy image
+      - name: Refresh Trivy vulnerability DB and build/scan all 11 required images (8 app + mysql + kafka + HTTPS caddy)
         env:
           IMAGE_PREFIX: local
           IMAGE_TAG: val-${{ github.run_id }}
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
           REPORT_DIR: reports/prod-stack/image-security
-          SCAN_INFRA: '1'
         run: |
           mkdir -p "${TRIVY_CACHE_DIR}" "${REPORT_DIR}"
           trivy image --download-db-only --cache-dir "${TRIVY_CACHE_DIR}"
           chmod +x .github/scripts/build-and-scan-images.sh
           bash .github/scripts/build-and-scan-images.sh
+          docker run --rm --entrypoint caddy "local/brevik-caddy:val-${GITHUB_RUN_ID}" version | tee reports/prod-stack/caddy-version.txt
+          docker run --rm --entrypoint caddy "local/brevik-caddy:val-${GITHUB_RUN_ID}" reverse-proxy --help >/dev/null
 
       - name: Start isolated 10-container production Compose stack
         run: |

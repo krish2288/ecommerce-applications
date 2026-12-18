@@ -58,7 +58,7 @@ jobs:
           fi
           PREFIX="$(echo "${IMAGE_PREFIX}" | tr '[:upper:]' '[:lower:]')"
           echo "${GHCR_TOKEN}" | docker login "${REGISTRY}" -u "${GITHUB_ACTOR}" --password-stdin >/dev/null
-          for svc in user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend mysql kafka; do
+          for svc in user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend mysql kafka caddy; do
             img="${PREFIX}/brevik-${svc}:${TAG}"
             set +e
             inspect_out="$(docker manifest inspect "${img}" 2>&1)"
@@ -114,7 +114,7 @@ jobs:
           key: trivy-db-linux-${{ steps.week.outputs.key }}
           restore-keys: trivy-db-linux-
 
-      - name: Refresh Trivy DB, build and scan all 10 production images (fail-closed)
+      - name: Refresh Trivy DB, build and scan all 11 production images (fail-closed)
         env:
           IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
@@ -142,7 +142,7 @@ jobs:
         run: |
           echo "${GHCR_TOKEN}" | docker login "${REGISTRY}" -u "${GITHUB_ACTOR}" --password-stdin
           TAG="${{ steps.meta.outputs.image_tag }}"
-          for svc in user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend mysql kafka; do
+          for svc in user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend mysql kafka caddy; do
             docker push "${LOWER_PREFIX}/brevik-${svc}:${TAG}"
           done
 
@@ -203,14 +203,16 @@ jobs:
           rollout_cmds = "\n".join([
               "set -eu",
               "cd /opt/brevik/infrastructure/docker",
+              "COMPOSE_ARGS='-f docker-compose.prod.yml --env-file .env.prod'",
+              "if grep -qE '^BREVIK_DOMAIN=.+' .env.prod; then COMPOSE_ARGS=\"${COMPOSE_ARGS} -f docker-compose.tls.yml\"; fi",
               "PREV_TAG=$(grep -E '^IMAGE_TAG=' .env.prod | head -n1 | cut -d= -f2- || true)",
               "PREV_TAG=${PREV_TAG:-main}",
               f"TARGET_TAG='{tag}'",
               "write_tag() { (umask 077; { grep -v '^IMAGE_TAG=' .env.prod || true; printf 'IMAGE_TAG=%s\\n' \"$1\"; } > .env.prod.tmp && chmod 600 .env.prod.tmp && mv .env.prod.tmp .env.prod); }",
-              "rollback_and_fail() { echo \"Deployment failed; rolling back to ${PREV_TAG}\"; write_tag \"${PREV_TAG}\"; timeout 180 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --wait || true; exit 1; }",
+              "rollback_and_fail() { echo \"Deployment failed; rolling back to ${PREV_TAG}\"; write_tag \"${PREV_TAG}\"; timeout 180 docker compose ${COMPOSE_ARGS} up -d --wait || true; exit 1; }",
               "write_tag \"${TARGET_TAG}\"",
-              "if ! timeout 240 docker compose -f docker-compose.prod.yml --env-file .env.prod pull; then rollback_and_fail; fi",
-              "if ! timeout 240 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --wait; then rollback_and_fail; fi",
+              "if ! timeout 240 docker compose ${COMPOSE_ARGS} pull; then rollback_and_fail; fi",
+              "if ! timeout 240 docker compose ${COMPOSE_ARGS} up -d --wait; then rollback_and_fail; fi",
               f"if ! timeout 60 env BASE_URL='{smoke_url}' ../ops/smoke-check.sh; then rollback_and_fail; fi",
           ])
           # Single-quote safe heredoc passed to flock -n over sh so SSM cannot overlap rollouts.

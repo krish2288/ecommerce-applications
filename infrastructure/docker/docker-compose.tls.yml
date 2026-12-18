@@ -8,7 +8,10 @@ services:
     ports: !reset []
 
   caddy:
-    image: caddy:2.11.9-alpine
+    image: ${BREVIK_IMAGE_REGISTRY:-ghcr.io/krish2288}/brevik-caddy:${IMAGE_TAG:-main}
+    build:
+      context: ./caddy
+      dockerfile: Dockerfile
     restart: unless-stopped
     ports:
       - "80:80"

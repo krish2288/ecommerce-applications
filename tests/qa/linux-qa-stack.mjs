@@ -1693,7 +1693,7 @@ async function startStack(opts) {
       writeJsonAtomic(pidFile, registry);
 
       lockCtx.assertLockHeld();
-      // 1. Start isolated Docker MySQL 8.0 bound strictly to 127.0.0.1:mysqlPort
+      // 1. Start isolated Docker MySQL 8.4 LTS bound strictly to 127.0.0.1:mysqlPort
       const rawCid = execFileSync(
         'docker',
         [
@@ -1711,7 +1711,7 @@ async function startStack(opts) {
           'MYSQL_ROOT_PASSWORD',
           '-e',
           'MYSQL_ROOT_HOST=%',
-          'mysql:8.0',
+          'mysql:8.4',
           '--innodb-buffer-pool-size=48M',
           '--mysqlx=0',
         ],

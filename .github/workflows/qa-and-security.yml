@@ -37,7 +37,7 @@ jobs:
             frontend/package-lock.json
             tests/e2e/package-lock.json
 
-      - name: Verify MySQL 8.0 CLI tools and Docker engine
+      - name: Verify MySQL 8.4 LTS CLI tools and Docker engine
         run: |
           if ! command -v mysql >/dev/null 2>&1 || ! command -v mysqladmin >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get install -y mysql-client
@@ -45,7 +45,7 @@ jobs:
           command -v mysql
           command -v mysqladmin
           docker --version
-          docker pull mysql:8.0
+          docker pull mysql:8.4
 
       - name: Package backend services and prepare Kafka classpath
         run: |
