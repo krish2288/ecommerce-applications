@@ -18,6 +18,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -38,6 +39,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = {PaymentController.class, InternalPaymentController.class})
+@ActiveProfiles("prod")
 @Import({
         SecurityConfig.class,
         JwtAuthenticationFilter.class,
@@ -47,7 +49,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @TestPropertySource(properties = {
         "jwt.secret=dGhpcy1pcy1hLXRlc3QtMjU2LWJpdC1zZWNyZXQta2V5LWZvci1qd3QtdGVzdGluZy0xMjM0NTY=",
-        "internal.service.secret=test-internal-service-secret-it"
+        "internal.service.secret=test-internal-service-secret-for-mvc-checks"
 })
 class PaymentSecurityIntegrationTest {
 
@@ -205,7 +207,7 @@ class PaymentSecurityIntegrationTest {
         when(paymentService.getInternalPaymentSummaryByOrderId(100L)).thenReturn(internalDto);
 
         mockMvc.perform(get("/api/internal/payments/order/100")
-                        .header("X-Internal-Service-Token", "test-internal-service-secret-it"))
+                        .header("X-Internal-Service-Token", "test-internal-service-secret-for-mvc-checks"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("REFUNDED"));
 
@@ -248,6 +250,27 @@ class PaymentSecurityIntegrationTest {
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.data.orderId").exists())
                 .andExpect(jsonPath("$.data.paymentMethod").exists());
+    }
+
+    @Test
+    void prodProfile_disabledDocsReturn404_andRuntimeErrorReturns500() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("NOT_FOUND"));
+        mockMvc.perform(get("/swagger-ui.html"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("NOT_FOUND"));
+        mockMvc.perform(get("/swagger-ui/index.html"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("NOT_FOUND"));
+
+        String customerToken = createToken(10L, "cust@example.com", "CUSTOMER", 300_000L);
+        when(paymentService.getPaymentById(eq(50L), any(AuthenticatedUser.class)))
+                .thenThrow(new RuntimeException("Simulated unexpected failure"));
+        mockMvc.perform(get("/api/payments/50")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.errorCode").value("INTERNAL_ERROR"));
     }
 
     private String createToken(Long userId, String email, String role, long ttlMillis) {

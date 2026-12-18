@@ -273,13 +273,17 @@ jobs:
         run: |
           if [ -f "${RUNNER_TEMP}/brevik-val.env" ]; then
             ENV_FILE="${RUNNER_TEMP}/brevik-val.env"
+            RAW_DIR="${RUNNER_TEMP}/raw-failure-logs"
+            rm -rf "${RAW_DIR}" && mkdir -p "${RAW_DIR}"
             COMPOSE=(docker compose -f infrastructure/docker/docker-compose.prod.yml -f "${RUNNER_TEMP}/docker-compose.loopback.yml" --env-file "${ENV_FILE}")
             "${COMPOSE[@]}" ps -a > reports/prod-stack/compose-ps-all.txt 2>&1 || true
-            "${COMPOSE[@]}" logs --no-color --tail 100 > "${RUNNER_TEMP}/raw-failure-logs.txt" 2>&1 || true
-            python3 - "${ENV_FILE}" "${RUNNER_TEMP}/raw-failure-logs.txt" "reports/prod-stack/failure-logs.txt" "reports/prod-stack/container-diagnostics.txt" <<'PY' || true
-          import json, re, subprocess, sys
+            for svc in mysql kafka user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend; do
+              "${COMPOSE[@]}" logs --no-color --tail 400 "${svc}" > "${RAW_DIR}/${svc}.log" 2>&1 || true
+            done
+            python3 - "${ENV_FILE}" "${RAW_DIR}" "reports/prod-stack/failure-logs.txt" "reports/prod-stack/failure-exceptions.txt" "reports/prod-stack/container-diagnostics.txt" <<'PY' || true
+          import json, os, re, subprocess, sys
 
-          env_file, raw_logs, out_logs, out_diag = sys.argv[1:5]
+          env_file, raw_dir, out_logs, out_exc, out_diag = sys.argv[1:6]
           secrets = []
           with open(env_file, encoding="utf-8") as fh:
               for line in fh:
@@ -293,15 +297,54 @@ jobs:
               for s in secrets:
                   text = text.replace(s, "<REDACTED>")
               text = re.sub(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]+", r"\1<REDACTED>", text)
+              text = re.sub(r"(?i)((?:Authorization|X-Internal-Service-Token)\s*[:=]\s*)[^\r\n,;\"']+", r"\1<REDACTED>", text)
               text = re.sub(r"(?i)(password[\"']?\s*[:=]\s*[\"']?)[^\s\"',;]+", r"\1<REDACTED>", text)
               return text
 
-          try:
-              with open(raw_logs, encoding="utf-8", errors="replace") as fh:
-                  with open(out_logs, "w", encoding="utf-8") as out:
-                      out.write(redact(fh.read()))
-          except OSError:
-              pass
+          exc_header = re.compile(r"(?:\bERROR\b|Exception\b|Caused by:|Traceback|FATAL|PANIC|\bFAIL\b)")
+          log_sections = []
+          exc_lines = ["=== Bounded Exception Headers & Root Causes (Redacted) ==="]
+          max_exc_lines = 220
+
+          for fname in sorted(os.listdir(raw_dir)):
+              if not fname.endswith(".log"):
+                  continue
+              svc = fname[:-4]
+              fpath = os.path.join(raw_dir, fname)
+              try:
+                  with open(fpath, encoding="utf-8", errors="replace") as fh:
+                      svc_lines = [redact(ln.rstrip("\r\n")) for ln in fh]
+              except OSError:
+                  continue
+              if not svc_lines:
+                  continue
+              log_sections.append(f"===== {svc} (last {min(len(svc_lines), 120)} of {len(svc_lines)} captured lines) =====")
+              log_sections.extend(svc_lines[-120:])
+
+              if len(exc_lines) >= max_exc_lines:
+                  continue
+              keep = set()
+              for idx, ln in enumerate(svc_lines):
+                  if exc_header.search(ln):
+                      # Preserve 1 context line, the exception header, and up to 5 stack frames.
+                      for j in range(max(0, idx - 1), min(len(svc_lines), idx + 6)):
+                          keep.add(j)
+              if keep:
+                  exc_lines.append(f"--- {svc} ---")
+                  prev = None
+                  for idx in sorted(keep):
+                      if len(exc_lines) >= max_exc_lines:
+                          exc_lines.append("... (truncated at bounded exception limit)")
+                          break
+                      if prev is not None and idx > prev + 1:
+                          exc_lines.append("  ...")
+                      exc_lines.append(svc_lines[idx][:400])
+                      prev = idx
+
+          with open(out_logs, "w", encoding="utf-8") as out:
+              out.write("\n".join(log_sections) + "\n")
+          with open(out_exc, "w", encoding="utf-8") as out:
+              out.write("\n".join(exc_lines) + "\n")
 
           cids = subprocess.run(
               ["docker", "ps", "-aq", "--filter", "label=com.docker.compose.project=brevik-prod"],
@@ -325,7 +368,7 @@ jobs:
           with open(out_diag, "w", encoding="utf-8") as out:
               out.write("\n".join(lines) + "\n")
           PY
-            rm -f "${RUNNER_TEMP}/raw-failure-logs.txt"
+            rm -rf "${RAW_DIR}"
           fi
 
       - name: Publish image security and memory summary to step summary
@@ -340,6 +383,13 @@ jobs:
               echo "## Failure Diagnostics"
               echo '```text'
               cat reports/prod-stack/container-diagnostics.txt
+              echo '```'
+            fi
+            if [ -f reports/prod-stack/failure-exceptions.txt ]; then
+              echo ""
+              echo "## Failure Exceptions (Bounded, Redacted)"
+              echo '```text'
+              cat reports/prod-stack/failure-exceptions.txt
               echo '```'
             fi
             if [ -f reports/prod-stack/docker-stats.txt ]; then

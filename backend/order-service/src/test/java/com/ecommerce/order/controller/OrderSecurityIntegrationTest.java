@@ -20,6 +20,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -40,6 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = {CartController.class, OrderController.class, InternalOrderController.class})
+@ActiveProfiles("prod")
 @Import({
         SecurityConfig.class,
         InternalServiceAuthenticationFilter.class,
@@ -212,6 +214,26 @@ class OrderSecurityIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.paymentClaimStatus").value("ACTIVE"))
                 .andExpect(jsonPath("$.data.paymentClaimAttemptId").value("TXN-ABC123"));
+    }
+
+    @Test
+    void prodProfile_disabledDocsReturn404_andRuntimeErrorReturns500() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("NOT_FOUND"));
+        mockMvc.perform(get("/swagger-ui.html"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("NOT_FOUND"));
+        mockMvc.perform(get("/swagger-ui/index.html"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("NOT_FOUND"));
+
+        String customerToken = createToken(10L, "cust@example.com", "CUSTOMER", 300_000L);
+        when(orderService.getCart(10L)).thenThrow(new RuntimeException("Simulated unexpected failure"));
+        mockMvc.perform(get("/api/cart")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.errorCode").value("INTERNAL_ERROR"));
     }
 
     private String createToken(Long userId, String email, String role, long ttlMillis) {
