@@ -11,7 +11,12 @@ COPY public ./public
 COPY src ./src
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
+FROM nginx/nginx-unprivileged:1.30-alpine AS runtime
+
+# Apply published Alpine OS security updates, then return permanently to unprivileged UID 101.
+USER 0
+RUN apk upgrade --no-cache
+USER 101:101
 
 COPY --chown=101:101 nginx/nginx.conf /etc/nginx/nginx.conf
 COPY --chown=101:101 nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf

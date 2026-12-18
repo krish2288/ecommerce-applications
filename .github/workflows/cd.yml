@@ -103,43 +103,38 @@ jobs:
           version: v0.77.0
           cache: true
 
-      - name: Refresh Trivy vulnerability DB
-        run: |
-          mkdir -p "${RUNNER_TEMP}/trivy-cache"
-          trivy image --download-db-only --cache-dir "${RUNNER_TEMP}/trivy-cache"
+      - name: Determine current ISO week for bounded Trivy DB cache key
+        id: week
+        run: echo "key=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
 
-      - name: Build and Trivy-scan all 8 production images
+      - name: Restore cached Trivy database
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: trivy-db-linux-${{ steps.week.outputs.key }}
+          restore-keys: trivy-db-linux-
+
+      - name: Refresh Trivy DB, build and scan all 8 production images (fail-closed)
+        env:
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+          REPORT_DIR: reports/image-security
         run: |
-          TAG="${{ steps.meta.outputs.image_tag }}"
           PREFIX="$(echo "${IMAGE_PREFIX}" | tr '[:upper:]' '[:lower:]')"
           echo "LOWER_PREFIX=${PREFIX}" >> "${GITHUB_ENV}"
+          mkdir -p "${TRIVY_CACHE_DIR}" "${REPORT_DIR}"
+          trivy image --download-db-only --cache-dir "${TRIVY_CACHE_DIR}"
+          chmod +x .github/scripts/build-and-scan-images.sh
+          IMAGE_PREFIX="${PREFIX}" bash .github/scripts/build-and-scan-images.sh
 
-          services=(
-            "user-service:8081"
-            "catalog-service:8082"
-            "inventory-service:8083"
-            "order-service:8084"
-            "payment-service:8085"
-            "notification-service:8086"
-            "gateway-service:8080"
-          )
-
-          for entry in "${services[@]}"; do
-            svc="${entry%%:*}"
-            port="${entry##*:}"
-            img="${PREFIX}/brevik-${svc}:${TAG}"
-            docker build -f backend/Dockerfile \
-              --build-arg "SERVICE_NAME=${svc}" \
-              --build-arg "SERVICE_PORT=${port}" \
-              -t "${img}" backend
-            trivy image --cache-dir "${RUNNER_TEMP}/trivy-cache" --skip-db-update \
-              --ignore-unfixed --exit-code 1 --severity CRITICAL,HIGH "${img}"
-          done
-
-          fe_img="${PREFIX}/brevik-frontend:${TAG}"
-          docker build -f frontend/Dockerfile -t "${fe_img}" frontend
-          trivy image --cache-dir "${RUNNER_TEMP}/trivy-cache" --skip-db-update \
-            --ignore-unfixed --exit-code 1 --severity CRITICAL,HIGH "${fe_img}"
+      - name: Upload container security scan reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cd-image-security-reports
+          path: reports/image-security/**
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Push verified immutable images to GHCR
         env:
