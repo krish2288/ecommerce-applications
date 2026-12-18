@@ -4,6 +4,12 @@ FROM eclipse-temurin:17-jdk-noble AS builder
 ARG SERVICE_NAME
 WORKDIR /build
 
+# Install unzip so mvnw fetches apache-maven-*-bin.zip matching distributionSha256Sum
+# instead of silently falling back to .tar.gz (which has a different SHA-256 checksum).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends unzip \
+    && rm -rf /var/lib/apt/lists/*
+
 # Copy Maven wrapper and POM hierarchy first so dependencies cache across code edits.
 COPY mvnw pom.xml ./
 COPY .mvn .mvn
