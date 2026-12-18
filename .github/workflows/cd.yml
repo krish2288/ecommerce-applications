@@ -58,7 +58,7 @@ jobs:
           fi
           PREFIX="$(echo "${IMAGE_PREFIX}" | tr '[:upper:]' '[:lower:]')"
           echo "${GHCR_TOKEN}" | docker login "${REGISTRY}" -u "${GITHUB_ACTOR}" --password-stdin >/dev/null
-          for svc in user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend; do
+          for svc in user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend mysql kafka; do
             img="${PREFIX}/brevik-${svc}:${TAG}"
             set +e
             inspect_out="$(docker manifest inspect "${img}" 2>&1)"
@@ -114,7 +114,7 @@ jobs:
           key: trivy-db-linux-${{ steps.week.outputs.key }}
           restore-keys: trivy-db-linux-
 
-      - name: Refresh Trivy DB, build and scan all 8 production images (fail-closed)
+      - name: Refresh Trivy DB, build and scan all 10 production images (fail-closed)
         env:
           IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
@@ -142,7 +142,7 @@ jobs:
         run: |
           echo "${GHCR_TOKEN}" | docker login "${REGISTRY}" -u "${GITHUB_ACTOR}" --password-stdin
           TAG="${{ steps.meta.outputs.image_tag }}"
-          for svc in user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend; do
+          for svc in user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend mysql kafka; do
             docker push "${LOWER_PREFIX}/brevik-${svc}:${TAG}"
           done
 

@@ -88,7 +88,7 @@ jobs:
           key: trivy-db-linux-${{ steps.week.outputs.key }}
           restore-keys: trivy-db-linux-
 
-      - name: Refresh Trivy vulnerability DB and build/scan all 8 app + 3 infra images
+      - name: Refresh Trivy vulnerability DB and build/scan 8 app + 2 required infra + 1 optional Caddy image
         env:
           IMAGE_PREFIX: local
           IMAGE_TAG: val-${{ github.run_id }}
@@ -165,9 +165,9 @@ jobs:
           fi
           echo "PASS: least-privilege MySQL grants verified" | tee -a reports/prod-stack/checks.txt
 
-          # 4. Verify Kafka KRaft broker connectivity & consumer groups
-          "${COMPOSE[@]}" exec -T kafka /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server 127.0.0.1:9092 >/dev/null
-          "${COMPOSE[@]}" exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server 127.0.0.1:9092 --list \
+          # 4. Verify Kafka KRaft broker connectivity & consumer groups (bounded CLI heap + single GC)
+          "${COMPOSE[@]}" exec -T -e KAFKA_HEAP_OPTS='-Xms32m -Xmx64m' -e KAFKA_JVM_PERFORMANCE_OPTS='-XX:+UseSerialGC' kafka /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server 127.0.0.1:9092 >/dev/null
+          "${COMPOSE[@]}" exec -T -e KAFKA_HEAP_OPTS='-Xms32m -Xmx64m' -e KAFKA_JVM_PERFORMANCE_OPTS='-XX:+UseSerialGC' kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server 127.0.0.1:9092 --list \
             | tee reports/prod-stack/kafka-groups.txt
 
           # 5. Run smoke-check.sh + internal defense-in-depth checks (bypass Nginx via gateway-service container)
@@ -250,15 +250,82 @@ jobs:
           test "${RESTORED}" = "brevik-restore-ok"
           echo "PASS: real MySQL atomic backup/tamper-reject/restore integrity verified" | tee -a reports/prod-stack/checks.txt
 
-      - name: Capture failure logs if validation failed
+          # Verify existing-volume restart persistence for both MySQL 8.4 LTS and Kafka 4.3.2 KRaft
+          "${COMPOSE[@]}" up -d --no-deps --force-recreate --wait --wait-timeout 180 mysql kafka
+          PERSISTED="$(MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" "${COMPOSE[@]}" exec -T -e MYSQL_PWD mysql \
+            mysql -u root -N -e "SELECT note FROM ecommerce_catalog.val_probe WHERE id = 42;")"
+          test "${PERSISTED}" = "brevik-restore-ok"
+          "${COMPOSE[@]}" exec -T -e KAFKA_HEAP_OPTS='-Xms32m -Xmx64m' -e KAFKA_JVM_PERFORMANCE_OPTS='-XX:+UseSerialGC' kafka \
+            /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server 127.0.0.1:9092 >/dev/null
+          for svc in mysql kafka; do
+            cid="$("${COMPOSE[@]}" ps -q "${svc}")"
+            restarts="$(docker inspect --format '{{.RestartCount}}' "${cid}")"
+            oom="$(docker inspect --format '{{.State.OOMKilled}}' "${cid}")"
+            if [ "${restarts}" -ne 0 ] || [ "${oom}" != "false" ]; then
+              echo "FAIL: ${svc} unhealthy after existing-volume restart (restarts=${restarts}, oom=${oom})" >&2
+              exit 1
+            fi
+          done
+          echo "PASS: existing-volume restart verified for mysql and kafka (0 restarts, OOMKilled=false)" | tee -a reports/prod-stack/checks.txt
+
+      - name: Capture sanitized failure diagnostics and logs if validation failed
         if: failure()
         run: |
           if [ -f "${RUNNER_TEMP}/brevik-val.env" ]; then
-            docker compose \
-              -f infrastructure/docker/docker-compose.prod.yml \
-              -f "${RUNNER_TEMP}/docker-compose.loopback.yml" \
-              --env-file "${RUNNER_TEMP}/brevik-val.env" \
-              logs --tail 80 > reports/prod-stack/failure-logs.txt 2>&1 || true
+            ENV_FILE="${RUNNER_TEMP}/brevik-val.env"
+            COMPOSE=(docker compose -f infrastructure/docker/docker-compose.prod.yml -f "${RUNNER_TEMP}/docker-compose.loopback.yml" --env-file "${ENV_FILE}")
+            "${COMPOSE[@]}" ps -a > reports/prod-stack/compose-ps-all.txt 2>&1 || true
+            "${COMPOSE[@]}" logs --no-color --tail 100 > "${RUNNER_TEMP}/raw-failure-logs.txt" 2>&1 || true
+            python3 - "${ENV_FILE}" "${RUNNER_TEMP}/raw-failure-logs.txt" "reports/prod-stack/failure-logs.txt" "reports/prod-stack/container-diagnostics.txt" <<'PY' || true
+          import json, re, subprocess, sys
+
+          env_file, raw_logs, out_logs, out_diag = sys.argv[1:5]
+          secrets = []
+          with open(env_file, encoding="utf-8") as fh:
+              for line in fh:
+                  if "=" not in line:
+                      continue
+                  k, v = line.rstrip("\r\n").split("=", 1)
+                  if k in {"MYSQL_ROOT_PASSWORD", "MYSQL_APP_PASSWORD", "JWT_SECRET", "INTERNAL_SERVICE_SECRET"} and len(v) >= 6:
+                      secrets.append(v)
+
+          def redact(text):
+              for s in secrets:
+                  text = text.replace(s, "<REDACTED>")
+              text = re.sub(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]+", r"\1<REDACTED>", text)
+              text = re.sub(r"(?i)(password[\"']?\s*[:=]\s*[\"']?)[^\s\"',;]+", r"\1<REDACTED>", text)
+              return text
+
+          try:
+              with open(raw_logs, encoding="utf-8", errors="replace") as fh:
+                  with open(out_logs, "w", encoding="utf-8") as out:
+                      out.write(redact(fh.read()))
+          except OSError:
+              pass
+
+          cids = subprocess.run(
+              ["docker", "ps", "-aq", "--filter", "label=com.docker.compose.project=brevik-prod"],
+              capture_output=True, text=True, check=False,
+          ).stdout.split()
+          lines = ["=== Container Diagnostics (Exit Codes, Health, OOM) ==="]
+          if cids:
+              raw = subprocess.run(["docker", "inspect", *cids], capture_output=True, text=True, check=False).stdout
+              for c in json.loads(raw or "[]"):
+                  st = c.get("State") or {}
+                  hl = st.get("Health") or {}
+                  name = c.get("Name", "").lstrip("/")
+                  lines.append(
+                      f"{name}: status={st.get('Status')} exitCode={st.get('ExitCode')} "
+                      f"oomKilled={st.get('OOMKilled')} restarts={c.get('RestartCount')} "
+                      f"health={hl.get('Status', 'none')} error={redact(str(st.get('Error') or ''))}"
+                  )
+                  for entry in (hl.get("Log") or [])[-3:]:
+                      out_txt = redact(str(entry.get("Output") or "").strip().replace("\n", " "))[:240]
+                      lines.append(f"  healthLog exit={entry.get('ExitCode')} out={out_txt}")
+          with open(out_diag, "w", encoding="utf-8") as out:
+              out.write("\n".join(lines) + "\n")
+          PY
+            rm -f "${RUNNER_TEMP}/raw-failure-logs.txt"
           fi
 
       - name: Publish image security and memory summary to step summary
@@ -267,6 +334,13 @@ jobs:
           {
             if [ -f reports/prod-stack/image-security/summary.md ]; then
               cat reports/prod-stack/image-security/summary.md
+            fi
+            if [ -f reports/prod-stack/container-diagnostics.txt ]; then
+              echo ""
+              echo "## Failure Diagnostics"
+              echo '```text'
+              cat reports/prod-stack/container-diagnostics.txt
+              echo '```'
             fi
             if [ -f reports/prod-stack/docker-stats.txt ]; then
               echo ""

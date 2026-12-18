@@ -25,7 +25,10 @@ x-servlet-env: &servlet-env
 
 services:
   mysql:
-    image: mysql:8.0
+    image: ${BREVIK_IMAGE_REGISTRY:-ghcr.io/krish2288}/brevik-mysql:${IMAGE_TAG:-main}
+    build:
+      context: ./mysql
+      dockerfile: Dockerfile
     restart: unless-stopped
     command:
       - --character-set-server=utf8mb4
@@ -60,9 +63,13 @@ services:
       - internal
 
   kafka:
-    image: apache/kafka:3.9.1
+    image: ${BREVIK_IMAGE_REGISTRY:-ghcr.io/krish2288}/brevik-kafka:${IMAGE_TAG:-main}
+    build:
+      context: ./kafka
+      dockerfile: Dockerfile
     restart: unless-stopped
     environment:
+      MALLOC_ARENA_MAX: "2"
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
@@ -76,18 +83,20 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_LOG_DIRS: /var/lib/kafka/data
-      KAFKA_HEAP_OPTS: -Xms256m -Xmx384m
+      # Keep broker heap bounded so broker + CLI healthcheck JVM fit inside 512m cgroup.
+      KAFKA_HEAP_OPTS: -Xms192m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=64m -XX:+ExitOnOutOfMemoryError
       CLUSTER_ID: ${KAFKA_CLUSTER_ID:-Mk3OEYBSD34fcwNTJENDM2Qk}
     volumes:
       - kafka_data:/var/lib/kafka/data
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server 127.0.0.1:9092 >/dev/null 2>&1"]
-      interval: 15s
-      timeout: 10s
-      retries: 8
-      start_period: 30s
+      # Split heap vs GC vars so kafka-run-class.sh does not append -XX:+UseG1GC alongside UseSerialGC.
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS='-Xms32m -Xmx64m' KAFKA_JVM_PERFORMANCE_OPTS='-XX:+UseSerialGC' /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server 127.0.0.1:9092 >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 15s
+      retries: 6
+      start_period: 45s
     mem_limit: 512m
     cpus: 0.50
     networks:
