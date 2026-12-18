@@ -13,6 +13,16 @@ x-backend-common: &backend-common
   networks:
     - internal
 
+x-jvm-env: &jvm-env
+  # Cap glibc malloc arenas to limit native RSS fragmentation on multi-vCPU hosts.
+  MALLOC_ARENA_MAX: "2"
+
+x-servlet-env: &servlet-env
+  <<: *jvm-env
+  # Hikari pool max is 5 per service; 32 threads avoids 200-thread default stack bloat.
+  SERVER_TOMCAT_THREADS_MAX: "32"
+  SERVER_TOMCAT_THREADS_MIN_SPARE: "4"
+
 services:
   mysql:
     image: mysql:8.0
@@ -93,6 +103,7 @@ services:
         SERVICE_NAME: user-service
         SERVICE_PORT: 8081
     environment:
+      <<: *servlet-env
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       USER_SERVICE_PORT: 8081
       SERVICE_PORT: 8081
@@ -104,11 +115,11 @@ services:
       MYSQL_JDBC_PARAMS: ${MYSQL_JDBC_PARAMS:-useSSL=true&allowPublicKeyRetrieval=true&serverTimezone=UTC}
       JWT_SECRET: ${JWT_SECRET:?}
       JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-86400000}
-      JAVA_OPTS: -Xms64m -Xmx112m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m
+      JAVA_OPTS: -Xms64m -Xmx112m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=32m -Xss512k -XX:+ExitOnOutOfMemoryError
     depends_on:
       mysql:
         condition: service_healthy
-    mem_limit: 256m
+    mem_limit: 320m
     cpus: 0.35
 
   catalog-service:
@@ -121,6 +132,7 @@ services:
         SERVICE_NAME: catalog-service
         SERVICE_PORT: 8082
     environment:
+      <<: *servlet-env
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       CATALOG_SERVICE_PORT: 8082
       SERVICE_PORT: 8082
@@ -131,11 +143,11 @@ services:
       MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?}
       MYSQL_JDBC_PARAMS: ${MYSQL_JDBC_PARAMS:-useSSL=true&allowPublicKeyRetrieval=true&serverTimezone=UTC}
       JWT_SECRET: ${JWT_SECRET:?}
-      JAVA_OPTS: -Xms64m -Xmx128m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m
+      JAVA_OPTS: -Xms64m -Xmx128m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=32m -Xss512k -XX:+ExitOnOutOfMemoryError
     depends_on:
       mysql:
         condition: service_healthy
-    mem_limit: 272m
+    mem_limit: 352m
     cpus: 0.35
 
   inventory-service:
@@ -148,6 +160,7 @@ services:
         SERVICE_NAME: inventory-service
         SERVICE_PORT: 8083
     environment:
+      <<: *servlet-env
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       INVENTORY_SERVICE_PORT: 8083
       SERVICE_PORT: 8083
@@ -159,13 +172,13 @@ services:
       MYSQL_JDBC_PARAMS: ${MYSQL_JDBC_PARAMS:-useSSL=true&allowPublicKeyRetrieval=true&serverTimezone=UTC}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       JWT_SECRET: ${JWT_SECRET:?}
-      JAVA_OPTS: -Xms64m -Xmx144m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m
+      JAVA_OPTS: -Xms64m -Xmx144m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=32m -Xss512k -XX:+ExitOnOutOfMemoryError
     depends_on:
       mysql:
         condition: service_healthy
       kafka:
         condition: service_healthy
-    mem_limit: 300m
+    mem_limit: 384m
     cpus: 0.40
 
   order-service:
@@ -178,6 +191,7 @@ services:
         SERVICE_NAME: order-service
         SERVICE_PORT: 8084
     environment:
+      <<: *servlet-env
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       ORDER_SERVICE_PORT: 8084
       SERVICE_PORT: 8084
@@ -193,7 +207,7 @@ services:
       PAYMENT_SERVICE_URL: http://payment-service:8085
       JWT_SECRET: ${JWT_SECRET:?}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?}
-      JAVA_OPTS: -Xms64m -Xmx144m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m
+      JAVA_OPTS: -Xms64m -Xmx144m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=32m -Xss512k -XX:+ExitOnOutOfMemoryError
     depends_on:
       mysql:
         condition: service_healthy
@@ -203,7 +217,7 @@ services:
         condition: service_healthy
       inventory-service:
         condition: service_healthy
-    mem_limit: 300m
+    mem_limit: 384m
     cpus: 0.45
 
   payment-service:
@@ -216,6 +230,7 @@ services:
         SERVICE_NAME: payment-service
         SERVICE_PORT: 8085
     environment:
+      <<: *servlet-env
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       PAYMENT_SERVICE_PORT: 8085
       SERVICE_PORT: 8085
@@ -231,13 +246,13 @@ services:
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?}
       PAYMENT_SIMULATED_GATEWAY_ENABLED: ${PAYMENT_SIMULATED_GATEWAY_ENABLED:-true}
       PAYMENT_SIMULATED_DEFAULT_OUTCOME: ${PAYMENT_SIMULATED_DEFAULT_OUTCOME:-SUCCEEDED}
-      JAVA_OPTS: -Xms64m -Xmx144m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m
+      JAVA_OPTS: -Xms64m -Xmx144m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=32m -Xss512k -XX:+ExitOnOutOfMemoryError
     depends_on:
       mysql:
         condition: service_healthy
       kafka:
         condition: service_healthy
-    mem_limit: 300m
+    mem_limit: 384m
     cpus: 0.40
 
   notification-service:
@@ -250,6 +265,7 @@ services:
         SERVICE_NAME: notification-service
         SERVICE_PORT: 8086
     environment:
+      <<: *servlet-env
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       NOTIFICATION_SERVICE_PORT: 8086
       SERVICE_PORT: 8086
@@ -263,13 +279,13 @@ services:
       NOTIFICATION_SIMULATED_ENABLED: ${NOTIFICATION_SIMULATED_ENABLED:-true}
       NOTIFICATION_SIMULATED_DEFAULT_OUTCOME: ${NOTIFICATION_SIMULATED_DEFAULT_OUTCOME:-SENT}
       JWT_SECRET: ${JWT_SECRET:?}
-      JAVA_OPTS: -Xms64m -Xmx128m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m
+      JAVA_OPTS: -Xms64m -Xmx128m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=32m -Xss512k -XX:+ExitOnOutOfMemoryError
     depends_on:
       mysql:
         condition: service_healthy
       kafka:
         condition: service_healthy
-    mem_limit: 272m
+    mem_limit: 352m
     cpus: 0.35
 
   gateway-service:
@@ -282,6 +298,7 @@ services:
         SERVICE_NAME: gateway-service
         SERVICE_PORT: 8080
     environment:
+      <<: *jvm-env
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       GATEWAY_SERVICE_PORT: 8080
       SERVICE_PORT: 8080
@@ -294,7 +311,7 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS must be set}
       GATEWAY_DOCS_PUBLIC: ${GATEWAY_DOCS_PUBLIC:-false}
       JWT_SECRET: ${JWT_SECRET:?}
-      JAVA_OPTS: -Xms64m -Xmx112m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m
+      JAVA_OPTS: -Xms64m -Xmx112m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=48m -Xss512k -XX:+ExitOnOutOfMemoryError
     depends_on:
       user-service:
         condition: service_healthy
@@ -308,7 +325,7 @@ services:
         condition: service_healthy
       notification-service:
         condition: service_healthy
-    mem_limit: 256m
+    mem_limit: 320m
     cpus: 0.40
 
   frontend:

@@ -118,10 +118,20 @@ jobs:
           MYSQL_APP_USER="$(grep -E '^MYSQL_APP_USER=' "${ENV_FILE}" | head -n1 | cut -d= -f2-)"
           COMPOSE=(docker compose -f infrastructure/docker/docker-compose.prod.yml -f "${RUNNER_TEMP}/docker-compose.loopback.yml" --env-file "${ENV_FILE}")
 
-          # 1. Record container status and resource usage vs limits
+          # 1. Record container status, docker stats, and cgroup v2 memory peaks/OOM counters
           "${COMPOSE[@]}" ps | tee reports/prod-stack/compose-ps.txt
           docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.PIDs}}" \
             | tee reports/prod-stack/docker-stats.txt
+          {
+            echo "=== cgroup v2 memory telemetry ==="
+            for svc in mysql kafka user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend; do
+              cid="$("${COMPOSE[@]}" ps -q "${svc}")"
+              peak="$(docker exec "${cid}" sh -c 'cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo n/a' 2>/dev/null || echo n/a)"
+              curr="$(docker exec "${cid}" sh -c 'cat /sys/fs/cgroup/memory.current 2>/dev/null || echo n/a' 2>/dev/null || echo n/a)"
+              oom="$(docker exec "${cid}" sh -c 'grep -E "^oom_kill " /sys/fs/cgroup/memory.events 2>/dev/null || echo "oom_kill n/a"' 2>/dev/null || echo "oom_kill n/a")"
+              echo "${svc}: current_bytes=${curr} peak_bytes=${peak} ${oom}"
+            done
+          } | tee reports/prod-stack/cgroup-memory.txt
 
           # 2. Verify only frontend publishes a host port (zero exposed DB/Kafka/backend ports)
           for svc in mysql kafka user-service catalog-service inventory-service order-service payment-service notification-service gateway-service; do
@@ -160,38 +170,50 @@ jobs:
           "${COMPOSE[@]}" exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server 127.0.0.1:9092 --list \
             | tee reports/prod-stack/kafka-groups.txt
 
-          # 5. Run smoke-check.sh + internal endpoint denial check
+          # 5. Run smoke-check.sh + internal defense-in-depth checks (bypass Nginx via gateway-service container)
           BASE_URL="http://127.0.0.1:18080" bash infrastructure/ops/smoke-check.sh | tee -a reports/prod-stack/checks.txt
-          int_code="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/internal/orders/1)"
-          test "${int_code}" = "401" -o "${int_code}" = "403" -o "${int_code}" = "404"
-          echo "PASS: /api/internal/orders/1 externally blocked (${int_code})" | tee -a reports/prod-stack/checks.txt
+          gw_cid="$("${COMPOSE[@]}" ps -q gateway-service)"
+          for spec in \
+            "http://127.0.0.1:8080/v3/api-docs/user|^401$" \
+            "http://127.0.0.1:8080/api/internal/orders/1|^401$" \
+            "http://user-service:8081/v3/api-docs|^(401|403|404)$" \
+            "http://user-service:8081/swagger-ui.html|^(401|403|404)$"; do
+            url="${spec%%|*}"
+            expect="${spec#*|}"
+            code="$(docker exec "${gw_cid}" curl -sS --connect-timeout 5 --max-time 10 -o /dev/null -w '%{http_code}' "${url}")"
+            if [[ ! "${code}" =~ ${expect} ]]; then
+              echo "FAIL internal check ${url}: expected ${expect}, got ${code}" >&2
+              exit 1
+            fi
+            echo "PASS internal ${url} -> ${code}" | tee -a reports/prod-stack/checks.txt
+          done
 
-          # 6. Verify gateway-service restart recovery (Nginx dynamic DNS 127.0.0.11 re-resolution)
-          "${COMPOSE[@]}" restart gateway-service
-          sleep 5
+          # 6. Verify gateway-service container replacement recovery (Nginx dynamic DNS 127.0.0.11 re-resolution)
+          "${COMPOSE[@]}" up -d --no-deps --force-recreate --wait --wait-timeout 120 gateway-service
+          sleep 11
           for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:18080/api/products?page=0\&size=1 >/dev/null; then
-              echo "PASS: Nginx recovered gateway-service after restart (attempt ${i})" | tee -a reports/prod-stack/checks.txt
+            if curl -sf --connect-timeout 5 --max-time 10 'http://127.0.0.1:18080/api/products?page=0&size=1' >/dev/null; then
+              echo "PASS: Nginx recovered recreated gateway-service (attempt ${i})" | tee -a reports/prod-stack/checks.txt
               break
             fi
-            test "${i}" -lt 30 || { echo "FAIL: Nginx did not recover after gateway-service restart" >&2; exit 1; }
+            test "${i}" -lt 30 || { echo "FAIL: Nginx did not recover after gateway-service recreation" >&2; exit 1; }
             sleep 3
           done
 
           # 7. Real end-to-end API flow (register -> login -> me -> cart read)
           TEST_EMAIL="val-${GITHUB_RUN_ID}@example.com"
           TEST_PASS="Val!$(openssl rand -hex 8)"
-          REG_CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18080/api/auth/register \
+          REG_CODE="$(curl -sS --connect-timeout 5 --max-time 15 -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18080/api/auth/register \
             -H 'Content-Type: application/json' \
             -d "{\"firstName\":\"Val\",\"lastName\":\"User\",\"email\":\"${TEST_EMAIL}\",\"password\":\"${TEST_PASS}\"}")"
           test "${REG_CODE}" = "200" -o "${REG_CODE}" = "201"
-          TOKEN="$(curl -sf -X POST http://127.0.0.1:18080/api/auth/login \
+          TOKEN="$(curl -sf --connect-timeout 5 --max-time 15 -X POST http://127.0.0.1:18080/api/auth/login \
             -H 'Content-Type: application/json' \
             -d "{\"email\":\"${TEST_EMAIL}\",\"password\":\"${TEST_PASS}\"}" | jq -r '.data.token // empty')"
           test -n "${TOKEN}"
-          ME_CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN}" http://127.0.0.1:18080/api/users/me)"
+          ME_CODE="$(curl -sS --connect-timeout 5 --max-time 15 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN}" http://127.0.0.1:18080/api/users/me)"
           test "${ME_CODE}" = "200"
-          CART_CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN}" http://127.0.0.1:18080/api/cart)"
+          CART_CODE="$(curl -sS --connect-timeout 5 --max-time 15 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN}" http://127.0.0.1:18080/api/cart)"
           test "${CART_CODE}" = "200"
           echo "PASS: auth register/login/me/cart flow verified" | tee -a reports/prod-stack/checks.txt
 
@@ -238,6 +260,23 @@ jobs:
               --env-file "${RUNNER_TEMP}/brevik-val.env" \
               logs --tail 80 > reports/prod-stack/failure-logs.txt 2>&1 || true
           fi
+
+      - name: Publish image security and memory summary to step summary
+        if: always()
+        run: |
+          {
+            if [ -f reports/prod-stack/image-security/summary.md ]; then
+              cat reports/prod-stack/image-security/summary.md
+            fi
+            if [ -f reports/prod-stack/docker-stats.txt ]; then
+              echo ""
+              echo "## Container Resource Snapshot"
+              echo '```text'
+              cat reports/prod-stack/docker-stats.txt
+              [ -f reports/prod-stack/cgroup-memory.txt ] && cat reports/prod-stack/cgroup-memory.txt
+              echo '```'
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Tear down isolated validation stack and remove ephemeral secrets
         if: always()
