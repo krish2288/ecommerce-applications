@@ -269,6 +269,144 @@ jobs:
           done
           echo "PASS: existing-volume restart verified for mysql and kafka (0 restarts, OOMKilled=false)" | tee -a reports/prod-stack/checks.txt
 
+      - name: Validate 11-container Caddy HTTPS TLS overlay (trusted local CA, zero -k)
+        run: |
+          set -euo pipefail
+          ENV_FILE="${RUNNER_TEMP}/brevik-val.env"
+          TLS_OVERRIDE="${RUNNER_TEMP}/docker-compose.tls-loopback.yml"
+          ROOT_CA="${RUNNER_TEMP}/caddy-root.crt"
+          TLS_HOST="shop.brevik.test"
+
+          cat > "${TLS_OVERRIDE}" <<'EOF'
+          services:
+            caddy:
+              ports: !override
+                - "127.0.0.1:18080:80"
+                - "127.0.0.1:18443:443"
+              command: caddy reverse-proxy --from shop.brevik.test --to frontend:8080 --internal-certs
+          EOF
+
+          COMPOSE_TLS=(
+            docker compose
+            -f infrastructure/docker/docker-compose.prod.yml
+            -f infrastructure/docker/docker-compose.tls.yml
+            -f "${TLS_OVERRIDE}"
+            --env-file "${ENV_FILE}"
+          )
+          BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" config --quiet
+          BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" up -d --no-build --wait --wait-timeout 120 frontend caddy
+
+          # Wait for Caddy's internal CA root certificate and export ONLY the public root cert (never private key).
+          caddy_cid="$(BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" ps -q caddy)"
+          test -n "${caddy_cid}"
+          for i in $(seq 1 30); do
+            if docker exec "${caddy_cid}" test -s /data/caddy/pki/authorities/local/root.crt; then
+              docker cp "${caddy_cid}:/data/caddy/pki/authorities/local/root.crt" "${ROOT_CA}"
+              break
+            fi
+            test "${i}" -lt 30 || { echo "FAIL: Caddy internal CA root.crt was not created" >&2; exit 1; }
+            sleep 2
+          done
+
+          # 1. Private network isolation across all 11 containers (only caddy binds host ports)
+          for svc in mysql kafka user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend; do
+            cid="$(BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" ps -q "${svc}")"
+            pub="$(docker inspect --format '{{range $p, $conf := .NetworkSettings.Ports}}{{if $conf}}{{$p}}->{{$conf}}{{end}}{{end}}' "${cid}")"
+            if [ -n "${pub}" ]; then
+              echo "FAIL TLS isolation: private service ${svc} published host port: ${pub}" >&2
+              exit 1
+            fi
+          done
+          echo "PASS TLS: only caddy publishes host ports (10 other containers isolated)" | tee -a reports/prod-stack/checks.txt
+
+          # 2. HTTP -> HTTPS redirect verification (exact canonical hostname, no prefix spoofing)
+          http_headers="$(curl -sS -o /dev/null -D - --connect-timeout 5 --max-time 10 -H "Host: ${TLS_HOST}" http://127.0.0.1:18080/ | tr -d '\r')"
+          http_status="$(printf '%s\n' "${http_headers}" | awk 'NR==1 {print $2}')"
+          http_loc="$(printf '%s\n' "${http_headers}" | awk 'tolower($1)=="location:" {print $2; exit}')"
+          if [[ ! "${http_status}" =~ ^(301|308)$ ]] || [[ ! "${http_loc}" =~ ^https://${TLS_HOST}/?$ ]]; then
+            echo "FAIL TLS redirect: expected 301/308 to https://${TLS_HOST}/, got status=${http_status} location=${http_loc}" >&2
+            exit 1
+          fi
+          echo "PASS TLS: HTTP redirected to HTTPS (${http_status} -> ${http_loc})" | tee -a reports/prod-stack/checks.txt
+
+          # 3. Wait until trusted HTTPS endpoint is ready, then verify untrusted client fails with curl exit 60 (peer cert verification).
+          for i in $(seq 1 15); do
+            if curl -sf --cacert "${ROOT_CA}" --resolve "${TLS_HOST}:18443:127.0.0.1" --connect-timeout 5 --max-time 10 "https://${TLS_HOST}:18443/nginx-health" >/dev/null; then
+              break
+            fi
+            test "${i}" -lt 15 || { echo "FAIL TLS: HTTPS endpoint did not become ready" >&2; exit 1; }
+            sleep 2
+          done
+          set +e
+          curl -sS --connect-timeout 5 --max-time 10 --resolve "${TLS_HOST}:18443:127.0.0.1" "https://${TLS_HOST}:18443/" >/dev/null 2>&1
+          untrusted_rc=$?
+          set -e
+          if [ "${untrusted_rc}" -ne 60 ]; then
+            echo "FAIL TLS: expected curl exit 60 (peer certificate verification failure), got ${untrusted_rc}" >&2
+            exit 1
+          fi
+          echo "PASS TLS: untrusted client rejected with curl exit 60 (certificate verification enforced)" | tee -a reports/prod-stack/checks.txt
+
+          # 4. Run full smoke-check.sh over verified HTTPS (trusted local CA, zero -k)
+          BASE_URL="https://${TLS_HOST}:18443" SMOKE_CA_CERT="${ROOT_CA}" SMOKE_RESOLVE="${TLS_HOST}:18443:127.0.0.1" \
+            bash infrastructure/ops/smoke-check.sh | sed 's/^/TLS /' | tee -a reports/prod-stack/checks.txt
+
+          # 5. HTTPS API auth/me/cart end-to-end check
+          TLS_EMAIL="tls-${GITHUB_RUN_ID}@example.com"
+          TLS_PASS="Tls!$(openssl rand -hex 8)"
+          REG_CODE="$(curl -sS --cacert "${ROOT_CA}" --resolve "${TLS_HOST}:18443:127.0.0.1" --connect-timeout 5 --max-time 15 \
+            -o /dev/null -w '%{http_code}' -X POST "https://${TLS_HOST}:18443/api/auth/register" \
+            -H 'Content-Type: application/json' \
+            -d "{\"firstName\":\"Tls\",\"lastName\":\"User\",\"email\":\"${TLS_EMAIL}\",\"password\":\"${TLS_PASS}\"}")"
+          test "${REG_CODE}" = "200" -o "${REG_CODE}" = "201"
+          TOKEN="$(curl -sf --cacert "${ROOT_CA}" --resolve "${TLS_HOST}:18443:127.0.0.1" --connect-timeout 5 --max-time 15 \
+            -X POST "https://${TLS_HOST}:18443/api/auth/login" \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"${TLS_EMAIL}\",\"password\":\"${TLS_PASS}\"}" | jq -r '.data.token // empty')"
+          test -n "${TOKEN}"
+          ME_CODE="$(curl -sS --cacert "${ROOT_CA}" --resolve "${TLS_HOST}:18443:127.0.0.1" --connect-timeout 5 --max-time 15 \
+            -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN}" "https://${TLS_HOST}:18443/api/users/me")"
+          CART_CODE="$(curl -sS --cacert "${ROOT_CA}" --resolve "${TLS_HOST}:18443:127.0.0.1" --connect-timeout 5 --max-time 15 \
+            -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN}" "https://${TLS_HOST}:18443/api/cart")"
+          test "${ME_CODE}" = "200" && test "${CART_CODE}" = "200"
+          echo "PASS TLS: HTTPS auth register/login/me/cart verified" | tee -a reports/prod-stack/checks.txt
+
+          # 6. Certificate persistence across Caddy recreation (persistent caddy_data volume)
+          CA_BEFORE="$(sha256sum "${ROOT_CA}" | awk '{print $1}')"
+          LEAF_BEFORE="$(openssl s_client -connect 127.0.0.1:18443 -servername "${TLS_HOST}" -CAfile "${ROOT_CA}" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256)"
+          BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" up -d --no-deps --force-recreate caddy
+          for i in $(seq 1 20); do
+            if curl -sf --cacert "${ROOT_CA}" --resolve "${TLS_HOST}:18443:127.0.0.1" --connect-timeout 5 --max-time 10 "https://${TLS_HOST}:18443/api/products?page=0&size=1" >/dev/null; then
+              break
+            fi
+            test "${i}" -lt 20 || { echo "FAIL TLS: Caddy did not recover after recreation" >&2; exit 1; }
+            sleep 2
+          done
+          caddy_cid="$(BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" ps -q caddy)"
+          docker cp "${caddy_cid}:/data/caddy/pki/authorities/local/root.crt" "${ROOT_CA}.after"
+          CA_AFTER="$(sha256sum "${ROOT_CA}.after" | awk '{print $1}')"
+          LEAF_AFTER="$(openssl s_client -connect 127.0.0.1:18443 -servername "${TLS_HOST}" -CAfile "${ROOT_CA}" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256)"
+          test "${CA_BEFORE}" = "${CA_AFTER}"
+          test "${LEAF_BEFORE}" = "${LEAF_AFTER}"
+          restarts="$(docker inspect --format '{{.RestartCount}}' "${caddy_cid}")"
+          oom="$(docker inspect --format '{{.State.OOMKilled}}' "${caddy_cid}")"
+          test "${restarts}" -eq 0 && test "${oom}" = "false"
+          echo "PASS TLS: CA and leaf certificate persisted across Caddy recreation (${LEAF_AFTER})" | tee -a reports/prod-stack/checks.txt
+
+          # 7. Resource telemetry across all 11 containers (including Caddy)
+          docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.PIDs}}" \
+            | tee reports/prod-stack/tls-docker-stats.txt
+          {
+            echo "=== cgroup v2 memory telemetry (11 containers incl. Caddy) ==="
+            for svc in mysql kafka user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend caddy; do
+              cid="$(BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" ps -q "${svc}")"
+              peak="$(docker exec "${cid}" sh -c 'cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo n/a' 2>/dev/null || echo n/a)"
+              curr="$(docker exec "${cid}" sh -c 'cat /sys/fs/cgroup/memory.current 2>/dev/null || echo n/a' 2>/dev/null || echo n/a)"
+              oom_ev="$(docker exec "${cid}" sh -c 'grep -E "^oom_kill " /sys/fs/cgroup/memory.events 2>/dev/null || echo "oom_kill n/a"' 2>/dev/null || echo "oom_kill n/a")"
+              echo "${svc}: current_bytes=${curr} peak_bytes=${peak} ${oom_ev}"
+            done
+          } | tee reports/prod-stack/tls-cgroup-memory.txt
+
       - name: Capture sanitized failure diagnostics and logs if validation failed
         if: failure()
         run: |
@@ -277,9 +415,12 @@ jobs:
             RAW_DIR="${RUNNER_TEMP}/raw-failure-logs"
             rm -rf "${RAW_DIR}" && mkdir -p "${RAW_DIR}"
             COMPOSE=(docker compose -f infrastructure/docker/docker-compose.prod.yml -f "${RUNNER_TEMP}/docker-compose.loopback.yml" --env-file "${ENV_FILE}")
-            "${COMPOSE[@]}" ps -a > reports/prod-stack/compose-ps-all.txt 2>&1 || true
-            for svc in mysql kafka user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend; do
-              "${COMPOSE[@]}" logs --no-color --tail 400 "${svc}" > "${RAW_DIR}/${svc}.log" 2>&1 || true
+            if [ -f "${RUNNER_TEMP}/docker-compose.tls-loopback.yml" ]; then
+              COMPOSE=(docker compose -f infrastructure/docker/docker-compose.prod.yml -f infrastructure/docker/docker-compose.tls.yml -f "${RUNNER_TEMP}/docker-compose.tls-loopback.yml" --env-file "${ENV_FILE}")
+            fi
+            BREVIK_DOMAIN=shop.brevik.test "${COMPOSE[@]}" ps -a > reports/prod-stack/compose-ps-all.txt 2>&1 || true
+            for svc in mysql kafka user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend caddy; do
+              BREVIK_DOMAIN=shop.brevik.test "${COMPOSE[@]}" logs --no-color --tail 400 "${svc}" > "${RAW_DIR}/${svc}.log" 2>&1 || true
             done
             python3 - "${ENV_FILE}" "${RAW_DIR}" "reports/prod-stack/failure-logs.txt" "reports/prod-stack/failure-exceptions.txt" "reports/prod-stack/container-diagnostics.txt" <<'PY' || true
           import json, os, re, subprocess, sys
@@ -395,10 +536,18 @@ jobs:
             fi
             if [ -f reports/prod-stack/docker-stats.txt ]; then
               echo ""
-              echo "## Container Resource Snapshot"
+              echo "## Container Resource Snapshot (10-Container Core)"
               echo '```text'
               cat reports/prod-stack/docker-stats.txt
               [ -f reports/prod-stack/cgroup-memory.txt ] && cat reports/prod-stack/cgroup-memory.txt
+              echo '```'
+            fi
+            if [ -f reports/prod-stack/tls-docker-stats.txt ]; then
+              echo ""
+              echo "## Container Resource Snapshot (11-Container HTTPS incl. Caddy)"
+              echo '```text'
+              cat reports/prod-stack/tls-docker-stats.txt
+              [ -f reports/prod-stack/tls-cgroup-memory.txt ] && cat reports/prod-stack/tls-cgroup-memory.txt
               echo '```'
             fi
           } >> "${GITHUB_STEP_SUMMARY}"
@@ -407,13 +556,18 @@ jobs:
         if: always()
         run: |
           if [ -f "${RUNNER_TEMP}/brevik-val.env" ]; then
-            docker compose \
-              -f infrastructure/docker/docker-compose.prod.yml \
-              -f "${RUNNER_TEMP}/docker-compose.loopback.yml" \
+            TEARDOWN_ARGS=(-f infrastructure/docker/docker-compose.prod.yml)
+            if [ -f "${RUNNER_TEMP}/docker-compose.tls-loopback.yml" ]; then
+              TEARDOWN_ARGS+=(-f infrastructure/docker/docker-compose.tls.yml -f "${RUNNER_TEMP}/docker-compose.tls-loopback.yml")
+            else
+              TEARDOWN_ARGS+=(-f "${RUNNER_TEMP}/docker-compose.loopback.yml")
+            fi
+            BREVIK_DOMAIN=shop.brevik.test docker compose \
+              "${TEARDOWN_ARGS[@]}" \
               --env-file "${RUNNER_TEMP}/brevik-val.env" \
               down -v --remove-orphans || true
           fi
-          rm -rf "${RUNNER_TEMP}/brevik-val.env" "${RUNNER_TEMP}/docker-compose.loopback.yml" "${RUNNER_TEMP}/backups" "${RUNNER_TEMP}/bad-backup"
+          rm -rf "${RUNNER_TEMP}/brevik-val.env" "${RUNNER_TEMP}/docker-compose.loopback.yml" "${RUNNER_TEMP}/docker-compose.tls-loopback.yml" "${RUNNER_TEMP}/caddy-root.crt" "${RUNNER_TEMP}/caddy-root.crt.after" "${RUNNER_TEMP}/backups" "${RUNNER_TEMP}/bad-backup"
 
       - name: Upload sanitized production stack validation reports
         if: always()
