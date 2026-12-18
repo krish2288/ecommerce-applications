@@ -1,0 +1,280 @@
+name: Production Stack Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prod-stack-validation
+  cancel-in-progress: false
+
+jobs:
+  validate-prod-stack:
+    name: Build, Boot & Validate Production Compose Stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Install pinned Trivy v0.77.0
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.77.0
+          cache: true
+
+      - name: Prepare ephemeral isolated environment and loopback override
+        run: |
+          mkdir -p reports/prod-stack
+          umask 077
+          ENV_FILE="${RUNNER_TEMP}/brevik-val.env"
+          JWT_B64="$(openssl rand -base64 32)"
+          INT_SEC="$(openssl rand -hex 24)"
+          DB_ROOT="$(openssl rand -hex 16)"
+          DB_APP="$(openssl rand -hex 16)"
+
+          cat > "${ENV_FILE}" <<EOF
+          BREVIK_IMAGE_REGISTRY=local
+          IMAGE_TAG=val-${GITHUB_RUN_ID}
+          FRONTEND_HTTP_PORT=18080
+          CORS_ALLOWED_ORIGINS=http://127.0.0.1:18080
+          SPRING_PROFILES_ACTIVE=prod
+          JWT_SECRET=${JWT_B64}
+          JWT_EXPIRATION_MS=86400000
+          INTERNAL_SERVICE_SECRET=${INT_SEC}
+          MYSQL_ROOT_PASSWORD=${DB_ROOT}
+          MYSQL_APP_USER=brevik_val_app
+          MYSQL_APP_PASSWORD=${DB_APP}
+          MYSQL_JDBC_PARAMS=useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+          MYSQL_USER_DB=ecommerce_user
+          MYSQL_CATALOG_DB=ecommerce_catalog
+          MYSQL_INVENTORY_DB=ecommerce_inventory
+          MYSQL_ORDER_DB=ecommerce_order
+          MYSQL_PAYMENT_DB=ecommerce_payment
+          MYSQL_NOTIFICATION_DB=ecommerce_notification
+          KAFKA_CLUSTER_ID=Mk3OEYBSD34fcwNTJENDM2Qk
+          GATEWAY_DOCS_PUBLIC=false
+          PAYMENT_SIMULATED_GATEWAY_ENABLED=true
+          PAYMENT_SIMULATED_DEFAULT_OUTCOME=SUCCEEDED
+          NOTIFICATION_SIMULATED_ENABLED=true
+          NOTIFICATION_SIMULATED_DEFAULT_OUTCOME=SENT
+          EOF
+          chmod 600 "${ENV_FILE}"
+
+          cat > "${RUNNER_TEMP}/docker-compose.loopback.yml" <<'EOF'
+          services:
+            frontend:
+              ports: !override
+                - "127.0.0.1:18080:8080"
+          EOF
+
+          # Validate both base prod Compose and optional TLS overlay syntax
+          docker compose -f infrastructure/docker/docker-compose.prod.yml --env-file "${ENV_FILE}" config --quiet
+          BREVIK_DOMAIN=shop.example.com docker compose \
+            -f infrastructure/docker/docker-compose.prod.yml \
+            -f infrastructure/docker/docker-compose.tls.yml \
+            --env-file "${ENV_FILE}" config --quiet
+
+      - name: Build and Trivy-scan all 8 production Docker images
+        run: |
+          TAG="val-${GITHUB_RUN_ID}"
+          mkdir -p "${RUNNER_TEMP}/trivy-cache"
+          trivy image --download-db-only --cache-dir "${RUNNER_TEMP}/trivy-cache"
+
+          services=(
+            "user-service:8081"
+            "catalog-service:8082"
+            "inventory-service:8083"
+            "order-service:8084"
+            "payment-service:8085"
+            "notification-service:8086"
+            "gateway-service:8080"
+          )
+
+          for entry in "${services[@]}"; do
+            svc="${entry%%:*}"
+            port="${entry##*:}"
+            img="local/brevik-${svc}:${TAG}"
+            docker build -f backend/Dockerfile \
+              --build-arg "SERVICE_NAME=${svc}" \
+              --build-arg "SERVICE_PORT=${port}" \
+              -t "${img}" backend
+            trivy image --cache-dir "${RUNNER_TEMP}/trivy-cache" --skip-db-update \
+              --ignore-unfixed --severity CRITICAL,HIGH --format table "${img}" \
+              | tee -a reports/prod-stack/trivy-images.txt
+            trivy image --cache-dir "${RUNNER_TEMP}/trivy-cache" --skip-db-update \
+              --ignore-unfixed --exit-code 1 --severity CRITICAL,HIGH "${img}"
+          done
+
+          fe_img="local/brevik-frontend:${TAG}"
+          docker build -f frontend/Dockerfile -t "${fe_img}" frontend
+          trivy image --cache-dir "${RUNNER_TEMP}/trivy-cache" --skip-db-update \
+            --ignore-unfixed --severity CRITICAL,HIGH --format table "${fe_img}" \
+            | tee -a reports/prod-stack/trivy-images.txt
+          trivy image --cache-dir "${RUNNER_TEMP}/trivy-cache" --skip-db-update \
+            --ignore-unfixed --exit-code 1 --severity CRITICAL,HIGH "${fe_img}"
+
+      - name: Start isolated 10-container production Compose stack
+        run: |
+          docker compose \
+            -f infrastructure/docker/docker-compose.prod.yml \
+            -f "${RUNNER_TEMP}/docker-compose.loopback.yml" \
+            --env-file "${RUNNER_TEMP}/brevik-val.env" \
+            up -d --no-build --wait --wait-timeout 300
+
+      - name: Verify private networking, migrations, Kafka, security & smoke checks
+        run: |
+          set -euo pipefail
+          ENV_FILE="${RUNNER_TEMP}/brevik-val.env"
+          set -a
+          # shellcheck disable=SC1090
+          source "${ENV_FILE}"
+          set +a
+          COMPOSE=(docker compose -f infrastructure/docker/docker-compose.prod.yml -f "${RUNNER_TEMP}/docker-compose.loopback.yml" --env-file "${ENV_FILE}")
+
+          # 1. Record container status and resource usage vs limits
+          "${COMPOSE[@]}" ps | tee reports/prod-stack/compose-ps.txt
+          docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.PIDs}}" \
+            | tee reports/prod-stack/docker-stats.txt
+
+          # 2. Verify only frontend publishes a host port (zero exposed DB/Kafka/backend ports)
+          for svc in mysql kafka user-service catalog-service inventory-service order-service payment-service notification-service gateway-service; do
+            cid="$("${COMPOSE[@]}" ps -q "${svc}")"
+            pub="$(docker inspect --format '{{range $p, $conf := .NetworkSettings.Ports}}{{if $conf}}{{$p}}->{{$conf}}{{end}}{{end}}' "${cid}")"
+            if [ -n "${pub}" ]; then
+              echo "FAIL: private service ${svc} published host port: ${pub}" >&2
+              exit 1
+            fi
+          done
+          echo "PASS: private internal:true network exposes zero downstream/DB/Kafka ports" | tee reports/prod-stack/checks.txt
+
+          # 3. Verify Flyway migrations in all 6 schemas and least-privilege user
+          for db in ecommerce_user ecommerce_catalog ecommerce_inventory ecommerce_order ecommerce_payment ecommerce_notification; do
+            applied="$(MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" "${COMPOSE[@]}" exec -T -e MYSQL_PWD mysql \
+              mysql -u root -N -e "SELECT COUNT(*) FROM \`${db}\`.flyway_schema_history WHERE success = 1;")"
+            failed="$(MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" "${COMPOSE[@]}" exec -T -e MYSQL_PWD mysql \
+              mysql -u root -N -e "SELECT COUNT(*) FROM \`${db}\`.flyway_schema_history WHERE success = 0;")"
+            echo "FLYWAY ${db}: applied=${applied} failed=${failed}" | tee -a reports/prod-stack/flyway.txt
+            if [ "${applied}" -lt 1 ] || [ "${failed}" -ne 0 ]; then
+              echo "FAIL: invalid Flyway migration state for ${db} (applied=${applied}, failed=${failed})" >&2
+              exit 1
+            fi
+          done
+          grants="$(MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" "${COMPOSE[@]}" exec -T -e MYSQL_PWD mysql \
+            mysql -u root -N -e "SHOW GRANTS FOR '${MYSQL_APP_USER}'@'%';")"
+          non_usage_grants="$(printf '%s\n' "${grants}" | grep -vE '^GRANT USAGE ON \*\.\* ' || true)"
+          if printf '%s\n' "${non_usage_grants}" | grep -qE 'ALL PRIVILEGES|SUPER|ON \*\.\*'; then
+            echo "FAIL: overly broad grants on ${MYSQL_APP_USER}" >&2
+            exit 1
+          fi
+          echo "PASS: least-privilege MySQL grants verified" | tee -a reports/prod-stack/checks.txt
+
+          # 4. Verify Kafka KRaft broker connectivity & consumer groups
+          "${COMPOSE[@]}" exec -T kafka /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server 127.0.0.1:9092 >/dev/null
+          "${COMPOSE[@]}" exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server 127.0.0.1:9092 --list \
+            | tee reports/prod-stack/kafka-groups.txt
+
+          # 5. Run smoke-check.sh + internal endpoint denial check
+          BASE_URL="http://127.0.0.1:18080" bash infrastructure/ops/smoke-check.sh | tee -a reports/prod-stack/checks.txt
+          int_code="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/internal/orders/1)"
+          test "${int_code}" = "401" -o "${int_code}" = "403" -o "${int_code}" = "404"
+          echo "PASS: /api/internal/orders/1 externally blocked (${int_code})" | tee -a reports/prod-stack/checks.txt
+
+          # 6. Verify gateway-service restart recovery (Nginx dynamic DNS 127.0.0.11 re-resolution)
+          "${COMPOSE[@]}" restart gateway-service
+          sleep 5
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:18080/api/products?page=0\&size=1 >/dev/null; then
+              echo "PASS: Nginx recovered gateway-service after restart (attempt ${i})" | tee -a reports/prod-stack/checks.txt
+              break
+            fi
+            test "${i}" -lt 30 || { echo "FAIL: Nginx did not recover after gateway-service restart" >&2; exit 1; }
+            sleep 3
+          done
+
+          # 7. Real end-to-end API flow (register -> login -> me -> cart read)
+          TEST_EMAIL="val-${GITHUB_RUN_ID}@example.com"
+          TEST_PASS="Val!$(openssl rand -hex 8)"
+          REG_CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18080/api/auth/register \
+            -H 'Content-Type: application/json' \
+            -d "{\"firstName\":\"Val\",\"lastName\":\"User\",\"email\":\"${TEST_EMAIL}\",\"password\":\"${TEST_PASS}\"}")"
+          test "${REG_CODE}" = "200" -o "${REG_CODE}" = "201"
+          TOKEN="$(curl -sf -X POST http://127.0.0.1:18080/api/auth/login \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"${TEST_EMAIL}\",\"password\":\"${TEST_PASS}\"}" | jq -r '.data.token // empty')"
+          test -n "${TOKEN}"
+          ME_CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN}" http://127.0.0.1:18080/api/users/me)"
+          test "${ME_CODE}" = "200"
+          CART_CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN}" http://127.0.0.1:18080/api/cart)"
+          test "${CART_CODE}" = "200"
+          echo "PASS: auth register/login/me/cart flow verified" | tee -a reports/prod-stack/checks.txt
+
+      - name: Verify real MySQL atomic backup, tamper rejection, restore & data integrity
+        run: |
+          set -euo pipefail
+          ENV_FILE="${RUNNER_TEMP}/brevik-val.env"
+          set -a
+          # shellcheck disable=SC1090
+          source "${ENV_FILE}"
+          set +a
+          COMPOSE=(docker compose -f infrastructure/docker/docker-compose.prod.yml -f "${RUNNER_TEMP}/docker-compose.loopback.yml" --env-file "${ENV_FILE}")
+          BACKUP_ROOT="${RUNNER_TEMP}/backups"
+
+          # Verify backup creation with isolated probe data
+          MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" "${COMPOSE[@]}" exec -T -e MYSQL_PWD mysql \
+            mysql -u root -e "CREATE TABLE ecommerce_catalog.val_probe (id INT PRIMARY KEY, note VARCHAR(64)); INSERT INTO ecommerce_catalog.val_probe VALUES (42, 'brevik-restore-ok');"
+
+          ENV_FILE="${ENV_FILE}" BACKUP_ROOT="${BACKUP_ROOT}" bash infrastructure/ops/backup-mysql.sh
+          BDIR="$(find "${BACKUP_ROOT}" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+          test -f "${BDIR}/BACKUP_COMPLETE" && test -f "${BDIR}/SHA256SUMS"
+
+          # Tampered backup must be rejected before import
+          cp -r "${BDIR}" "${RUNNER_TEMP}/bad-backup"
+          printf 'x' >> "${RUNNER_TEMP}/bad-backup/brevik-all-schemas.sql.gz"
+          if ENV_FILE="${ENV_FILE}" bash infrastructure/ops/restore-mysql.sh "${RUNNER_TEMP}/bad-backup"; then
+            echo "FAIL: tampered backup was not rejected" >&2
+            exit 1
+          fi
+
+          # Drop probe table, restore valid snapshot, verify exact data restored
+          MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" "${COMPOSE[@]}" exec -T -e MYSQL_PWD mysql \
+            mysql -u root -e "DROP TABLE ecommerce_catalog.val_probe;"
+          ENV_FILE="${ENV_FILE}" bash infrastructure/ops/restore-mysql.sh "${BDIR}"
+          RESTORED="$(MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" "${COMPOSE[@]}" exec -T -e MYSQL_PWD mysql \
+            mysql -u root -N -e "SELECT note FROM ecommerce_catalog.val_probe WHERE id = 42;" )"
+          test "${RESTORED}" = "brevik-restore-ok"
+          echo "PASS: real MySQL atomic backup/tamper-reject/restore integrity verified" | tee -a reports/prod-stack/checks.txt
+
+      - name: Capture failure logs if validation failed
+        if: failure()
+        run: |
+          if [ -f "${RUNNER_TEMP}/brevik-val.env" ]; then
+            docker compose \
+              -f infrastructure/docker/docker-compose.prod.yml \
+              -f "${RUNNER_TEMP}/docker-compose.loopback.yml" \
+              --env-file "${RUNNER_TEMP}/brevik-val.env" \
+              logs --tail 80 > reports/prod-stack/failure-logs.txt 2>&1 || true
+          fi
+
+      - name: Tear down isolated validation stack and remove ephemeral secrets
+        if: always()
+        run: |
+          if [ -f "${RUNNER_TEMP}/brevik-val.env" ]; then
+            docker compose \
+              -f infrastructure/docker/docker-compose.prod.yml \
+              -f "${RUNNER_TEMP}/docker-compose.loopback.yml" \
+              --env-file "${RUNNER_TEMP}/brevik-val.env" \
+              down -v --remove-orphans || true
+          fi
+          rm -rf "${RUNNER_TEMP}/brevik-val.env" "${RUNNER_TEMP}/docker-compose.loopback.yml" "${RUNNER_TEMP}/backups" "${RUNNER_TEMP}/bad-backup"
+
+      - name: Upload sanitized production stack validation reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prod-stack-validation-reports
+          path: reports/prod-stack/*
+          if-no-files-found: warn
+          retention-days: 7

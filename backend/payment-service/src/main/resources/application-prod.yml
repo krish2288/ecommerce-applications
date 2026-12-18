@@ -1,0 +1,15 @@
+# Production profile defaults for payment-service (merged over application.yml).
+# Require INTERNAL_SERVICE_SECRET explicitly in production without blank fallback.
+internal:
+  service:
+    secret: ${INTERNAL_SERVICE_SECRET}
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [${spring.application.name}] [%thread] %logger{36} - %msg%n"

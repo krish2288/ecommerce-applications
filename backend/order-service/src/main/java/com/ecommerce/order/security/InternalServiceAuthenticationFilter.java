@@ -5,6 +5,8 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -29,11 +31,20 @@ public class InternalServiceAuthenticationFilter extends OncePerRequestFilter {
     public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Service-Token";
     private static final String INTERNAL_PATH_PREFIX = "/api/internal/";
 
+    private static final int MIN_PROD_SECRET_LENGTH = 32;
+
     private final byte[] expectedSecretBytes;
 
     public InternalServiceAuthenticationFilter(
-            @Value("${internal.service.secret:}") String configuredSecret) {
+            @Value("${internal.service.secret:}") String configuredSecret,
+            Environment environment) {
         String trimmed = configuredSecret != null ? configuredSecret.trim() : "";
+        if (environment != null && environment.acceptsProfiles(Profiles.of("prod"))) {
+            if (trimmed.length() < MIN_PROD_SECRET_LENGTH || trimmed.startsWith("replace_with_")) {
+                throw new IllegalStateException(
+                        "INTERNAL_SERVICE_SECRET must be at least 32 characters and non-placeholder in prod profile");
+            }
+        }
         this.expectedSecretBytes = trimmed.isEmpty()
                 ? null
                 : trimmed.getBytes(StandardCharsets.UTF_8);

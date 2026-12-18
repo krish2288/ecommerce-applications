@@ -82,6 +82,7 @@ junit/
 .env
 .env.*
 !.env.example
+!.env.prod.example
 docker-compose.override.yml
 **/docker-compose.override.yml
 *.local.sql

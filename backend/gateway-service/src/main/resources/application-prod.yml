@@ -1,0 +1,22 @@
+# Production profile defaults for gateway-service (merged over application.yml).
+server:
+  forward-headers-strategy: framework
+
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            pool:
+              max-idle-time: 30s
+
+gateway:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS}
+  docs:
+    public-enabled: false
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [${spring.application.name}] [%thread] %logger{36} - %msg%n"

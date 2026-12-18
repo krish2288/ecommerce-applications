@@ -1,0 +1,32 @@
+# Optional TLS reverse-proxy overlay for custom domains (HTTPS via Let's Encrypt).
+# Usage:
+#   BREVIK_DOMAIN=shop.example.com docker compose -f docker-compose.prod.yml -f docker-compose.tls.yml --env-file .env.prod up -d
+# When active, unset external port 80 on frontend so Caddy owns ports 80/443 exclusively.
+
+services:
+  frontend:
+    ports: !reset []
+
+  caddy:
+    image: caddy:2.9-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    command: caddy reverse-proxy --from ${BREVIK_DOMAIN:?BREVIK_DOMAIN must be set} --to frontend:8080
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    cpus: 0.20
+    networks:
+      - edge
+
+volumes:
+  caddy_data:
+  caddy_config:

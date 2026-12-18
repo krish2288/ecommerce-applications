@@ -326,6 +326,10 @@ class GatewayRoutingAndSecurityTest {
                 .bodyValue("{\"orderId\":1,\"paymentMethod\":\"CARD\"}")
                 .exchange()
                 .expectStatus().isEqualTo(504)
+                .expectHeader().valueEquals("X-Content-Type-Options", "nosniff")
+                .expectHeader().valueEquals("X-Frame-Options", "DENY")
+                .expectHeader().valueEquals("Referrer-Policy", "strict-origin-when-cross-origin")
+                .expectHeader().valueEquals("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
                 .expectBody().jsonPath("$.errorCode").isEqualTo("GATEWAY_TIMEOUT");
 
         assertThat(hitCounts.get("/api/payments/slow-timeout").get()).isEqualTo(1);

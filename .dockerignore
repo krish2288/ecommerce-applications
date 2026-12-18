@@ -1,0 +1,15 @@
+.git
+.github
+.planning
+.agents
+docs
+reports
+tests
+*.md
+.env
+.env.*
+**/node_modules
+**/dist
+**/target
+**/*.log
+.angular

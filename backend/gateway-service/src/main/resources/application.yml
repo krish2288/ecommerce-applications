@@ -1,9 +1,12 @@
 server:
   port: ${GATEWAY_SERVICE_PORT:8080}
+  shutdown: graceful
 
 spring:
   application:
     name: gateway-service
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
   main:
     web-application-type: reactive
   config:
@@ -125,10 +128,12 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       show-details: when_authorized
+      probes:
+        enabled: true
 
 logging:
   level:
