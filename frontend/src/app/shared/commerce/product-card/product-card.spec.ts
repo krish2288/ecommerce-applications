@@ -45,11 +45,25 @@ describe('ProductCard', () => {
     expect(el.textContent).toContain('-20%');
     expect(el.textContent).not.toContain('Add to Cart');
 
-    // Placeholder URL for unprocured SKU uses local fallback SVG
+    // Newly photographed MED-01 SKU overrides placeholder DB URL with verified local studio WebP
     fixture.componentRef.setInput('product', {
       ...product,
-      id: 9,
-      sku: 'CLO-004',
+      id: 16,
+      sku: 'BK-001',
+      name: 'Readable Code Workbook',
+      brand: 'Brevik Press',
+      imageUrl: 'https://placehold.co/400x300',
+    });
+    await fixture.whenStable();
+    expect((el.querySelector('img') as HTMLImageElement).getAttribute('src')).toBe(
+      '/images/products/bk-001-readable-code-workbook.webp',
+    );
+
+    // Placeholder URL for unmapped SKU still falls back cleanly to local fallback SVG
+    fixture.componentRef.setInput('product', {
+      ...product,
+      id: 999,
+      sku: 'UNKNOWN-999',
       imageUrl: 'https://placehold.co/400x300',
     });
     await fixture.whenStable();

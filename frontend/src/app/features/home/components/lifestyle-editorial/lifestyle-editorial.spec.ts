@@ -37,11 +37,11 @@ describe('LifestyleEditorial', () => {
                   {
                     id: 16,
                     sku: 'BK-001',
-                    name: 'Clean Code',
+                    name: 'Readable Code Workbook',
                     description: null,
                     categoryId: 4,
                     categoryName: 'Books',
-                    brand: 'Prentice Hall',
+                    brand: 'Brevik Press',
                     price: 39.99,
                     discountPercentage: 10,
                     finalPrice: 35.99,
@@ -77,6 +77,6 @@ describe('LifestyleEditorial', () => {
     expect(el.querySelector('img.editorial__feature-img')?.getAttribute('src')).toBe(
       '/images/home/quiet-study-editorial.webp',
     );
-    expect(el.textContent).toContain('Clean Code');
+    expect(el.textContent).toContain('Readable Code Workbook');
   });
 });

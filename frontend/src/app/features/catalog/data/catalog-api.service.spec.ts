@@ -122,51 +122,86 @@ describe('CatalogApiService & product media resolution', () => {
   });
 
   it('maps verified local SKU art cleanly and falls back instead of loading placehold.co/Stitch URLs', () => {
-    expect(resolveProductMedia({ sku: 'ELEC-001', imageUrl: null })).toEqual({
-      src: '/images/products/elec-001-headphones.webp',
-      isFallback: false,
-    });
-    expect(resolveProductMedia({ sku: 'ELEC-002', imageUrl: null })).toEqual({
-      src: '/images/products/elec-002-smartwatch.webp',
-      isFallback: false,
-    });
-    expect(resolveProductMedia({ sku: 'ELEC-003', imageUrl: null })).toEqual({
-      src: '/images/products/elec-003-usb-hub.jpg',
-      isFallback: false,
-    });
-    expect(resolveProductMedia({ sku: 'ELEC-004', imageUrl: null })).toEqual({
-      src: '/images/products/elec-004-powerbank.webp',
-      isFallback: false,
-    });
-    expect(resolveProductMedia({ sku: 'ELEC-005', imageUrl: 'https://placehold.co/x' })).toEqual({
-      src: '/images/products/elec-005-keyboard.jpg',
-      isFallback: false,
-    });
-    expect(resolveProductMedia({ sku: 'CLO-005', imageUrl: null })).toEqual({
-      src: '/images/products/clo-005-winter-coat.webp',
-      isFallback: false,
-    });
-    expect(resolveProductMedia({ sku: 'TOY-001', imageUrl: null })).toEqual({
-      src: '/images/products/toy-001-building-blocks.webp',
-      isFallback: false,
-    });
+    const expectedMapped: ReadonlyArray<readonly [string, string]> = [
+      ['ELEC-001', '/images/products/elec-001-headphones.webp'],
+      ['ELEC-002', '/images/products/elec-002-smartwatch.webp'],
+      ['ELEC-003', '/images/products/elec-003-usb-hub.jpg'],
+      ['ELEC-004', '/images/products/elec-004-powerbank.webp'],
+      ['ELEC-005', '/images/products/elec-005-keyboard.jpg'],
+      ['CLO-001', '/images/products/clo-001-denim-jacket.webp'],
+      ['CLO-002', '/images/products/clo-002-running-sneakers.webp'],
+      ['CLO-003', '/images/products/clo-003-cotton-tshirts.webp'],
+      ['CLO-004', '/images/products/clo-004-slim-fit-chinos.webp'],
+      ['CLO-005', '/images/products/clo-005-winter-coat.webp'],
+      ['HK-001', '/images/products/hk-001-cookware-set.webp'],
+      ['HK-002', '/images/products/hk-002-robot-vacuum.webp'],
+      ['HK-003', '/images/products/hk-003-air-purifier.webp'],
+      ['HK-004', '/images/products/hk-004-kitchen-scale.webp'],
+      ['HK-005', '/images/products/hk-005-electric-kettle.webp'],
+      ['BK-001', '/images/products/bk-001-readable-code-workbook.webp'],
+      ['BK-002', '/images/products/bk-002-software-design-pattern-lab.webp'],
+      ['BK-003', '/images/products/bk-003-java-service-workshop.webp'],
+      ['BK-004', '/images/products/bk-004-distributed-service-fieldbook.webp'],
+      ['BK-005', '/images/products/bk-005-modern-web-ui-workshop.webp'],
+      ['SPT-001', '/images/products/spt-001-yoga-mat.webp'],
+      ['SPT-002', '/images/products/spt-002-adjustable-dumbbells.webp'],
+      ['SPT-003', '/images/products/spt-003-resistance-bands.webp'],
+      ['SPT-004', '/images/products/spt-004-stainless-steel-water-bottle.webp'],
+      ['SPT-005', '/images/products/spt-005-jump-rope.webp'],
+      ['BEA-001', '/images/products/bea-001-vitamin-c-serum.webp'],
+      ['BEA-002', '/images/products/bea-002-sunscreen-spf50.webp'],
+      ['BEA-003', '/images/products/bea-003-moisturizer-cream.webp'],
+      ['TOY-001', '/images/products/toy-001-building-blocks.webp'],
+      ['TOY-002', '/images/products/toy-002-rc-racing-car.webp'],
+      ['TOY-003', '/images/products/toy-003-puzzle-1000.webp'],
+    ];
+
+    for (const [sku, expectedSrc] of expectedMapped) {
+      expect(resolveProductMedia({ sku: ` ${sku.toLowerCase()} `, imageUrl: 'https://placehold.co/x' })).toEqual({
+        src: expectedSrc,
+        isFallback: false,
+      });
+    }
+
+    const fallbackSkus = ['UNKNOWN-999', 'CUSTOM-UNMAPPED'];
+    for (const sku of fallbackSkus) {
+      expect(
+        resolveProductMedia({
+          sku,
+          imageUrl: 'https://placehold.co/400x300',
+        }),
+      ).toEqual({
+        src: PRODUCT_FALLBACK_IMAGE,
+        isFallback: true,
+      });
+    }
+
     expect(
       resolveProductMedia({
-        sku: 'BK-001',
-        imageUrl: 'https://placehold.co/400x300',
-      }),
-    ).toEqual({
-      src: PRODUCT_FALLBACK_IMAGE,
-      isFallback: true,
-    });
-    expect(
-      resolveProductMedia({
-        sku: 'HK-001',
+        sku: 'CUSTOM-UNMAPPED',
         imageUrl: 'https://lh3.googleusercontent.com/aida-public/expiring-url',
       }),
     ).toEqual({
       src: PRODUCT_FALLBACK_IMAGE,
       isFallback: true,
+    });
+    expect(
+      resolveProductMedia({
+        sku: 'CUSTOM-UNMAPPED',
+        imageUrl: 'https://via.placeholder.com/400x300',
+      }),
+    ).toEqual({
+      src: PRODUCT_FALLBACK_IMAGE,
+      isFallback: true,
+    });
+    expect(
+      resolveProductMedia({
+        sku: 'CUSTOM-001',
+        imageUrl: 'https://cdn.example.com/custom-item.webp',
+      }),
+    ).toEqual({
+      src: 'https://cdn.example.com/custom-item.webp',
+      isFallback: false,
     });
     expect(resolveCategoryImage('Electronics')).toBe('/images/categories/electronics.jpg');
     expect(resolveCategoryImage('Clothing')).toBe('/images/categories/clothing.webp');

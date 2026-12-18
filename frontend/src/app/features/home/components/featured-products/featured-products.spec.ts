@@ -21,11 +21,11 @@ describe('FeaturedProducts', () => {
                 {
                   id: 16,
                   sku: 'BK-001',
-                  name: 'Clean Code',
+                  name: 'Readable Code Workbook',
                   description: null,
                   categoryId: 4,
                   categoryName: 'Books',
-                  brand: 'Prentice Hall',
+                  brand: 'Brevik Press',
                   price: 39.99,
                   discountPercentage: 10,
                   finalPrice: 35.99,
@@ -58,7 +58,7 @@ describe('FeaturedProducts', () => {
 
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('h2')?.textContent?.trim()).toBe('Top-Rated Selection');
-    expect(el.textContent).toContain('Clean Code');
+    expect(el.textContent).toContain('Readable Code Workbook');
     expect(el.querySelector('a[href="/products/16"]')).toBeTruthy();
   });
 });

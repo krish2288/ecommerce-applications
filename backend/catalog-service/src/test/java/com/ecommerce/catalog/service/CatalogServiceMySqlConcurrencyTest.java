@@ -10,10 +10,12 @@ import com.ecommerce.catalog.repository.CategoryRepository;
 import com.ecommerce.catalog.repository.ProductRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -21,6 +23,9 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -566,6 +571,91 @@ class CatalogServiceMySqlConcurrencyTest {
                     .isEqualTo("DUPLICATE_CATEGORY");
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void flywayV3_replacesUnmodifiedDemoSeedsAndPreservesCustomizations() throws Exception {
+        // 1. Fresh DB migrated V1 -> V2 -> V3 preserves IDs, SKUs, categories, pricing & updates 6 demo rows
+        Product bk001 = productRepository.findBySku("BK-001").orElseThrow();
+        assertThat(bk001.getId()).isEqualTo(16L);
+        assertThat(bk001.getName()).isEqualTo("Readable Code Workbook");
+        assertThat(bk001.getBrand()).isEqualTo("Brevik Press");
+        assertThat(bk001.getDescription()).startsWith("Fictional demo catalog item:");
+        assertThat(bk001.getImageUrl()).isEqualTo("/images/products/bk-001-readable-code-workbook.webp");
+        assertThat(bk001.getPrice()).isEqualByComparingTo("39.99");
+        assertThat(bk001.getFinalPrice()).isEqualByComparingTo("35.99");
+
+        Product spt004 = productRepository.findBySku("SPT-004").orElseThrow();
+        assertThat(spt004.getId()).isEqualTo(24L);
+        assertThat(spt004.getName()).isEqualTo("Insulated Stainless Steel Water Bottle 1L");
+        assertThat(spt004.getBrand()).isEqualTo("TrailVessel");
+        assertThat(spt004.getDescription()).startsWith("Fictional demo catalog item:");
+        assertThat(spt004.getImageUrl()).isEqualTo("/images/products/spt-004-stainless-steel-water-bottle.webp");
+        assertThat(spt004.getPrice()).isEqualByComparingTo("24.99");
+
+        // 2. Previously migrated DB (V1 -> V2 -> custom edits -> V3) skips customized row and upgrades unmodified seeds
+        String host = System.getProperty("qa.mysql.host", "127.0.0.1");
+        String port = System.getProperty("qa.mysql.port", "3307");
+        String user = System.getProperty("qa.mysql.user", "root");
+        String pass = System.getProperty("qa.mysql.password", "BrevikQaMysql2026!");
+        String probeDb = "ecommerce_catalog_mig_" + suffix();
+        String baseUrl = "jdbc:mysql://" + host + ":" + port + "/?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";
+        String probeUrl = "jdbc:mysql://" + host + ":" + port + "/" + probeDb + "?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";
+
+        try (Connection rootConn = DriverManager.getConnection(baseUrl, user, pass);
+             Statement st = rootConn.createStatement()) {
+            st.execute("CREATE DATABASE `" + probeDb + "`");
+        }
+
+        try {
+            Flyway v2Flyway = Flyway.configure()
+                    .dataSource(probeUrl, user, pass)
+                    .locations("classpath:db/migration")
+                    .target("2")
+                    .load();
+            v2Flyway.migrate();
+
+            JdbcTemplate jdbc = new JdbcTemplate(
+                    new org.springframework.jdbc.datasource.DriverManagerDataSource(probeUrl, user, pass));
+            jdbc.update("UPDATE products SET name = 'Custom Preserved Workbook' WHERE sku = 'BK-001'");
+            jdbc.update("UPDATE products SET image_url = '/images/custom-pattern.webp' WHERE sku = 'BK-002'");
+            jdbc.update("UPDATE products SET name = 'spring boot in action' WHERE sku = 'BK-003'");
+            jdbc.update(
+                    "INSERT INTO products (sku, name, description, category_id, brand, price, discount_percentage, final_price, image_url, rating) "
+                            + "VALUES ('CUSTOM-001', 'Custom Demo Tool', 'Independent product', 1, 'CustomBrand', 19.00, 0.00, 19.00, '/images/custom.webp', 4.50)");
+
+            Flyway v3Flyway = Flyway.configure()
+                    .dataSource(probeUrl, user, pass)
+                    .locations("classpath:db/migration")
+                    .load();
+            v3Flyway.migrate();
+
+            assertThat(jdbc.queryForObject("SELECT name FROM products WHERE sku = 'BK-001'", String.class))
+                    .isEqualTo("Custom Preserved Workbook");
+            assertThat(jdbc.queryForObject("SELECT brand FROM products WHERE sku = 'BK-001'", String.class))
+                    .isEqualTo("Prentice Hall");
+            assertThat(jdbc.queryForObject("SELECT image_url FROM products WHERE sku = 'BK-002'", String.class))
+                    .isEqualTo("/images/custom-pattern.webp");
+            assertThat(jdbc.queryForObject("SELECT name FROM products WHERE sku = 'BK-002'", String.class))
+                    .isEqualTo("Design Patterns");
+            assertThat(jdbc.queryForObject("SELECT name FROM products WHERE sku = 'BK-003'", String.class))
+                    .isEqualTo("spring boot in action");
+            assertThat(jdbc.queryForObject("SELECT brand FROM products WHERE sku = 'BK-003'", String.class))
+                    .isEqualTo("Manning");
+            assertThat(jdbc.queryForObject("SELECT name FROM products WHERE sku = 'CUSTOM-001'", String.class))
+                    .isEqualTo("Custom Demo Tool");
+            assertThat(jdbc.queryForObject("SELECT name FROM products WHERE sku = 'BK-004'", String.class))
+                    .isEqualTo("Distributed Service Fieldbook");
+            assertThat(jdbc.queryForObject("SELECT name FROM products WHERE sku = 'BK-005'", String.class))
+                    .isEqualTo("Modern Web UI Workshop");
+            assertThat(jdbc.queryForObject("SELECT name FROM products WHERE sku = 'SPT-004'", String.class))
+                    .isEqualTo("Insulated Stainless Steel Water Bottle 1L");
+        } finally {
+            try (Connection rootConn = DriverManager.getConnection(baseUrl, user, pass);
+                 Statement st = rootConn.createStatement()) {
+                st.execute("DROP DATABASE IF EXISTS `" + probeDb + "`");
+            }
         }
     }
 
