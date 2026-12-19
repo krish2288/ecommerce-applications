@@ -393,41 +393,113 @@ jobs:
           test "${restarts}" -eq 0 && test "${oom}" = "false"
           echo "PASS TLS: CA and leaf certificate persisted across Caddy recreation (${LEAF_AFTER})" | tee -a reports/prod-stack/checks.txt
 
-          # 7. Resource telemetry across all 11 containers (including Caddy)
-          docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.PIDs}}" \
-            | tee reports/prod-stack/tls-docker-stats.txt
-          {
-            echo "=== cgroup v2 memory telemetry (11 containers incl. Caddy) ==="
+          # 7. Pre-benchmark resource telemetry across all 11 containers (including Caddy & validated cgroup v2 memory.stat)
+          capture_cgroup_snapshot() {
+            local label="$1"
+            echo "=== cgroup v2 memory telemetry: ${label} (11 containers incl. Caddy) ==="
             for svc in mysql kafka user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend caddy; do
               cid="$(BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" ps -q "${svc}")"
-              peak="$(docker exec "${cid}" sh -c 'cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo n/a' 2>/dev/null || echo n/a)"
-              curr="$(docker exec "${cid}" sh -c 'cat /sys/fs/cgroup/memory.current 2>/dev/null || echo n/a' 2>/dev/null || echo n/a)"
-              cpu_stat="$(docker exec "${cid}" sh -c 'grep -E "^usage_usec " /sys/fs/cgroup/cpu.stat 2>/dev/null || echo "usage_usec n/a"' 2>/dev/null || echo "usage_usec n/a")"
-              oom_ev="$(docker exec "${cid}" sh -c 'grep -E "^oom_kill " /sys/fs/cgroup/memory.events 2>/dev/null || echo "oom_kill n/a"' 2>/dev/null || echo "oom_kill n/a")"
-              restarts="$(docker inspect --format '{{.RestartCount}}' "${cid}" 2>/dev/null || echo n/a)"
-              echo "${svc}: current_bytes=${curr} peak_bytes=${peak} ${cpu_stat} ${oom_ev} restarts=${restarts}"
+              if [ -z "${cid}" ]; then
+                echo "FAIL cgroup telemetry (${label}): missing container id for ${svc}" >&2
+                return 1
+              fi
+              curr="$(docker exec "${cid}" cat /sys/fs/cgroup/memory.current)"
+              peak="$(docker exec "${cid}" cat /sys/fs/cgroup/memory.peak)"
+              mmax="$(docker exec "${cid}" cat /sys/fs/cgroup/memory.max)"
+              mstat_raw="$(docker exec "${cid}" cat /sys/fs/cgroup/memory.stat)"
+              cpu_raw="$(docker exec "${cid}" cat /sys/fs/cgroup/cpu.stat)"
+              mev_raw="$(docker exec "${cid}" cat /sys/fs/cgroup/memory.events)"
+              anon="$(printf '%s\n' "${mstat_raw}" | awk '$1=="anon" {print $2; exit}')"
+              file_b="$(printf '%s\n' "${mstat_raw}" | awk '$1=="file" {print $2; exit}')"
+              inact_f="$(printf '%s\n' "${mstat_raw}" | awk '$1=="inactive_file" {print $2; exit}')"
+              kernel_b="$(printf '%s\n' "${mstat_raw}" | awk '$1=="kernel" {print $2; exit}')"
+              usage_us="$(printf '%s\n' "${cpu_raw}" | awk '$1=="usage_usec" {print $2; exit}')"
+              oom_ev="$(printf '%s\n' "${mev_raw}" | awk '$1=="oom_kill" {print $2; exit}')"
+              restarts="$(docker inspect --format '{{.RestartCount}}' "${cid}")"
+              oom_flag="$(docker inspect --format '{{.State.OOMKilled}}' "${cid}")"
+              running="$(docker inspect --format '{{.State.Running}}' "${cid}")"
+              for field_spec in \
+                "memory.current=${curr}" "memory.peak=${peak}" "memory.max=${mmax}" \
+                "anon=${anon}" "file=${file_b}" "inactive_file=${inact_f}" "kernel=${kernel_b}" \
+                "usage_usec=${usage_us}" "oom_kill=${oom_ev}" "restarts=${restarts}"; do
+                fname="${field_spec%%=*}"
+                fval="${field_spec#*=}"
+                if [[ ! "${fval}" =~ ^[0-9]+$ ]]; then
+                  echo "FAIL cgroup telemetry (${label}): ${svc} invalid ${fname}='${fval}'" >&2
+                  return 1
+                fi
+              done
+              if [[ ! "${oom_flag}" =~ ^(true|false)$ ]] || [[ ! "${running}" =~ ^(true|false)$ ]]; then
+                echo "FAIL cgroup telemetry (${label}): ${svc} invalid oom_killed='${oom_flag}' running='${running}'" >&2
+                return 1
+              fi
+              echo "${svc}: current_bytes=${curr} peak_bytes=${peak} max_bytes=${mmax} anon=${anon} file=${file_b} inactive_file=${inact_f} kernel=${kernel_b} usage_usec=${usage_us} oom_kill=${oom_ev} oom_killed=${oom_flag} running=${running} restarts=${restarts}"
             done
-          } | tee reports/prod-stack/tls-cgroup-memory.txt
+          }
+          docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.PIDs}}" \
+            | tee reports/prod-stack/tls-docker-stats.txt
+          capture_cgroup_snapshot "pre-benchmark" | tee reports/prod-stack/tls-cgroup-memory.txt
 
-          # 8. Reproducible bounded resource & latency benchmark (private internal metrics + verified TLS workload)
+          # 8. Reproducible bounded resource, compression, Kafka & latency benchmark (private metrics + verified TLS)
           mkdir -p reports/prod-stack/benchmark
           docker image ls --format "table {{.Repository}}:{{.Tag}}\t{{.Size}}\t{{.ID}}" "local/brevik-*:val-${GITHUB_RUN_ID}" \
             | tee reports/prod-stack/benchmark/image-sizes.txt
 
-          # Confirm Nginx serves RFC 9239 text/javascript bundles with Content-Encoding: gzip over TLS.
-          MAIN_JS_PATH="$(curl -sf --cacert "${ROOT_CA}" --resolve "${TLS_HOST}:18443:127.0.0.1" "https://${TLS_HOST}:18443/" \
-            | grep -oE 'main-[A-Za-z0-9_-]+\.js' | head -n1)"
-          test -n "${MAIN_JS_PATH}"
+          # 8a. Positive static compression checks (JS + CSS) and negative API compression checks over CA-verified HTTPS.
+          INDEX_HTML="$(curl -sf --cacert "${ROOT_CA}" --resolve "${TLS_HOST}:18443:127.0.0.1" "https://${TLS_HOST}:18443/")"
+          MAIN_JS_PATH="$(printf '%s' "${INDEX_HTML}" | grep -oE 'main-[A-Za-z0-9_-]+\.js' | head -n1)"
+          STYLES_CSS_PATH="$(printf '%s' "${INDEX_HTML}" | grep -oE 'styles-[A-Za-z0-9_-]+\.css' | head -n1)"
+          test -n "${MAIN_JS_PATH}" && test -n "${STYLES_CSS_PATH}"
+
           JS_HDRS="$(curl -sS -D - -o /dev/null --compressed --cacert "${ROOT_CA}" --resolve "${TLS_HOST}:18443:127.0.0.1" \
             "https://${TLS_HOST}:18443/${MAIN_JS_PATH}" | tr -d '\r')"
-          echo "${JS_HDRS}" | grep -iE '^(HTTP/|content-type:|content-encoding:|cache-control:|vary:)' \
-            | tee reports/prod-stack/benchmark/nginx-gzip-headers.txt
-          echo "${JS_HDRS}" | grep -iq '^content-encoding: gzip' || { echo "FAIL: expected Content-Encoding: gzip on ${MAIN_JS_PATH}" >&2; exit 1; }
-          echo "PASS TLS: Nginx gzip verified on ${MAIN_JS_PATH}" | tee -a reports/prod-stack/checks.txt
+          CSS_HDRS="$(curl -sS -D - -o /dev/null --compressed --cacert "${ROOT_CA}" --resolve "${TLS_HOST}:18443:127.0.0.1" \
+            "https://${TLS_HOST}:18443/${STYLES_CSS_PATH}" | tr -d '\r')"
+          {
+            echo "--- static ${MAIN_JS_PATH} ---"
+            printf '%s\n' "${JS_HDRS}" | grep -iE '^(HTTP/|content-type:|content-encoding:|cache-control:|vary:)'
+            echo "--- static ${STYLES_CSS_PATH} ---"
+            printf '%s\n' "${CSS_HDRS}" | grep -iE '^(HTTP/|content-type:|content-encoding:|cache-control:|vary:)'
+          } | tee reports/prod-stack/benchmark/nginx-gzip-headers.txt
+          printf '%s\n' "${JS_HDRS}" | grep -iq '^content-encoding: gzip' || { echo "FAIL: expected Content-Encoding: gzip on ${MAIN_JS_PATH}" >&2; exit 1; }
+          printf '%s\n' "${JS_HDRS}" | grep -iq '^cache-control:.*immutable' || { echo "FAIL: expected immutable cache header on ${MAIN_JS_PATH}" >&2; exit 1; }
+          printf '%s\n' "${CSS_HDRS}" | grep -iq '^content-encoding: gzip' || { echo "FAIL: expected Content-Encoding: gzip on ${STYLES_CSS_PATH}" >&2; exit 1; }
+          echo "PASS TLS: Nginx gzip verified on static JS/CSS (${MAIN_JS_PATH}, ${STYLES_CSS_PATH})" | tee -a reports/prod-stack/checks.txt
 
-          # Bounded concurrent HTTPS workload (strict SNI/hostname + CA verification, zero -k, token via stdin)
+          # Negative compression checks on public & authenticated API routes (never print auth body).
+          API_CAT_HDRS="$(curl -sS -D - -o /dev/null --compressed --cacert "${ROOT_CA}" --resolve "${TLS_HOST}:18443:127.0.0.1" \
+            "https://${TLS_HOST}:18443/api/products?page=0&size=12" | tr -d '\r')"
+          API_ME_HDRS="$(printf 'silent\nshow-error\ncompressed\ndump-header = "-"\noutput = "/dev/null"\ncacert = "%s"\nresolve = "%s:18443:127.0.0.1"\nheader = "Authorization: Bearer %s"\nurl = "https://%s:18443/api/users/me"\n' \
+            "${ROOT_CA}" "${TLS_HOST}" "${TOKEN}" "${TLS_HOST}" | curl -K - | tr -d '\r')"
+          API_LOGIN_HDRS="$(curl -sS -D - -o /dev/null --compressed --cacert "${ROOT_CA}" --resolve "${TLS_HOST}:18443:127.0.0.1" \
+            -X POST -H 'Content-Type: application/json' \
+            -d "{\"email\":\"${TLS_EMAIL}\",\"password\":\"${TLS_PASS}\"}" \
+            "https://${TLS_HOST}:18443/api/auth/login" | tr -d '\r')"
+          {
+            echo "--- api GET /api/products ---"
+            printf '%s\n' "${API_CAT_HDRS}" | grep -iE '^(HTTP/|content-type:|content-encoding:|cache-control:|vary:)'
+            echo "--- api GET /api/users/me ---"
+            printf '%s\n' "${API_ME_HDRS}" | grep -iE '^(HTTP/|content-type:|content-encoding:|cache-control:|vary:)'
+            echo "--- api POST /api/auth/login (headers only) ---"
+            printf '%s\n' "${API_LOGIN_HDRS}" | grep -iE '^(HTTP/|content-type:|content-encoding:|cache-control:|vary:)'
+          } | tee reports/prod-stack/benchmark/nginx-api-no-gzip-headers.txt
+          for label_hdr in "products" "users_me" "auth_login"; do
+            case "${label_hdr}" in
+              products) hdrs="${API_CAT_HDRS}" ;;
+              users_me) hdrs="${API_ME_HDRS}" ;;
+              auth_login) hdrs="${API_LOGIN_HDRS}" ;;
+            esac
+            printf '%s\n' "${hdrs}" | head -n1 | grep -qE ' 200\b' || { echo "FAIL: unexpected status on API no-gzip check (${label_hdr})" >&2; exit 1; }
+            if printf '%s\n' "${hdrs}" | grep -iq '^content-encoding:'; then
+              echo "FAIL: unexpected Content-Encoding header on API response (${label_hdr})" >&2
+              exit 1
+            fi
+          done
+          echo "PASS TLS: API gzip disabled verified on /api/products, /api/users/me, /api/auth/login" | tee -a reports/prod-stack/checks.txt
+
+          # 8b. Bounded concurrent HTTPS workload (88 requests; fails closed on any HTTP error)
           BENCH_TOKEN="${TOKEN}" BENCH_HOST="${TLS_HOST}" BENCH_CA="${ROOT_CA}" python3 - <<'PY' | tee reports/prod-stack/benchmark/latency-summary.txt
-          import concurrent.futures, os, subprocess, time
+          import concurrent.futures, os, subprocess, sys, time
 
           host = os.environ["BENCH_HOST"]
           ca = os.environ["BENCH_CA"]
@@ -474,8 +546,12 @@ jobs:
           ]
           # Warm up once per endpoint (excluded from percentiles).
           for _, path, auth, _, _ in workloads:
-              timed_get(path, auth)
+              _, ok, code = timed_get(path, auth)
+              if not ok:
+                  print(f"FAIL warmup {path}: HTTP {code}", file=sys.stderr)
+                  sys.exit(1)
 
+          total_errs = 0
           print("=== Bounded HTTPS Concurrent Latency Benchmark ===")
           for name, path, auth, total, workers in workloads:
               t_start = time.perf_counter()
@@ -484,41 +560,344 @@ jobs:
               elapsed = max(time.perf_counter() - t_start, 0.001)
               lat = [r[0] for r in results]
               errs = sum(1 for r in results if not r[1])
+              total_errs += errs
               rps = len(results) / elapsed
               print(f"{name}: n={total} c={workers} p50={pct(lat,50):.1f}ms p95={pct(lat,95):.1f}ms p99={pct(lat,99):.1f}ms rps={rps:.1f} err={errs}")
+          if total_errs > 0:
+              print(f"FAIL: benchmark recorded {total_errs} HTTP error(s)", file=sys.stderr)
+              sys.exit(1)
           PY
 
-          # Private internal JVM heap/non-heap/thread/HikariCP telemetry (never exposed through Nginx).
-          {
-            echo "=== Private Actuator JVM & Hikari Metrics ==="
-            for spec in \
-              "user-service:8081" "catalog-service:8082" "inventory-service:8083" \
-              "order-service:8084" "payment-service:8085" "notification-service:8086" \
-              "gateway-service:8080"; do
-              svc="${spec%%:*}"
-              port="${spec#*:}"
-              cid="$(BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" ps -q "${svc}")"
-              metrics="$(docker exec "${cid}" sh -c "
-                for m in 'jvm.memory.used?tag=area:heap' 'jvm.memory.used?tag=area:nonheap' 'jvm.threads.live' 'hikaricp.connections.active'; do
-                  val=\$(curl -sf --max-time 3 \"http://127.0.0.1:${port}/actuator/metrics/\${m}\" 2>/dev/null | sed -n 's/.*\"value\":\\([0-9.E+-]*\\).*/\\1/p' | head -n1)
-                  printf '%s=%s ' \"\${m}\" \"\${val:-n/a}\"
-                done
-              " 2>/dev/null || echo 'metrics=unavailable')"
-              echo "${svc}: ${metrics}"
-            done
-          } | tee reports/prod-stack/benchmark/jvm-metrics.txt
+          # 8c. Bounded Kafka event-processing lifecycle (unique test order -> payment -> deduction -> notification)
+          BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" exec -T -e KAFKA_HEAP_OPTS='-Xms32m -Xmx64m' -e KAFKA_JVM_PERFORMANCE_OPTS='-XX:+UseSerialGC' kafka \
+            /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server 127.0.0.1:9092 --describe --all-groups \
+            > reports/prod-stack/benchmark/kafka-offsets-before.txt
+          test -s reports/prod-stack/benchmark/kafka-offsets-before.txt || { echo "FAIL: empty Kafka baseline offsets file" >&2; exit 1; }
 
-          # MySQL active connections & Kafka consumer group lag.
+          KAFKA_TOKEN="${TOKEN}" KAFKA_HOST="${TLS_HOST}" KAFKA_CA="${ROOT_CA}" KAFKA_RUN_ID="${GITHUB_RUN_ID}" \
+            python3 - <<'PY' | tee reports/prod-stack/benchmark/kafka-lifecycle.txt
+          import json, os, subprocess, sys, time, uuid
+
+          host = os.environ["KAFKA_HOST"]
+          ca = os.environ["KAFKA_CA"]
+          token = os.environ["KAFKA_TOKEN"]
+          run_id = os.environ["KAFKA_RUN_ID"]
+
+          def api(method, path, body=None, auth=True, headers=None):
+              cfg = [
+                  'silent', 'show-error', 'compressed',
+                  f'cacert = "{ca}"',
+                  f'resolve = "{host}:18443:127.0.0.1"',
+                  'connect-timeout = 5',
+                  'max-time = 15',
+                  f'request = "{method}"',
+                  'write-out = "\\n%{http_code}"',
+                  f'url = "https://{host}:18443{path}"',
+              ]
+              if auth:
+                  cfg.append(f'header = "Authorization: Bearer {token}"')
+              if headers:
+                  for k, v in headers.items():
+                      cfg.append(f'header = "{k}: {v}"')
+              cmd = ["curl", "-K", "-"]
+              if body is not None:
+                  cfg.append('header = "Content-Type: application/json"')
+                  cmd.extend(["--data-binary", json.dumps(body)])
+              proc = subprocess.run(cmd, input="\n".join(cfg) + "\n", text=True, capture_output=True, check=False)
+              if proc.returncode != 0:
+                  raise RuntimeError(f"{method} {path} curl rc={proc.returncode}")
+              raw, _, status_str = proc.stdout.rpartition("\n")
+              status = int(status_str.strip()) if status_str.strip().isdigit() else 0
+              data = json.loads(raw) if raw.strip().startswith("{") else {}
+              return status, data
+
+          code, inv0 = api("GET", "/api/inventory/1", auth=False)
+          if code != 200 or "data" not in inv0:
+              sys.exit(f"FAIL kafka lifecycle: initial inventory GET {code}")
+          avail0 = inv0["data"]["availableQuantity"]
+          resv0 = inv0["data"]["reservedQuantity"]
+
+          code, cart_res = api("POST", "/api/cart/items", {"productId": 1, "quantity": 1})
+          if code not in (200, 201):
+              sys.exit(f"FAIL kafka lifecycle: add to cart HTTP {code}")
+
+          ord_key = f"val-ord-{run_id}-{uuid.uuid4().hex[:12]}"
+          code, ord_res = api("POST", "/api/orders",
+                              {"shippingAddress": "221B Validation Lane, Mumbai 400001"},
+                              headers={"Idempotency-Key": ord_key})
+          if code not in (200, 201) or "data" not in ord_res:
+              sys.exit(f"FAIL kafka lifecycle: create order HTTP {code}")
+          order_id = ord_res["data"]["id"]
+          final_amt = ord_res["data"]["finalAmount"]
+          currency = ord_res["data"]["currency"]
+
+          reserved = False
+          for _ in range(30):
+              code, o = api("GET", f"/api/orders/{order_id}")
+              if code == 200 and o.get("data", {}).get("inventoryStatus") == "RESERVED":
+                  reserved = True
+                  break
+              time.sleep(1)
+          if not reserved:
+              sys.exit(f"FAIL kafka lifecycle: order {order_id} did not reach inventoryStatus=RESERVED")
+
+          code, inv1 = api("GET", "/api/inventory/1", auth=False)
+          if code != 200 or inv1["data"]["availableQuantity"] != avail0 - 1 or inv1["data"]["reservedQuantity"] != resv0 + 1:
+              sys.exit(f"FAIL kafka lifecycle: reservation stock mismatch before=({avail0},{resv0}) after=({inv1.get('data',{}).get('availableQuantity')},{inv1.get('data',{}).get('reservedQuantity')})")
+
+          pay_key = f"val-pay-{run_id}-{uuid.uuid4().hex[:12]}"
+          code, pay_res = api("POST", "/api/payments",
+                              {"orderId": order_id, "amount": final_amt, "currency": currency, "paymentMethod": "CARD"},
+                              headers={"Idempotency-Key": pay_key})
+          if code not in (200, 201) or pay_res.get("data", {}).get("status") != "COMPLETED":
+              sys.exit(f"FAIL kafka lifecycle: payment HTTP {code} status={pay_res.get('data',{}).get('status')}")
+
+          confirmed = False
+          for _ in range(30):
+              code, o = api("GET", f"/api/orders/{order_id}")
+              d = o.get("data", {}) if code == 200 else {}
+              if d.get("orderStatus") == "CONFIRMED" and d.get("paymentStatus") == "COMPLETED" and d.get("inventoryStatus") == "CONFIRMED":
+                  confirmed = True
+                  break
+              time.sleep(1)
+          if not confirmed:
+              sys.exit(f"FAIL kafka lifecycle: order {order_id} did not reach CONFIRMED/COMPLETED/CONFIRMED")
+
+          deducted = False
+          for _ in range(20):
+              code, inv2 = api("GET", "/api/inventory/1", auth=False)
+              d = inv2.get("data", {}) if code == 200 else {}
+              if d.get("availableQuantity") == avail0 - 1 and d.get("reservedQuantity") == resv0:
+                  deducted = True
+                  break
+              time.sleep(1)
+          if not deducted:
+              sys.exit(f"FAIL kafka lifecycle: stock deduction did not converge for product 1")
+
+          notif_ok = False
+          for _ in range(20):
+              code, nres = api("GET", "/api/notifications?page=0&size=20")
+              items = nres.get("data", {}).get("content", []) if code == 200 else []
+              if any(item.get("orderId") == order_id for item in items):
+                  notif_ok = True
+                  break
+              time.sleep(1)
+          if not notif_ok:
+              sys.exit(f"FAIL kafka lifecycle: no customer notification persisted for order {order_id}")
+
+          print(f"PASS kafka lifecycle: orderId={order_id} reserved->paid->confirmed->deducted->notified (avail {avail0}->{avail0-1}, resv {resv0}->{resv0+1}->{resv0})")
+          PY
+
+          # Poll consumer offsets until all 4 groups advance and drain to LAG == 0 (never pass on empty topics / missing offsets).
+          for i in $(seq 1 20); do
+            BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" exec -T -e KAFKA_HEAP_OPTS='-Xms32m -Xmx64m' -e KAFKA_JVM_PERFORMANCE_OPTS='-XX:+UseSerialGC' kafka \
+              /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server 127.0.0.1:9092 --describe --all-groups 2>/dev/null \
+              > reports/prod-stack/benchmark/kafka-offsets-after.txt || true
+            if python3 - reports/prod-stack/benchmark/kafka-offsets-before.txt reports/prod-stack/benchmark/kafka-offsets-after.txt <<'PY' > reports/prod-stack/benchmark/kafka-lag.txt 2>&1
+          import sys
+
+          def parse_offsets(path, allow_uncommitted=False):
+              rows = {}
+              with open(path, encoding="utf-8") as fh:
+                  for line in fh:
+                      parts = line.split()
+                      if len(parts) < 6 or parts[0] == "GROUP":
+                          continue
+                      grp, topic, part, cur, end, lag = parts[:6]
+                      if not (part.isdigit() and end.isdigit()):
+                          return None, f"non-numeric partition/log-end row: {grp} {topic} p={part} cur={cur} end={end} lag={lag}"
+                      if cur.isdigit() and lag.isdigit():
+                          rows[(grp, topic, int(part))] = (int(cur), int(end), int(lag))
+                      elif allow_uncommitted and cur == "-" and lag in ("-", "0"):
+                          rows[(grp, topic, int(part))] = (None, int(end), None)
+                      else:
+                          return None, f"non-numeric offset row: {grp} {topic} p={part} cur={cur} end={end} lag={lag}"
+              return rows, None
+
+          before, err_b = parse_offsets(sys.argv[1], allow_uncommitted=True)
+          after, err_a = parse_offsets(sys.argv[2], allow_uncommitted=False)
+          if err_b:
+              sys.exit(f"FAIL before-offsets parse: {err_b}")
+          if err_a:
+              sys.exit(f"FAIL after-offsets parse: {err_a}")
+
+          expected_pairs = {
+              ("inventory-service-group", "order-events"),
+              ("payment-service-group", "order-events"),
+              ("notification-service-group", "order-events"),
+              ("order-service-group", "inventory-events"),
+              ("notification-service-group", "inventory-events"),
+              ("order-service-group", "payment-events"),
+              ("notification-service-group", "payment-events"),
+          }
+          if not before:
+              sys.exit("FAIL: empty Kafka baseline offsets")
+          if not after:
+              sys.exit("FAIL: no Kafka consumer group offsets found after workload")
+
+          before_pairs = {(g, t) for (g, t, _) in before}
+          missing_before = sorted(expected_pairs - before_pairs)
+          if missing_before:
+              sys.exit(f"FAIL: missing expected baseline consumer-group/topic offsets: {missing_before}")
+
+          present_pairs = {(g, t) for (g, t, _) in after}
+          missing_after = sorted(expected_pairs - present_pairs)
+          if missing_after:
+              sys.exit(f"FAIL: missing expected post-workload consumer-group/topic offsets: {missing_after}")
+
+          for (g, t, p), (cur, end, lag) in sorted(after.items()):
+              if end <= 0:
+                  sys.exit(f"FAIL: empty topic offset for {g}/{t}[{p}] end={end}")
+              if lag != 0 or cur != end:
+                  sys.exit(f"FAIL: non-zero lag for {g}/{t}[{p}] cur={cur} end={end} lag={lag}")
+
+          for pair in sorted(expected_pairs):
+              b_rows = [v for (g, t, _), v in before.items() if (g, t) == pair]
+              a_rows = [v for (g, t, _), v in after.items() if (g, t) == pair]
+              b_end = sum(v[1] for v in b_rows)
+              a_end = sum(v[1] for v in a_rows)
+              a_cur = sum(v[0] for v in a_rows)
+              if a_end <= b_end:
+                  sys.exit(f"FAIL: log-end offsets did not advance for {pair}: before_end={b_end} after_end={a_end}")
+              if all(v[0] is not None for v in b_rows):
+                  b_cur = sum(v[0] for v in b_rows)
+                  if a_cur <= b_cur:
+                      sys.exit(f"FAIL: committed offsets did not advance for {pair}: before_cur={b_cur} after_cur={a_cur}")
+                  cur_summary = f"{b_cur}->{a_cur}"
+              else:
+                  if a_cur <= 0:
+                      sys.exit(f"FAIL: uncommitted baseline did not advance to positive offset for {pair}: after_cur={a_cur}")
+                  cur_summary = f"uncommitted->{a_cur}"
+              print(f"PASS kafka {pair[0]}/{pair[1]}: cur {cur_summary}, end {b_end}->{a_end}, lag=0")
+          PY
+            then
+              cat reports/prod-stack/benchmark/kafka-lag.txt
+              echo "PASS TLS: Kafka consumer advancement and zero lag verified (attempt ${i})" | tee -a reports/prod-stack/checks.txt
+              break
+            fi
+            if [ "${i}" -eq 20 ]; then
+              cat reports/prod-stack/benchmark/kafka-lag.txt >&2
+              exit 1
+            fi
+            sleep 1
+          done
+
+          # 8d. Private internal JVM & HikariCP metrics via existing authenticated test token (JSON parsed, no sed)
+          METRICS_TOKEN="${TOKEN}" python3 - "${TLS_HOST}" <<'PY' | tee reports/prod-stack/benchmark/jvm-metrics.txt
+          import json, os, subprocess, sys
+
+          host = sys.argv[1]
+          token = os.environ["METRICS_TOKEN"]
+          services = [
+              ("user-service", 8081, True),
+              ("catalog-service", 8082, True),
+              ("inventory-service", 8083, True),
+              ("order-service", 8084, True),
+              ("payment-service", 8085, True),
+              ("notification-service", 8086, True),
+              ("gateway-service", 8080, False),
+          ]
+          jvm_metrics = [
+              ("heap_used", "jvm.memory.used?tag=area:heap"),
+              ("heap_committed", "jvm.memory.committed?tag=area:heap"),
+              ("nonheap_used", "jvm.memory.used?tag=area:nonheap"),
+              ("nonheap_committed", "jvm.memory.committed?tag=area:nonheap"),
+              ("threads_live", "jvm.threads.live"),
+          ]
+          hikari_metrics = [
+              ("hikari_active", "hikaricp.connections.active"),
+              ("hikari_max", "hikaricp.connections.max"),
+          ]
+
+          failures = []
+          print("=== Private Authenticated Actuator JVM & Hikari Metrics ===")
+          for svc, port, has_db in services:
+              cid_proc = subprocess.run(
+                  ["docker", "compose", "-f", "infrastructure/docker/docker-compose.prod.yml",
+                   "-f", "infrastructure/docker/docker-compose.tls.yml",
+                   "-f", os.path.join(os.environ["RUNNER_TEMP"], "docker-compose.tls-loopback.yml"),
+                   "--env-file", os.path.join(os.environ["RUNNER_TEMP"], "brevik-val.env"),
+                   "ps", "-q", svc],
+                  env={**os.environ, "BREVIK_DOMAIN": host},
+                  text=True, capture_output=True, check=False,
+              )
+              cid = cid_proc.stdout.strip()
+              if not cid:
+                  failures.append(f"{svc}: container id missing")
+                  continue
+              parts = []
+              for key, path in jvm_metrics + hikari_metrics:
+                  is_hikari = key.startswith("hikari_")
+                  if is_hikari and not has_db:
+                      parts.append(f"{key}=NOT_APPLICABLE")
+                      continue
+                  cfg = "\n".join([
+                      "silent", "show-error", "max-time = 4",
+                      'write-out = "\\n%{http_code}"',
+                      f'header = "Authorization: Bearer {token}"',
+                      f'url = "http://127.0.0.1:{port}/actuator/metrics/{path}"',
+                  ]) + "\n"
+                  proc = subprocess.run(
+                      ["docker", "exec", "-i", cid, "curl", "-K", "-"],
+                      input=cfg, text=True, capture_output=True, check=False,
+                  )
+                  raw, _, status_str = proc.stdout.rpartition("\n")
+                  status = int(status_str.strip()) if status_str.strip().isdigit() else 0
+                  if proc.returncode != 0 or status != 200:
+                      failures.append(f"{svc}.{key}: HTTP {status} rc={proc.returncode}")
+                      parts.append(f"{key}=COLLECTION_ERROR(http={status})")
+                      continue
+                  try:
+                      payload = json.loads(raw)
+                      val = payload["measurements"][0]["value"]
+                      if not isinstance(val, (int, float)):
+                          raise ValueError("non-numeric value")
+                      parts.append(f"{key}={val}")
+                  except Exception as exc:
+                      failures.append(f"{svc}.{key}: JSON parse error ({exc})")
+                      parts.append(f"{key}=COLLECTION_ERROR(parse)")
+              print(f"{svc}: " + " ".join(parts))
+
+          if failures:
+              print("FAIL metrics collection: " + "; ".join(failures), file=sys.stderr)
+              sys.exit(1)
+          PY
+          echo "PASS TLS: private authenticated JVM/Hikari metrics collected (0 failures)" | tee -a reports/prod-stack/checks.txt
+
+          # MySQL active connections & post-benchmark cgroup v2 resource/OOM/health verification.
           MYSQL_ROOT_PASSWORD="$(grep -E '^MYSQL_ROOT_PASSWORD=' "${ENV_FILE}" | head -n1 | cut -d= -f2-)"
           MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" exec -T -e MYSQL_PWD mysql \
             mysql -u root -N -e "SHOW STATUS LIKE 'Threads_connected';" | tee reports/prod-stack/benchmark/mysql-connections.txt
-          BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" exec -T -e KAFKA_HEAP_OPTS='-Xms32m -Xmx64m' -e KAFKA_JVM_PERFORMANCE_OPTS='-XX:+UseSerialGC' kafka \
-            /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server 127.0.0.1:9092 --describe --all-groups 2>/dev/null \
-            | tee reports/prod-stack/benchmark/kafka-lag.txt || true
-
-          # Post-benchmark memory/CPU peak snapshot across all 11 containers.
           docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.PIDs}}" \
             | tee reports/prod-stack/benchmark/post-bench-docker-stats.txt
+          capture_cgroup_snapshot "post-benchmark" | tee reports/prod-stack/benchmark/post-bench-cgroup-memory.txt
+          for svc in mysql kafka user-service catalog-service inventory-service order-service payment-service notification-service gateway-service frontend caddy; do
+            cid="$(BREVIK_DOMAIN="${TLS_HOST}" "${COMPOSE_TLS[@]}" ps -q "${svc}")"
+            if [ -z "${cid}" ]; then
+              echo "FAIL post-benchmark health: missing container id for ${svc}" >&2
+              exit 1
+            fi
+            running="$(docker inspect --format '{{.State.Running}}' "${cid}")"
+            restarts="$(docker inspect --format '{{.RestartCount}}' "${cid}")"
+            oom_flag="$(docker inspect --format '{{.State.OOMKilled}}' "${cid}")"
+            oom_ev="$(docker exec "${cid}" cat /sys/fs/cgroup/memory.events | awk '$1=="oom_kill" {print $2; exit}')"
+            health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}NO_HEALTHCHECK{{end}}' "${cid}")"
+            if [[ ! "${restarts}" =~ ^[0-9]+$ ]] || [[ ! "${oom_ev}" =~ ^[0-9]+$ ]]; then
+              echo "FAIL post-benchmark telemetry: ${svc} invalid restarts='${restarts}' oom_kill='${oom_ev}'" >&2
+              exit 1
+            fi
+            if [ "${running}" != "true" ] || [ "${restarts}" -ne 0 ] || [ "${oom_flag}" != "false" ] || [ "${oom_ev}" -ne 0 ]; then
+              echo "FAIL post-benchmark health: ${svc} running=${running} restarts=${restarts} oom_killed=${oom_flag} oom_kill=${oom_ev} health=${health}" >&2
+              exit 1
+            fi
+            if [ "${svc}" = "caddy" ]; then
+              echo "INFO post-benchmark ${svc}: running=true health=${health} (no container HEALTHCHECK configured)"
+            elif [ "${health}" != "healthy" ]; then
+              echo "FAIL post-benchmark health: ${svc} expected healthy, got ${health}" >&2
+              exit 1
+            fi
+          done
+          echo "PASS TLS: post-benchmark running state, healthchecks (10/10; caddy=NO_HEALTHCHECK) & zero OOM kills verified across all 11 containers" | tee -a reports/prod-stack/checks.txt
 
       - name: Capture sanitized failure diagnostics and logs if validation failed
         if: failure()
@@ -667,7 +1046,7 @@ jobs:
               echo ""
               echo "## Runtime Efficiency Benchmark (Bounded, Verified TLS)"
               echo '```text'
-              for bf in image-sizes.txt nginx-gzip-headers.txt latency-summary.txt jvm-metrics.txt mysql-connections.txt kafka-lag.txt post-bench-docker-stats.txt; do
+              for bf in image-sizes.txt nginx-gzip-headers.txt nginx-api-no-gzip-headers.txt latency-summary.txt kafka-lifecycle.txt kafka-lag.txt jvm-metrics.txt mysql-connections.txt post-bench-docker-stats.txt post-bench-cgroup-memory.txt; do
                 [ -f "reports/prod-stack/benchmark/${bf}" ] && { echo "--- ${bf} ---"; cat "reports/prod-stack/benchmark/${bf}"; }
               done
               echo '```'
