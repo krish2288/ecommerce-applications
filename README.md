@@ -419,12 +419,18 @@ _(Run `./mvnw.cmd` and `npm.cmd` on Windows PowerShell where `.ps1` script execu
 
 ## Performance and Reliability
 
-- **Bounded Container Limits (`docker-compose.prod.yml` + `docker-compose.tls.yml`):** Combined `mem_limit` ceiling across 11 containers is `3,648 MiB` (`512m` MySQL, `512m` Kafka, `320m–384m` per Java service, `64m` Nginx, `64m` Caddy).
+- **Bounded Container Limits (`docker-compose.prod.yml` + `docker-compose.tls.yml`):** Combined `mem_limit` ceiling across 11 containers is `3,760 MiB` (`512m` MySQL, `512m` Kafka, `320m–416m` per Java service, `64m` Nginx, `64m` Caddy).
 - **JVM & Runtime Tuning:** `MALLOC_ARENA_MAX=2`, `UseSerialGC`, `MaxMetaspaceSize=128m`, `CompressedClassSpaceSize=64m`, `ReservedCodeCacheSize=64m`, `MaxDirectMemorySize=32m` (`48m` Gateway), `-Xss512k`, `-XX:+ExitOnOutOfMemoryError`, Tomcat `32/4` threads, HikariCP `max=5 / min-idle=1`, MySQL `--innodb-buffer-pool-size=128M` / `--performance-schema=OFF`, Kafka `-Xms192m -Xmx256m` broker + `-Xms32m -Xmx64m` `UseSerialGC` healthcheck.
+- **Verified Hosted Validation Results ([`prod-stack-validation.yml`](.github/workflows/prod-stack-validation.yml), run [`50437210228`](https://github.com/krish2288/ecommerce-applications/actions/runs/50437210228)):**
+  - `54/54` runtime checks passed (base + TLS stack, private networking, Flyway, MySQL backup/tamper-reject/restore, restart persistence, Nginx static gzip / API no-gzip boundaries, and private authenticated JVM/Hikari metrics).
+  - `11/11` container image Trivy scans passed with zero High or Critical vulnerabilities.
+  - `88/88` concurrent HTTPS benchmark requests succeeded with zero errors.
+  - Zero final Kafka consumer lag across all order, inventory, payment, and notification groups after the isolated order-to-payment lifecycle.
+  - `2.63 GiB` total post-benchmark memory usage across all 11 containers (`3,760 MiB` combined limits), with zero OOM kills and zero unexpected restarts.
 - **Measured Local Artifact & Compression Results:**
   - `gateway-service-1.0.0.jar` shrank from `56.45 MiB` to `34.44 MiB` (`-39.00%`, `95` → `87` libs) after excluding unused `bcprov-jdk18on` and `netty-codec-http3` / five `netty-codec-native-quic` OS classifiers. _(Artifact size savings do not imply equivalent RAM savings.)_
   - Local gzip level-5 compression across `frontend/dist/brevik-frontend/browser` measured `2,159.07 KiB` → `600.56 KiB` (`72.18%` saved across 84 JS files; `main-*.js` `417,984 B` → `129,227 B`, `69.08%`).
-- **Bounded CI Benchmark Scope:** `prod-stack-validation.yml` runs a bounded concurrent HTTPS workload (`88` measured GET requests across catalog, search, inventory, `/users/me`, and `/cart`), an isolated Kafka order-to-payment lifecycle verifying zero final lag, authenticated private JVM/Hikari metrics collection, and cgroup v2 `memory.stat` / `oom_kill` checks. These are **bounded CI verification checks, not production-scale load tests**.
+- **Bounded CI Benchmark Scope:** These checks run inside ephemeral GitHub-hosted Linux runners with a bounded concurrent HTTPS workload (`88` measured GET requests across catalog, search, inventory, `/users/me`, and `/cart`) and one isolated order-to-payment Kafka lifecycle. They are **bounded CI verification checks, not production-scale load tests**.
 - **Operational Safety:** Atomic single-transaction `backup-mysql.sh`, SHA-256 tamper-checking `restore-mysql.sh`, and container restart persistence checks for MySQL, Kafka, Gateway DNS re-resolution, and Caddy certificates.
 
 ---
