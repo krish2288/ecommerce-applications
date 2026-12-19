@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
@@ -23,6 +25,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import javax.crypto.SecretKey;
 import java.util.Date;
+import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -205,5 +208,34 @@ class InventorySecurityIntegrationTest {
         mockMvc.perform(get("/api/inventory/1"))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.errorCode").value("INTERNAL_ERROR"));
+    }
+
+    @Test
+    @DisplayName("GET /api/inventory/paged enforces ADMIN RBAC and returns paginated payload")
+    void pagedInventory_EnforcesAdminRbac() throws Exception {
+        mockMvc.perform(get("/api/inventory/paged"))
+                .andExpect(status().isUnauthorized());
+
+        String customerToken = signToken(10L, "customer@example.com", "CUSTOMER", 60000L);
+        mockMvc.perform(get("/api/inventory/paged")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isForbidden());
+
+        String adminToken = signToken(1L, "admin@example.com", "ADMIN", 60000L);
+        InventoryDTO dto = new InventoryDTO();
+        dto.setProductId(1L);
+        dto.setSku("ELEC-001");
+        dto.setAvailableQuantity(10);
+        when(inventoryService.getInventoryPage(0, 10, "productId", "asc", "ELEC", false))
+                .thenReturn(new PageImpl<>(List.of(dto), PageRequest.of(0, 10), 1));
+
+        mockMvc.perform(get("/api/inventory/paged")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .param("page", "0")
+                        .param("size", "10")
+                        .param("search", "ELEC"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].sku").value("ELEC-001"))
+                .andExpect(jsonPath("$.data.totalElements").value(1));
     }
 }

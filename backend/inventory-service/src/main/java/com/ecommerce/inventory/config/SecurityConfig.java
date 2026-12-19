@@ -49,7 +49,7 @@ public class SecurityConfig {
                         writeErrorResponse(response, HttpServletResponse.SC_FORBIDDEN,
                                 "Administrator privileges are required for this operation", "FORBIDDEN")))
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers(HttpMethod.GET, "/api/inventory/low-stock").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/inventory/low-stock", "/api/inventory/paged").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/inventory/check/*", "/api/inventory/*").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/inventory").hasRole("ADMIN")
                 .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()

@@ -9,6 +9,7 @@ import {
   signal,
   untracked,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   AbstractControl,
   FormBuilder,
@@ -200,10 +201,10 @@ export class AdminInventoryAdjustDrawer {
   });
 
   constructor() {
-    this.addStockForm.valueChanges.subscribe(() => {
+    this.addStockForm.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
       this.formDirtyTick.update((v) => v + 1);
     });
-    this.thresholdForm.valueChanges.subscribe(() => {
+    this.thresholdForm.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
       this.formDirtyTick.update((v) => v + 1);
     });
 

@@ -14,10 +14,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -354,5 +360,31 @@ class InventoryServiceTest {
         InventoryDTO updated = inventoryService.updateInventory(1L, boundaryReq);
         assertEquals(Integer.MAX_VALUE - 10, updated.getAvailableQuantity());
         assertEquals(10, updated.getReservedQuantity());
+    }
+
+    @Test
+    @DisplayName("Get Inventory Page - Clamps page/size, allowlists sortBy, trims search, and maps DTOs")
+    void getInventoryPage_ClampsBoundsAndAllowlistsSort() {
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        when(inventoryRepository.findPaged(eq("ELEC"), eq(true), pageableCaptor.capture()))
+                .thenReturn(new PageImpl<>(List.of(testInventory)));
+
+        Page<InventoryDTO> page = inventoryService.getInventoryPage(-3, 500, "maliciousField", "desc", "  ELEC  ", true);
+        assertEquals(1, page.getTotalElements());
+        assertEquals("ELEC-001", page.getContent().get(0).getSku());
+
+        Pageable captured = pageableCaptor.getValue();
+        assertEquals(0, captured.getPageNumber());
+        assertEquals(100, captured.getPageSize());
+        assertEquals(Sort.Direction.DESC, captured.getSort().getOrderFor("productId").getDirection());
+
+        when(inventoryRepository.findPaged(isNull(), eq(false), pageableCaptor.capture()))
+                .thenReturn(new PageImpl<>(List.of(testInventory)));
+        inventoryService.getInventoryPage(1, 0, "availableQuantity", "asc", "   ", false);
+        Pageable captured2 = pageableCaptor.getValue();
+        assertEquals(1, captured2.getPageNumber());
+        assertEquals(1, captured2.getPageSize());
+        assertEquals(Sort.Direction.ASC, captured2.getSort().getOrderFor("availableQuantity").getDirection());
+        assertEquals(Sort.Direction.ASC, captured2.getSort().getOrderFor("id").getDirection());
     }
 }

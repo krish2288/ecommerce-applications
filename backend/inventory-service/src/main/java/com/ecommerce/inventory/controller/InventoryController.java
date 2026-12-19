@@ -4,6 +4,7 @@ import com.ecommerce.inventory.dto.ApiResponse;
 import com.ecommerce.inventory.dto.InventoryDTO;
 import com.ecommerce.inventory.service.InventoryService;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -36,6 +37,19 @@ public class InventoryController {
     public ResponseEntity<ApiResponse<List<InventoryDTO>>> getAllInventory() {
         List<InventoryDTO> inventory = inventoryService.getAllInventory();
         return ResponseEntity.ok(ApiResponse.success("Inventory retrieved", inventory));
+    }
+
+    @GetMapping("/paged")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<Page<InventoryDTO>>> getInventoryPage(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "productId") String sortBy,
+            @RequestParam(defaultValue = "asc") String sortDir,
+            @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "false") boolean lowStockOnly) {
+        Page<InventoryDTO> result = inventoryService.getInventoryPage(page, size, sortBy, sortDir, search, lowStockOnly);
+        return ResponseEntity.ok(ApiResponse.success("Inventory page retrieved", result));
     }
 
     @GetMapping("/{productId}")

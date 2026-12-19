@@ -10,6 +10,7 @@ import {
   signal,
   untracked,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   AbstractControl,
   FormBuilder,
@@ -226,7 +227,7 @@ export class AdminProductFormDrawer {
   protected readonly imageUrlLimit = ADMIN_PRODUCT_IMAGE_URL_MAX_LENGTH;
 
   constructor() {
-    this.form.valueChanges.subscribe(() => {
+    this.form.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
       this.formDirtyTick.update((n) => n + 1);
     });
 

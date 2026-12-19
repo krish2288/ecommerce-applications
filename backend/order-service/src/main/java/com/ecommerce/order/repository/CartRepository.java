@@ -16,7 +16,9 @@ import java.util.Optional;
 @Repository
 public interface CartRepository extends JpaRepository<Cart, Long> {
 
-    Optional<Cart> findByCustomerId(Long customerId);
+    // Fetch cart and items in one SQL round-trip while keeping FetchType.EAGER and lock queries untouched.
+    @Query("SELECT c FROM Cart c LEFT JOIN FETCH c.items WHERE c.customerId = :customerId")
+    Optional<Cart> findByCustomerId(@Param("customerId") Long customerId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM Cart c WHERE c.customerId = :customerId")

@@ -12,12 +12,16 @@ import com.ecommerce.inventory.repository.InventoryRepository;
 import com.ecommerce.inventory.repository.InventoryReservationRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Core inventory domain service managing stock balances, pessimistic row-locked
@@ -33,6 +37,9 @@ import java.util.Optional;
 public class InventoryService {
 
     private static final Logger logger = LoggerFactory.getLogger(InventoryService.class);
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "productId", "sku", "availableQuantity", "reservedQuantity", "reorderLevel", "updatedAt");
 
     private final InventoryRepository inventoryRepository;
     private final InventoryReservationRepository reservationRepository;
@@ -54,6 +61,26 @@ public class InventoryService {
         return inventoryRepository.findAll().stream()
                 .map(this::mapToDTO)
                 .toList();
+    }
+
+    public Page<InventoryDTO> getInventoryPage(
+            int page,
+            int size,
+            String sortBy,
+            String sortDir,
+            String search,
+            boolean lowStockOnly) {
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+        String safeSortField = (sortBy != null && ALLOWED_SORT_FIELDS.contains(sortBy)) ? sortBy : "productId";
+        Sort.Direction direction = "desc".equalsIgnoreCase(sortDir) ? Sort.Direction.DESC : Sort.Direction.ASC;
+        Sort sort = "productId".equals(safeSortField)
+                ? Sort.by(direction, safeSortField)
+                : Sort.by(direction, safeSortField).and(Sort.by(direction, "id"));
+        Pageable pageable = PageRequest.of(safePage, safeSize, sort);
+        String normalizedSearch = trimToNull(search);
+        return inventoryRepository.findPaged(normalizedSearch, lowStockOnly, pageable)
+                .map(this::mapToDTO);
     }
 
     public List<InventoryDTO> getLowStockItems() {
