@@ -39,6 +39,7 @@ The repository focuses on real distributed-systems concerns: pessimistic stock l
 ## Key Features
 
 ### Implemented Storefront & Customer Flows
+
 - **Authentication & Profile:** Registration, JWT sign-in, session expiration handling, and authenticated profile management (`/auth/login`, `/auth/register`, `/account/profile`).
 - **Product Discovery:** Category browsing, filtered catalog listing, sorting, pagination, keyword search, and product detail views with live stock availability checks (`/`, `/catalog`, `/catalog/search`, `/products/:id`).
 - **Shopping Cart & Checkout:** Server-backed cart synchronized across header badge, drawer, and cart page; isolated Buy Now checkout; INR pricing with product-specific GST-inclusive calculation and shipping thresholds; idempotent order creation (`/cart`, `/checkout`, `/checkout/order/:orderId`).
@@ -46,6 +47,7 @@ The repository focuses on real distributed-systems concerns: pessimistic stock l
 - **Account History & Notifications:** Paginated order history, pre-settlement self-cancellation, payment/refund history, and in-app notification inbox with unread count badge, type/unread filters, and mark-read/mark-all-read (`/account/orders`, `/account/payments`, `/account/notifications`).
 
 ### Implemented Admin Operations (`/admin/**`)
+
 - **Operational Overview:** Role-protected dashboard aggregating independent domain counts across products, categories, orders, inventory, payments, and notifications.
 - **Catalog Management:** Product creation/editing (immutable SKU), soft-deactivation, and category CRUD with `DUPLICATE_SKU`, `INACTIVE_CATEGORY`, and `CATEGORY_IN_USE` protections.
 - **Inventory Operations:** Stock replenishment, reorder threshold updates, warehouse location management, low-stock views, and backward-compatible server-side pagination (`GET /api/inventory/paged`).
@@ -53,12 +55,13 @@ The repository focuses on real distributed-systems concerns: pessimistic stock l
 - **Payments, Refunds & Notification Ops:** Filtered payment inspection, idempotent partial/full simulated refunds with balance checks, and failed notification retry management (max 3 attempts).
 
 ### Simulated / External Integrations
-| Capability | Implementation Status |
-|---|---|
-| In-app storefront, cart, orders, stock, RBAC | **Implemented** (MySQL + Kafka) |
-| Payment gateway charging & refunds | **Simulated adapter** (`PAYMENT_SIMULATED_GATEWAY_ENABLED`, no real money movement) |
-| Email / SMS delivery | **Simulated adapter** (`NOTIFICATION_SIMULATED_ENABLED`, in-app inbox is real) |
-| Cloud hosting & custom domain | **Infrastructure defined** (Compose + Caddy TLS + CD workflow; not publicly deployed) |
+
+| Capability                                   | Implementation Status                                                                 |
+| -------------------------------------------- | ------------------------------------------------------------------------------------- |
+| In-app storefront, cart, orders, stock, RBAC | **Implemented** (MySQL + Kafka)                                                       |
+| Payment gateway charging & refunds           | **Simulated adapter** (`PAYMENT_SIMULATED_GATEWAY_ENABLED`, no real money movement)   |
+| Email / SMS delivery                         | **Simulated adapter** (`NOTIFICATION_SIMULATED_ENABLED`, in-app inbox is real)        |
+| Cloud hosting & custom domain                | **Infrastructure defined** (Compose + Caddy TLS + CD workflow; not publicly deployed) |
 
 ---
 
@@ -66,12 +69,12 @@ The repository focuses on real distributed-systems concerns: pessimistic stock l
 
 ```mermaid
 flowchart LR
-    Client["Browser Client"] -->|HTTPS 80/443| Caddy["Caddy 2.11.9<br/>TLS Overlay (Optional)"]
-    Caddy -->|HTTP 8080| Nginx["Angular 22 + Nginx 1.30<br/>Static Assets & /api Proxy"]
-    Client -.->|Direct HTTP 80<br/>(without TLS overlay)| Nginx
-    Nginx -->|HTTP/1.1 Keepalive| GW["gateway-service :8080<br/>Spring Cloud Gateway (WebFlux)"]
+    Client["Browser Client"] -->|HTTPS 443| Caddy["Caddy 2.11.9<br/>Optional TLS Overlay"]
+    Caddy -->|HTTP 8080| Nginx["Angular 22 + Nginx 1.30<br/>Static Assets and API Proxy"]
+    Client -.->|Direct HTTP 80 without TLS| Nginx
+    Nginx -->|HTTP/1.1 Keepalive| GW["gateway-service :8080<br/>Spring Cloud Gateway"]
 
-    subgraph Internal["Private Docker Network (internal: true)"]
+    subgraph Internal["Private Docker Network"]
         GW --> US["user-service :8081"]
         GW --> CS["catalog-service :8082"]
         GW --> IS["inventory-service :8083"]
@@ -81,13 +84,13 @@ flowchart LR
 
         OS -.->|Sync REST| CS
         OS -.->|Sync REST| IS
-        OS -.->|Sync REST + Internal Token| PS
-        PS -.->|Sync REST + Internal Token| OS
+        OS -.->|REST + Internal Token| PS
+        PS -.->|REST + Internal Token| OS
 
         OS <-->|Events| K[("Apache Kafka 4.3.2<br/>KRaft Broker :9092")]
         IS <-->|Events| K
         PS <-->|Events| K
-        NS <--|Events| K
+        K -->|Events| NS
 
         US --> DB1[("ecommerce_user")]
         CS --> DB2[("ecommerce_catalog")]
@@ -150,6 +153,7 @@ sequenceDiagram
 ```
 
 ### Order Lifecycle, Cancellation & Refunds
+
 - **Standard Fulfillment Progression:** `PENDING` → `CONFIRMED` → `PROCESSING` → `SHIPPED` → `OUT_FOR_DELIVERY` → `DELIVERED` (enforced by `ALLOWED_TRANSITIONS` in `OrderService`).
 - **Pre-Settlement Cancellation:** Unpaid eligible orders can be cancelled (`CANCELLED`). Cancellation writes a durable pre-reservation `CANCELLED` tombstone in `inventory-service` so delayed `ORDER_CREATED` events cannot reserve stock after cancellation; already-reserved units are released back to `available_quantity`.
 - **Payment-vs-Cancellation Protection:** `order-service` enforces a pessimistic `FOR UPDATE` payment-claim mutex (`NONE`, `ACTIVE`, `COMPLETED`, `FAILED`, `UNKNOWN`) preventing concurrent settlement and cancellation.
@@ -160,17 +164,17 @@ sequenceDiagram
 
 ## Technology Stack
 
-| Layer | Technology & Verified Version |
-|---|---|
-| **Frontend** | Angular `22.3.3` (`@angular/cli` `22.3.1`, `@angular/cdk` `22.3.3`, standalone, zoneless, Signals, `OnPush`), TypeScript `6.0.3`, RxJS `7.8.2`, GSAP `3.15.1` (homepage only), SCSS |
-| **Backend** | Java `17` (`Eclipse Temurin 17`), Spring Boot `4.1.3`, Spring Cloud `2025.1.5`, Spring Cloud Gateway Server WebFlux, Spring Data JPA / Hibernate, Spring Security, Spring Validation, Springdoc OpenAPI `3.1.1`, Maven Wrapper `3.9.16` |
-| **Database** | MySQL `8.4` LTS (production Compose, rebuilt `gosu 1.19` on Go `1.27.5`), Flyway migrations, HikariCP |
-| **Messaging** | Apache Kafka `4.3.2` (KRaft production Compose; `kafka-clients` `4.2.2` in services; `confluentinc/cp-kafka:7.5.0` + ZooKeeper `7.5.0` in local dev Compose) |
-| **Security** | JJWT `0.12.5` (stateless Bearer HS256 JWT), internal token filter, RBAC, Nginx security headers & CSP, `at.yawk.lz4:lz4-java:1.11.4`, `org.xerial.snappy:snappy-java:1.1.10.9` |
-| **Proxy & TLS** | Nginx `1.30-alpine` (`nginx/nginx-unprivileged`), Caddy `2.11.9-alpine` (rebuilt with Go `1.27.5`, `x/net@v0.64.0`, `compress@v1.20.3`) |
-| **Container / Ops** | Docker multi-stage non-root builds (`Dockerfile`), Docker Compose (`prod` + optional `tls` overlay), Bash backup/restore/smoke scripts |
-| **Testing** | Vitest `5.1.2` + `jsdom` `31.2.0`, Playwright `1.66.0`, JUnit / Spring Boot Test / `MockMvc` / `WebFluxTest`, isolated MySQL concurrency test group |
-| **CI/CD & Security Scanning** | GitHub Actions (`ci.yml`, `qa-and-security.yml`, `prod-stack-validation.yml`, `cd.yml`), Trivy `v0.77.0`, `npm audit`, GHCR |
+| Layer                         | Technology & Verified Version                                                                                                                                                                                                           |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Frontend**                  | Angular `22.3.3` (`@angular/cli` `22.3.1`, `@angular/cdk` `22.3.3`, standalone, zoneless, Signals, `OnPush`), TypeScript `6.0.3`, RxJS `7.8.2`, GSAP `3.15.1` (homepage only), SCSS                                                     |
+| **Backend**                   | Java `17` (`Eclipse Temurin 17`), Spring Boot `4.1.3`, Spring Cloud `2025.1.5`, Spring Cloud Gateway Server WebFlux, Spring Data JPA / Hibernate, Spring Security, Spring Validation, Springdoc OpenAPI `3.1.1`, Maven Wrapper `3.9.16` |
+| **Database**                  | MySQL `8.4` LTS (production Compose, rebuilt `gosu 1.19` on Go `1.27.5`), Flyway migrations, HikariCP                                                                                                                                   |
+| **Messaging**                 | Apache Kafka `4.3.2` (KRaft production Compose; `kafka-clients` `4.2.2` in services; `confluentinc/cp-kafka:7.5.0` + ZooKeeper `7.5.0` in local dev Compose)                                                                            |
+| **Security**                  | JJWT `0.12.5` (stateless Bearer HS256 JWT), internal token filter, RBAC, Nginx security headers & CSP, `at.yawk.lz4:lz4-java:1.11.4`, `org.xerial.snappy:snappy-java:1.1.10.9`                                                          |
+| **Proxy & TLS**               | Nginx `1.30-alpine` (`nginx/nginx-unprivileged`), Caddy `2.11.9-alpine` (rebuilt with Go `1.27.5`, `x/net@v0.64.0`, `compress@v1.20.3`)                                                                                                 |
+| **Container / Ops**           | Docker multi-stage non-root builds (`Dockerfile`), Docker Compose (`prod` + optional `tls` overlay), Bash backup/restore/smoke scripts                                                                                                  |
+| **Testing**                   | Vitest `5.1.2` + `jsdom` `31.2.0`, Playwright `1.66.0`, JUnit / Spring Boot Test / `MockMvc` / `WebFluxTest`, isolated MySQL concurrency test group                                                                                     |
+| **CI/CD & Security Scanning** | GitHub Actions (`ci.yml`, `qa-and-security.yml`, `prod-stack-validation.yml`, `cd.yml`), Trivy `v0.77.0`, `npm audit`, GHCR                                                                                                             |
 
 ---
 
@@ -178,15 +182,15 @@ sequenceDiagram
 
 All seven backend services bind internal container ports on the isolated Docker network (`internal: true`) and are **not** published directly to the host in production Compose.
 
-| Service | Responsibilities | Internal Port | Database Schema | Primary Communication |
-|---|---|---:|---|---|
-| `gateway-service` | Reactive routing, JWT verification, CORS, header sanitization, edge RBAC | `8080` | None | WebFlux/Netty REST proxy (publicly reachable only via Nginx `/api/`) |
-| `user-service` | Registration, login, JWT issuance, profile reads/updates | `8081` | `ecommerce_user` | REST via Gateway |
-| `catalog-service` | Products, categories, search/filter/sort, soft-deactivation | `8082` | `ecommerce_catalog` | REST via Gateway; queried by `order-service` |
-| `inventory-service` | Stock balances, reservations, low-stock checks, paged admin view, Kafka reserve/release/deduct | `8083` | `ecommerce_inventory` | REST + Kafka (`order-events`, `inventory-events`) |
-| `order-service` | Cart, checkout pricing (INR/GST), idempotent orders, payment claims, cancellation, lifecycle | `8084` | `ecommerce_order` | REST + Kafka (`order-events`, `inventory-events`, `payment-events`) |
-| `payment-service` | Simulated settlement, `202` dispatch recovery, refunds, fulfillment fence | `8085` | `ecommerce_payment` | REST + Kafka (`order-events`, `payment-events`) |
-| `notification-service` | Kafka consumer, in-app inbox, unread counts, simulated delivery & retry | `8086` | `ecommerce_notification` | REST + Kafka (`order-events`, `payment-events`, `inventory-events`) |
+| Service                | Responsibilities                                                                               | Internal Port | Database Schema          | Primary Communication                                                |
+| ---------------------- | ---------------------------------------------------------------------------------------------- | ------------: | ------------------------ | -------------------------------------------------------------------- |
+| `gateway-service`      | Reactive routing, JWT verification, CORS, header sanitization, edge RBAC                       |        `8080` | None                     | WebFlux/Netty REST proxy (publicly reachable only via Nginx `/api/`) |
+| `user-service`         | Registration, login, JWT issuance, profile reads/updates                                       |        `8081` | `ecommerce_user`         | REST via Gateway                                                     |
+| `catalog-service`      | Products, categories, search/filter/sort, soft-deactivation                                    |        `8082` | `ecommerce_catalog`      | REST via Gateway; queried by `order-service`                         |
+| `inventory-service`    | Stock balances, reservations, low-stock checks, paged admin view, Kafka reserve/release/deduct |        `8083` | `ecommerce_inventory`    | REST + Kafka (`order-events`, `inventory-events`)                    |
+| `order-service`        | Cart, checkout pricing (INR/GST), idempotent orders, payment claims, cancellation, lifecycle   |        `8084` | `ecommerce_order`        | REST + Kafka (`order-events`, `inventory-events`, `payment-events`)  |
+| `payment-service`      | Simulated settlement, `202` dispatch recovery, refunds, fulfillment fence                      |        `8085` | `ecommerce_payment`      | REST + Kafka (`order-events`, `payment-events`)                      |
+| `notification-service` | Kafka consumer, in-app inbox, unread counts, simulated delivery & retry                        |        `8086` | `ecommerce_notification` | REST + Kafka (`order-events`, `payment-events`, `inventory-events`)  |
 
 In the production Compose stack, only `frontend` (port `80`, or `caddy` on ports `80`/`443` when the TLS overlay is active) binds host ports.
 
@@ -203,13 +207,14 @@ In the production Compose stack, only `frontend` (port `80`, or `caddy` on ports
 - **Lean Packaging & Upstream Pooling:** `gateway-service` excludes unused transitive `bcprov-jdk18on` and `netty-codec-http3` (plus its five OS-specific `netty-codec-native-quic` binaries). Nginx configures `upstream gateway_backend` with `zone`, `resolve` (`127.0.0.11`), and `keepalive 16`.
 - **Resilience Controls:** Bounded `connect`/`read` timeouts on `RestClient` and Gateway Netty clients, graceful shutdown (`20s` drain / `25s` Compose stop period), readiness/liveness probes, manual Kafka offset acknowledgment, and tab-scoped frontend reconciliation for uncertain mutations.
 
-*(Patterns not present in this repository—such as CQRS, Event Sourcing, or Resilience4j Circuit Breakers—are intentionally omitted.)*
+_(Patterns not present in this repository—such as CQRS, Event Sourcing, or Resilience4j Circuit Breakers—are intentionally omitted.)_
 
 ---
 
 ## Security
 
 ### Implemented Controls
+
 - **Stateless JWT Authentication:** HS256 JWT validation using JJWT `0.12.5` with no hardcoded fallback secret (startup fails if `JWT_SECRET` is unset).
 - **Defense-in-Depth RBAC:** Both `gateway-service` and all six downstream services independently validate Bearer JWTs and enforce `ADMIN` vs. `CUSTOMER` access and ownership checks.
 - **Edge Header Sanitization & Internal Auth:** `CorrelationAndSanitizationFilter` strips client-supplied `X-User-Id`, `X-User-Role`, `X-User-Email`, and `X-Internal-Service-Token` headers. `/api/internal/**` is blocked at both Nginx (`404`) and Gateway (`denyAll()`) and verified by `InternalServiceAuthenticationFilter`.
@@ -218,6 +223,7 @@ In the production Compose stack, only `frontend` (port `80`, or `caddy` on ports
 - **HTTPS & Vulnerability Gates:** Optional Caddy TLS overlay (`80`/`443` redirect and automatic certs). Pinning Trivy `v0.77.0` with fail-closed container and dependency scans, plus hardened base images (`brevik-mysql`, `brevik-kafka`, `brevik-caddy`).
 
 ### Recommended Production Hardening (Before Commercial Launch)
+
 - Replace simulated payment and email/SMS adapters with real PCI-compliant and verified messaging providers.
 - Store secrets in a managed secret manager (e.g., AWS Secrets Manager / SSM Parameter Store) and enforce TLS on internal MySQL/Kafka links in multi-host setups.
 - Move from single-host Compose to managed Multi-AZ database/messaging with automated off-host backups, rate limiting, and centralized observability/alerting.
@@ -265,6 +271,7 @@ ecommerce-applications/
 ## Getting Started
 
 ### Prerequisites
+
 - **Git**
 - **Java 17** (Eclipse Temurin JDK 17 recommended)
 - **Node.js 24 LTS** (Angular 22 requires `^22.22.3 || ^24.15.0 || >=26.0.0`) & npm
@@ -279,9 +286,11 @@ cd ecommerce-applications
 ```
 
 For **local development**:
+
 ```bash
 cp .env.example .env
 ```
+
 Edit `.env` and replace placeholder values (`MYSQL_APP_PASSWORD`, `JWT_SECRET`, `INTERNAL_SERVICE_SECRET`) with strong local secrets. Never commit `.env`.
 
 ### 2. Option A — Production-Style Container Stack (Docker Compose)
@@ -289,9 +298,11 @@ Edit `.env` and replace placeholder values (`MYSQL_APP_PASSWORD`, `JWT_SECRET`, 
 ```bash
 cp infrastructure/docker/.env.prod.example infrastructure/docker/.env.prod
 ```
+
 Populate required secrets in `infrastructure/docker/.env.prod` (e.g., `openssl rand -base64 32` for `JWT_SECRET`, `openssl rand -hex 24` for `INTERNAL_SERVICE_SECRET`, strong passwords for `MYSQL_ROOT_PASSWORD` and `MYSQL_APP_PASSWORD`, and your real `CORS_ALLOWED_ORIGINS`).
 
 Build and start the 10-container stack:
+
 ```bash
 docker compose \
   -f infrastructure/docker/docker-compose.prod.yml \
@@ -300,6 +311,7 @@ docker compose \
 ```
 
 Optional HTTPS TLS overlay (requires DNS pointing to your host for Let's Encrypt):
+
 ```bash
 BREVIK_DOMAIN=shop.example.com docker compose \
   -f infrastructure/docker/docker-compose.prod.yml \
@@ -309,6 +321,7 @@ BREVIK_DOMAIN=shop.example.com docker compose \
 ```
 
 Access URLs (production Compose):
+
 - **Storefront & API Proxy:** `http://localhost` (or `https://shop.example.com` with TLS overlay)
 - **Health Check (Nginx):** `http://localhost/nginx-health`
 
@@ -324,7 +337,7 @@ Access URLs (production Compose):
    cd backend
    ./mvnw -B -pl user-service spring-boot:run
    ```
-   *(On Windows PowerShell, use `.\mvnw.cmd`.)*
+   _(On Windows PowerShell, use `.\mvnw.cmd`.)_
 4. Install and start the Angular frontend (`http://localhost:4200`):
    ```bash
    cd frontend
@@ -337,6 +350,7 @@ For automated isolated local QA execution on Windows/Linux without touching port
 ### 4. Shutdown and Cleanup
 
 Stop containers while preserving database and Kafka data volumes:
+
 ```bash
 docker compose -f infrastructure/docker/docker-compose.prod.yml --env-file infrastructure/docker/.env.prod down
 ```
@@ -348,6 +362,7 @@ docker compose -f infrastructure/docker/docker-compose.prod.yml --env-file infra
 ## API Documentation
 
 In **development** (`SPRING_PROFILES_ACTIVE=dev`, `GATEWAY_DOCS_PUBLIC=true`), Springdoc OpenAPI specs are proxied through API Gateway:
+
 - `http://localhost:8080/v3/api-docs/user`
 - `http://localhost:8080/v3/api-docs/catalog`
 - `http://localhost:8080/v3/api-docs/inventory`
@@ -359,44 +374,44 @@ In **production** (`SPRING_PROFILES_ACTIVE=prod`), `api-docs` and `swagger-ui` a
 
 ### Representative Endpoint Groups
 
-| Base Path (via Gateway) | Service | Access Level |
-|---|---|---|
-| `POST /api/auth/register`, `POST /api/auth/login` | `user-service` | Public |
-| `GET/PUT /api/users/me` | `user-service` | Authenticated (`CUSTOMER` / `ADMIN`) |
-| `GET /api/products/**`, `GET /api/categories/**` | `catalog-service` | Public (`POST`/`PUT`/`PATCH`/`DELETE` require `ADMIN`) |
-| `GET /api/inventory/{productId}`, `GET /api/inventory/check/{productId}` | `inventory-service` | Public |
-| `GET /api/inventory`, `/paged`, `/low-stock`, `POST`/`PUT` mutations | `inventory-service` | `ADMIN` only |
-| `/api/cart/**` | `order-service` | Authenticated owner |
-| `POST /api/orders`, `GET /api/orders/my`, `/{id}`, `PUT /{id}/cancel` | `order-service` | Authenticated owner (`GET /api/orders`, `/stats`, `PUT /{id}/status` require `ADMIN`) |
-| `POST /api/payments`, `/{id}/retry-event`, `GET /my`, `/{id}`, `/order/{orderId}` | `payment-service` | Authenticated owner (`GET /api/payments`, `/stats`, `/{id}/refunds/lookup`, `POST /{id}/refund` require `ADMIN`) |
-| `GET /api/notifications/**`, `PUT/PATCH /{id}/read`, `/read-all` | `notification-service` | Authenticated owner (`GET /admin`, `POST /{id}/retry` require `ADMIN`) |
-| `/api/internal/**` | `order-service` / `payment-service` | **Denied publicly** (internal shared-token service-to-service only) |
+| Base Path (via Gateway)                                                           | Service                             | Access Level                                                                                                     |
+| --------------------------------------------------------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `POST /api/auth/register`, `POST /api/auth/login`                                 | `user-service`                      | Public                                                                                                           |
+| `GET/PUT /api/users/me`                                                           | `user-service`                      | Authenticated (`CUSTOMER` / `ADMIN`)                                                                             |
+| `GET /api/products/**`, `GET /api/categories/**`                                  | `catalog-service`                   | Public (`POST`/`PUT`/`PATCH`/`DELETE` require `ADMIN`)                                                           |
+| `GET /api/inventory/{productId}`, `GET /api/inventory/check/{productId}`          | `inventory-service`                 | Public                                                                                                           |
+| `GET /api/inventory`, `/paged`, `/low-stock`, `POST`/`PUT` mutations              | `inventory-service`                 | `ADMIN` only                                                                                                     |
+| `/api/cart/**`                                                                    | `order-service`                     | Authenticated owner                                                                                              |
+| `POST /api/orders`, `GET /api/orders/my`, `/{id}`, `PUT /{id}/cancel`             | `order-service`                     | Authenticated owner (`GET /api/orders`, `/stats`, `PUT /{id}/status` require `ADMIN`)                            |
+| `POST /api/payments`, `/{id}/retry-event`, `GET /my`, `/{id}`, `/order/{orderId}` | `payment-service`                   | Authenticated owner (`GET /api/payments`, `/stats`, `/{id}/refunds/lookup`, `POST /{id}/refund` require `ADMIN`) |
+| `GET /api/notifications/**`, `PUT/PATCH /{id}/read`, `/read-all`                  | `notification-service`              | Authenticated owner (`GET /admin`, `POST /{id}/retry` require `ADMIN`)                                           |
+| `/api/internal/**`                                                                | `order-service` / `payment-service` | **Denied publicly** (internal shared-token service-to-service only)                                              |
 
 ---
 
 ## Testing and Quality Assurance
 
-| Suite | Command | Scope |
-|---|---|---|
-| **Backend unit & security tests** | `cd backend && ./mvnw -B package` | Standard JUnit, `MockMvc`, `WebFluxTest`, and executable JAR packaging across all 7 services (`mysql-concurrency` excluded by default) |
-| **Real MySQL concurrency tests** | `cd backend && ./mvnw -B -Dgroups=mysql-concurrency -DexcludedGroups= -Dqa.mysql.port=3307 test` | InnoDB pessimistic locking, cart/inventory/order/refund race tests against an isolated MySQL `8.4` instance on port `3307` |
-| **Frontend unit & component tests** | `cd frontend && npm test -- --watch=false` | Vitest + `jsdom` suite across components, stores, guards, and utilities |
-| **Frontend production build** | `cd frontend && npm run build` | Angular AOT production build with budget checks |
-| **Playwright E2E / recovery / security** | `cd tests/e2e && npm run test:e2e` | Cross-service browser flows, failure recovery, and auth/financial safety checks (expects running QA stack; see [tests/qa/README.md](tests/qa/README.md)) |
-| **Production smoke check** | `BASE_URL=http://localhost bash infrastructure/ops/smoke-check.sh` | Edge routing, headers, and restricted path checks (`SMOKE_CA_CERT` / `SMOKE_RESOLVE` supported for trusted HTTPS) |
+| Suite                                    | Command                                                                                          | Scope                                                                                                                                                    |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Backend unit & security tests**        | `cd backend && ./mvnw -B package`                                                                | Standard JUnit, `MockMvc`, `WebFluxTest`, and executable JAR packaging across all 7 services (`mysql-concurrency` excluded by default)                   |
+| **Real MySQL concurrency tests**         | `cd backend && ./mvnw -B -Dgroups=mysql-concurrency -DexcludedGroups= -Dqa.mysql.port=3307 test` | InnoDB pessimistic locking, cart/inventory/order/refund race tests against an isolated MySQL `8.4` instance on port `3307`                               |
+| **Frontend unit & component tests**      | `cd frontend && npm test -- --watch=false`                                                       | Vitest + `jsdom` suite across components, stores, guards, and utilities                                                                                  |
+| **Frontend production build**            | `cd frontend && npm run build`                                                                   | Angular AOT production build with budget checks                                                                                                          |
+| **Playwright E2E / recovery / security** | `cd tests/e2e && npm run test:e2e`                                                               | Cross-service browser flows, failure recovery, and auth/financial safety checks (expects running QA stack; see [tests/qa/README.md](tests/qa/README.md)) |
+| **Production smoke check**               | `BASE_URL=http://localhost bash infrastructure/ops/smoke-check.sh`                               | Edge routing, headers, and restricted path checks (`SMOKE_CA_CERT` / `SMOKE_RESOLVE` supported for trusted HTTPS)                                        |
 
-*(Run `./mvnw.cmd` and `npm.cmd` on Windows PowerShell where `.ps1` script execution is restricted.)*
+_(Run `./mvnw.cmd` and `npm.cmd` on Windows PowerShell where `.ps1` script execution is restricted.)_
 
 ---
 
 ## CI/CD and Deployment
 
-| Workflow | Trigger | Purpose |
-|---|---|---|
-| [ci.yml](.github/workflows/ci.yml) | Push / PR to `main`, manual | Backend build & standard tests (Java 17), real MySQL `8.4` concurrency tests (`3307`), frontend Vitest & Angular production build (Node 24) |
-| [qa-and-security.yml](.github/workflows/qa-and-security.yml) | Weekly cron + manual | Isolated Linux stack startup, live Playwright E2E/recovery/security suites, Trivy & `npm audit` scans |
-| [prod-stack-validation.yml](.github/workflows/prod-stack-validation.yml) | Manual (`workflow_dispatch`) | Builds & Trivy-scans all 11 images (8 app + MySQL + Kafka + Caddy), validates base + TLS Compose, private network isolation, Flyway, MySQL atomic backup/tamper-reject/restore, restart persistence, Nginx gzip/no-gzip boundaries, bounded HTTPS benchmark, Kafka offset advancement/lag, private authenticated JVM/Hikari metrics, and cgroup v2 OOM checks |
-| [cd.yml](.github/workflows/cd.yml) | Manual (`deploy` / `rollback`) | OIDC-based GHCR build/scan/push and bounded SSM rollout infrastructure |
+| Workflow                                                                 | Trigger                        | Purpose                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [ci.yml](.github/workflows/ci.yml)                                       | Push / PR to `main`, manual    | Backend build & standard tests (Java 17), real MySQL `8.4` concurrency tests (`3307`), frontend Vitest & Angular production build (Node 24)                                                                                                                                                                                                                   |
+| [qa-and-security.yml](.github/workflows/qa-and-security.yml)             | Weekly cron + manual           | Isolated Linux stack startup, live Playwright E2E/recovery/security suites, Trivy & `npm audit` scans                                                                                                                                                                                                                                                         |
+| [prod-stack-validation.yml](.github/workflows/prod-stack-validation.yml) | Manual (`workflow_dispatch`)   | Builds & Trivy-scans all 11 images (8 app + MySQL + Kafka + Caddy), validates base + TLS Compose, private network isolation, Flyway, MySQL atomic backup/tamper-reject/restore, restart persistence, Nginx gzip/no-gzip boundaries, bounded HTTPS benchmark, Kafka offset advancement/lag, private authenticated JVM/Hikari metrics, and cgroup v2 OOM checks |
+| [cd.yml](.github/workflows/cd.yml)                                       | Manual (`deploy` / `rollback`) | OIDC-based GHCR build/scan/push and bounded SSM rollout infrastructure                                                                                                                                                                                                                                                                                        |
 
 **Deployment Status:** Automated CI, image security scanning, and containerized production-stack validation workflows are implemented. **No live public cloud environment is currently provisioned or running.**
 
@@ -407,7 +422,7 @@ In **production** (`SPRING_PROFILES_ACTIVE=prod`), `api-docs` and `swagger-ui` a
 - **Bounded Container Limits (`docker-compose.prod.yml` + `docker-compose.tls.yml`):** Combined `mem_limit` ceiling across 11 containers is `3,648 MiB` (`512m` MySQL, `512m` Kafka, `320m–384m` per Java service, `64m` Nginx, `64m` Caddy).
 - **JVM & Runtime Tuning:** `MALLOC_ARENA_MAX=2`, `UseSerialGC`, `MaxMetaspaceSize=128m`, `CompressedClassSpaceSize=64m`, `ReservedCodeCacheSize=64m`, `MaxDirectMemorySize=32m` (`48m` Gateway), `-Xss512k`, `-XX:+ExitOnOutOfMemoryError`, Tomcat `32/4` threads, HikariCP `max=5 / min-idle=1`, MySQL `--innodb-buffer-pool-size=128M` / `--performance-schema=OFF`, Kafka `-Xms192m -Xmx256m` broker + `-Xms32m -Xmx64m` `UseSerialGC` healthcheck.
 - **Measured Local Artifact & Compression Results:**
-  - `gateway-service-1.0.0.jar` shrank from `56.45 MiB` to `34.44 MiB` (`-39.00%`, `95` → `87` libs) after excluding unused `bcprov-jdk18on` and `netty-codec-http3` / five `netty-codec-native-quic` OS classifiers. *(Artifact size savings do not imply equivalent RAM savings.)*
+  - `gateway-service-1.0.0.jar` shrank from `56.45 MiB` to `34.44 MiB` (`-39.00%`, `95` → `87` libs) after excluding unused `bcprov-jdk18on` and `netty-codec-http3` / five `netty-codec-native-quic` OS classifiers. _(Artifact size savings do not imply equivalent RAM savings.)_
   - Local gzip level-5 compression across `frontend/dist/brevik-frontend/browser` measured `2,159.07 KiB` → `600.56 KiB` (`72.18%` saved across 84 JS files; `main-*.js` `417,984 B` → `129,227 B`, `69.08%`).
 - **Bounded CI Benchmark Scope:** `prod-stack-validation.yml` runs a bounded concurrent HTTPS workload (`88` measured GET requests across catalog, search, inventory, `/users/me`, and `/cart`), an isolated Kafka order-to-payment lifecycle verifying zero final lag, authenticated private JVM/Hikari metrics collection, and cgroup v2 `memory.stat` / `oom_kill` checks. These are **bounded CI verification checks, not production-scale load tests**.
 - **Operational Safety:** Atomic single-transaction `backup-mysql.sh`, SHA-256 tamper-checking `restore-mysql.sh`, and container restart persistence checks for MySQL, Kafka, Gateway DNS re-resolution, and Caddy certificates.
