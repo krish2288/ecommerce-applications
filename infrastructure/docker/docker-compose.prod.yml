@@ -156,7 +156,7 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-    mem_limit: 352m
+    mem_limit: 400m
     cpus: 0.35
 
   inventory-service:
@@ -187,7 +187,7 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
-    mem_limit: 384m
+    mem_limit: 416m
     cpus: 0.40
 
   order-service:
@@ -294,7 +294,7 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
-    mem_limit: 352m
+    mem_limit: 384m
     cpus: 0.35
 
   gateway-service:
