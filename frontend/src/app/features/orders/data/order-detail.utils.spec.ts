@@ -2,7 +2,6 @@ import { PaymentDto, PaymentLookupOutcome } from '../../payments/data/payment.mo
 import {
   evaluateCancellationEligibility,
   evaluateOrderDetailPayment,
-  parseStrictOrderDetailId,
 } from './order-detail.utils';
 import { OrderDto } from './order.model';
 
@@ -66,17 +65,6 @@ function makePayment(overrides: Partial<PaymentDto> = {}): PaymentDto {
 }
 
 describe('order-detail.utils', () => {
-  it('validates strict positive safe integer order IDs before API dispatch', () => {
-    expect(parseStrictOrderDetailId('31')).toBe(31);
-    expect(parseStrictOrderDetailId(42)).toBe(42);
-    expect(parseStrictOrderDetailId('0')).toBeNull();
-    expect(parseStrictOrderDetailId('-4')).toBeNull();
-    expect(parseStrictOrderDetailId('12.5')).toBeNull();
-    expect(parseStrictOrderDetailId('007')).toBeNull();
-    expect(parseStrictOrderDetailId('abc')).toBeNull();
-    expect(parseStrictOrderDetailId('9007199254740992')).toBeNull();
-  });
-
   it('enforces strict fail-closed cancellation eligibility across claims, payments, inventory, ownership, and local locks', () => {
     const eligibleOrder = makeOrder();
     expect(

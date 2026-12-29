@@ -9,7 +9,6 @@ import {
   isValidRefundRecordWithContext,
   isValidTransactionRecord,
   mapPaymentToHistoryCard,
-  parseStrictPaymentId,
   reconcilePaymentRefunds,
   resolvePaymentHistorySecondaryAction,
   toNonNegativeCentsHalfUp,
@@ -57,18 +56,6 @@ function makePayment(overrides: Partial<PaymentDto> = {}): PaymentDto {
 }
 
 describe('payment-ledger.utils', () => {
-  it('strictly parses positive safe integer payment IDs', () => {
-    expect(parseStrictPaymentId(1)).toBe(1);
-    expect(parseStrictPaymentId('42')).toBe(42);
-    expect(parseStrictPaymentId(' 7 ')).toBe(7);
-    expect(parseStrictPaymentId('0')).toBeNull();
-    expect(parseStrictPaymentId('-3')).toBeNull();
-    expect(parseStrictPaymentId('42abc')).toBeNull();
-    expect(parseStrictPaymentId(1.5)).toBeNull();
-    expect(parseStrictPaymentId(Number.MAX_SAFE_INTEGER + 1)).toBeNull();
-    expect(parseStrictPaymentId(null)).toBeNull();
-  });
-
   it('validates non-negative monetary cents and rejects invalid values', () => {
     expect(toNonNegativeCentsHalfUp(0)).toBe(0);
     expect(toNonNegativeCentsHalfUp(19.99)).toBe(1999);

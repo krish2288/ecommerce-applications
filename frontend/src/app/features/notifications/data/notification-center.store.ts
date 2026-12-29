@@ -9,6 +9,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { catchError, forkJoin, map, of, Subject, switchMap, takeUntil } from 'rxjs';
+import { parsePositiveId } from '../../../core/utils/positive-id';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ApiError } from '../../../core/errors/api-error.model';
 import { NotificationApiService } from './notification-api.service';
@@ -21,7 +22,6 @@ import {
 import {
   hasUniqueNotifications,
   isValidCustomerNotification,
-  parseStrictPositiveNotificationId,
   parseStrictUnreadCount,
 } from './notification.utils';
 
@@ -518,7 +518,7 @@ export class NotificationCenterStore {
 
   markAsRead(notificationId: number): void {
     this.syncSessionBoundary();
-    const safeId = parseStrictPositiveNotificationId(notificationId);
+    const safeId = parsePositiveId(notificationId);
     if (safeId === null) {
       return;
     }

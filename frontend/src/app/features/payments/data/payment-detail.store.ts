@@ -9,6 +9,8 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { catchError, forkJoin, map, of, Subject, switchMap } from 'rxjs';
+import { isStaleRequest } from '../../../core/auth/is-stale-request';
+import { parsePositiveId } from '../../../core/utils/positive-id';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ApiError } from '../../../core/errors/api-error.model';
 import { OrderApiService } from '../../orders/data/order-api.service';
@@ -29,7 +31,6 @@ import {
   describePaymentSyncStatus,
   fetchPaymentRefundVerification,
   isValidCustomerPaymentRecord,
-  parseStrictPaymentId,
   resolvePaymentAttentionNotice,
   resolvePaymentTimestampInfo,
 } from './payment-ledger.utils';
@@ -178,7 +179,7 @@ export class PaymentDetailStore {
         switchMap((req) =>
           this.paymentApi.getPaymentById(req.paymentId).pipe(
             switchMap((rawPayment) => {
-              if (this.isStaleRequest(req)) {
+              if (isStaleRequest(req, this.revision, this.authStore)) {
                 return of<PaymentDetailLoadResponse>({
                   request: req,
                   ok: false,
@@ -294,7 +295,7 @@ export class PaymentDetailStore {
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((res) => {
-        if (this.isStaleRequest(res.request)) {
+        if (isStaleRequest(res.request, this.revision, this.authStore)) {
           return;
         }
         this._refreshing.set(false);
@@ -347,7 +348,7 @@ export class PaymentDetailStore {
   }
 
   loadPayment(rawPaymentId: string | number | null | undefined): void {
-    const parsed = parseStrictPaymentId(rawPaymentId);
+    const parsed = parsePositiveId(rawPaymentId);
     this.revision += 1;
     this._refreshing.set(false);
     this._payment.set(null);
@@ -477,15 +478,6 @@ export class PaymentDetailStore {
             'Order Service is temporarily unavailable to verify order reference and receipt eligibility.',
         });
       }),
-    );
-  }
-
-  private isStaleRequest(req: PaymentDetailLoadRequest): boolean {
-    return (
-      req.revision !== this.revision ||
-      !this.authStore.isAuthenticated() ||
-      this.authStore.sessionEpoch() !== req.epoch ||
-      this.authStore.user()?.userId !== req.userId
     );
   }
 

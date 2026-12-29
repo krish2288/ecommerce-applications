@@ -17,6 +17,7 @@ import {
   Subject,
   takeUntil,
 } from 'rxjs';
+import { parsePositiveId } from '../../../core/utils/positive-id';
 import { PageResponse } from '../../../core/api/page-response.model';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ApiError } from '../../../core/errors/api-error.model';
@@ -32,7 +33,6 @@ import {
 } from './admin-order-mutation-registry.service';
 import {
   isValidOrderNumberQuery,
-  parseStrictPositiveOrderId,
   validateAdminOrderDto,
   validateAdminOrderPage,
   validateAdminOrderStats,
@@ -251,7 +251,7 @@ export class AdminOrderStore {
   }
 
   inspectOrderById(rawOrderId: number | string | null | undefined): void {
-    const parsedId = parseStrictPositiveOrderId(rawOrderId);
+    const parsedId = parsePositiveId(rawOrderId);
     if (parsedId === null) {
       this.cancelDetail$.next();
       this._selectedOrderId.set(null);
@@ -491,7 +491,7 @@ export class AdminOrderStore {
     }
 
     if (query.mode === 'order-id') {
-      const id = parseStrictPositiveOrderId(query.q);
+      const id = parsePositiveId(query.q);
       if (id === null) {
         return of({
           ok: false as const,
@@ -510,7 +510,7 @@ export class AdminOrderStore {
     }
 
     if (query.mode === 'customer-id') {
-      const cid = parseStrictPositiveOrderId(query.q);
+      const cid = parsePositiveId(query.q);
       if (cid === null) {
         return of({
           ok: false as const,

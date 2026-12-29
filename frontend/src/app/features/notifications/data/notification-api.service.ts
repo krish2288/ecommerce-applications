@@ -1,5 +1,6 @@
 import { inject, Injectable } from '@angular/core';
 import { map, Observable } from 'rxjs';
+import { parsePositiveId } from '../../../core/utils/positive-id';
 import { ApiClient, ApiQueryParamValue } from '../../../core/api/api-client';
 import { PageResponse } from '../../../core/api/page-response.model';
 import {
@@ -10,7 +11,6 @@ import {
   NotificationType,
   NotificationUnreadCountDto,
 } from './notification.model';
-import { parseStrictPositiveNotificationId } from './notification.utils';
 
 @Injectable({ providedIn: 'root' })
 export class NotificationApiService {
@@ -41,7 +41,7 @@ export class NotificationApiService {
   }
 
   getNotificationById(id: number): Observable<NotificationDto | null> {
-    const safeId = parseStrictPositiveNotificationId(id);
+    const safeId = parsePositiveId(id);
     if (safeId === null) {
       throw new Error('Notification identifier must be a positive safe integer.');
     }
@@ -51,7 +51,7 @@ export class NotificationApiService {
   }
 
   markAsRead(id: number): Observable<NotificationDto | null> {
-    const safeId = parseStrictPositiveNotificationId(id);
+    const safeId = parsePositiveId(id);
     if (safeId === null) {
       throw new Error('Notification identifier must be a positive safe integer.');
     }
@@ -98,7 +98,7 @@ export class NotificationApiService {
     id: number,
     simulatedOutcome?: 'SENT' | 'FAILED' | null,
   ): Observable<NotificationDto | null> {
-    const safeId = parseStrictPositiveNotificationId(id);
+    const safeId = parsePositiveId(id);
     if (safeId === null) {
       throw new Error('Notification identifier must be a positive safe integer.');
     }

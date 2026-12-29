@@ -1,4 +1,5 @@
 import { Params } from '@angular/router';
+import { parsePositiveId } from '../../../core/utils/positive-id';
 import { PageResponse } from '../../../core/api/page-response.model';
 import {
   DEFAULT_CURRENCY_CODE_VALUE,
@@ -26,7 +27,6 @@ import {
   hasUniqueTransactions,
   isValidRefundRecordWithContext,
   isValidTransactionRecord,
-  parseStrictPaymentId,
 } from '../../payments/data/payment-ledger.utils';
 import {
   PaymentDetailRefundSyncState,
@@ -151,7 +151,7 @@ export function parseAdminPaymentQueryParams(params: Params): ParsedAdminPayment
   const rawQ = typeof params['q'] === 'string' ? params['q'].trim() : '';
   let q = '';
   if (mode === 'payment-id' || mode === 'order-id' || mode === 'customer-id') {
-    const parsedId = parseStrictPaymentId(rawQ);
+    const parsedId = parsePositiveId(rawQ);
     if (parsedId !== null) {
       q = String(parsedId);
       if (q !== params['q']) {

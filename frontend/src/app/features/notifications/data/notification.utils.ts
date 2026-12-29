@@ -1,3 +1,4 @@
+import { parsePositiveId } from '../../../core/utils/positive-id';
 import {
   NOTIFICATION_CHANNELS,
   NOTIFICATION_DELIVERY_STATUSES,
@@ -108,21 +109,6 @@ export const NOTIFICATION_TYPE_FILTER_OPTIONS: readonly NotificationTypeFilterOp
   { value: 'INVENTORY_UNAVAILABLE', label: 'Stock Unavailable' },
 ];
 
-export function parseStrictPositiveNotificationId(raw: unknown): number | null {
-  if (typeof raw === 'number') {
-    return Number.isSafeInteger(raw) && raw >= 1 ? raw : null;
-  }
-  if (typeof raw !== 'string') {
-    return null;
-  }
-  const trimmed = raw.trim();
-  if (!/^[1-9]\d*$/.test(trimmed)) {
-    return null;
-  }
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
-}
-
 export function parseStrictUnreadCount(raw: unknown): number | null {
   if (typeof raw === 'number') {
     return Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
@@ -174,8 +160,8 @@ export function isValidNotificationShape(raw: unknown): raw is NotificationDto {
   }
   const n = raw as Partial<NotificationDto>;
   if (
-    parseStrictPositiveNotificationId(n.id) === null ||
-    parseStrictPositiveNotificationId(n.customerId) === null ||
+    parsePositiveId(n.id) === null ||
+    parsePositiveId(n.customerId) === null ||
     !isKnownNotificationType(n.type) ||
     !isKnownNotificationChannel(n.channel) ||
     !isKnownNotificationDeliveryStatus(n.deliveryStatus) ||
@@ -195,7 +181,7 @@ export function isValidNotificationShape(raw: unknown): raw is NotificationDto {
   }
 
   if (n.orderId !== null && n.orderId !== undefined) {
-    if (parseStrictPositiveNotificationId(n.orderId) === null) {
+    if (parsePositiveId(n.orderId) === null) {
       return false;
     }
   }
@@ -286,7 +272,7 @@ export function describeNotificationChannel(notification: NotificationDto): Noti
 export function resolveNotificationActions(
   notification: NotificationDto,
 ): readonly NotificationActionLink[] {
-  const orderId = parseStrictPositiveNotificationId(notification.orderId);
+  const orderId = parsePositiveId(notification.orderId);
   if (orderId === null) {
     return [];
   }

@@ -9,6 +9,8 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { catchError, forkJoin, map, of, Subject, switchMap } from 'rxjs';
+import { isStaleRequest } from '../../../core/auth/is-stale-request';
+import { parsePositiveId } from '../../../core/utils/positive-id';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ApiError } from '../../../core/errors/api-error.model';
 import { PaymentApiService } from '../../payments/data/payment-api.service';
@@ -29,7 +31,6 @@ import {
 } from './order-confirmation.model';
 import {
   evaluateOrderConfirmation,
-  parseStrictConfirmationOrderId,
 } from './order-confirmation.utils';
 import { OrderDto } from './order.model';
 
@@ -112,7 +113,7 @@ export class OrderConfirmationStore {
         switchMap((req) =>
           this.orderApi.getOrderById(req.orderId).pipe(
             switchMap((order) => {
-              if (this.isStaleRequest(req)) {
+              if (isStaleRequest(req, this.revision, this.authStore)) {
                 return of<ConfirmationLoadResponse>({
                   request: req,
                   ok: false,
@@ -217,7 +218,7 @@ export class OrderConfirmationStore {
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((res) => {
-        if (this.isStaleRequest(res.request)) {
+        if (isStaleRequest(res.request, this.revision, this.authStore)) {
           return;
         }
         if (!res.ok || !res.order || !res.paymentLookup) {
@@ -296,7 +297,7 @@ export class OrderConfirmationStore {
   }
 
   loadConfirmation(rawOrderId: string | number | null | undefined): void {
-    const parsed = parseStrictConfirmationOrderId(rawOrderId);
+    const parsed = parsePositiveId(rawOrderId);
     this.revision += 1;
     this.stopPolling();
     this._order.set(null);
@@ -359,7 +360,7 @@ export class OrderConfirmationStore {
     this._pollingTimedOut.set(false);
 
     this.reconciliation.startMonitoring(req.orderId, (event: PaymentReconciliationEvent) => {
-      if (this.isStaleRequest(req)) {
+      if (isStaleRequest(req, this.revision, this.authStore)) {
         this.stopPolling();
         return;
       }
@@ -387,7 +388,7 @@ export class OrderConfirmationStore {
           )
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((refundOutcome) => {
-              if (this.isStaleRequest(req)) {
+              if (isStaleRequest(req, this.revision, this.authStore)) {
                 return;
               }
               if (refundOutcome.forbidden) {
@@ -447,15 +448,6 @@ export class OrderConfirmationStore {
     this.reconciliation.stop();
     this._pollingActive.set(false);
     this._pollingTimedOut.set(false);
-  }
-
-  private isStaleRequest(req: ConfirmationLoadRequest): boolean {
-    return (
-      req.revision !== this.revision ||
-      !this.authStore.isAuthenticated() ||
-      this.authStore.sessionEpoch() !== req.epoch ||
-      this.authStore.user()?.userId !== req.userId
-    );
   }
 
   private resetForSessionBoundary(): void {
