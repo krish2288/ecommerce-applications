@@ -41,8 +41,7 @@ public class OrderDTO {
         @Size(max = 500, message = "Shipping address must not exceed 500 characters")
         private String shippingAddress;
 
-        @Valid
-        private List<OrderItemRequest> items;
+        private List<@Valid OrderItemRequest> items;
 
         @Size(max = 128, message = "Idempotency key must not exceed 128 characters")
         private String idempotencyKey;

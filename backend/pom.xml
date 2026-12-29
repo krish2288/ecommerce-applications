@@ -32,6 +32,7 @@
         <springdoc.version>3.1.1</springdoc.version>
         <java-jwt.version>4.6.2</java-jwt.version>
         <test.excluded.groups>mysql-concurrency</test.excluded.groups>
+        <argLine/>
     </properties>
 
     <modules>
@@ -85,6 +86,18 @@
     <build>
         <!-- Compile the same verifier in single-service (-pl) builds and in the full reactor. -->
         <plugins>
+            <!-- Resolve the test agent from Maven's dependency graph, including custom local repositories. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>test-agent-path</id>
+                        <phase>process-test-classes</phase>
+                        <goals><goal>properties</goal></goals>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>build-helper-maven-plugin</artifactId>
@@ -123,6 +136,7 @@
                     <artifactId>maven-surefire-plugin</artifactId>
                     <configuration>
                         <excludedGroups>${test.excluded.groups}</excludedGroups>
+                        <argLine>@{argLine} "-javaagent:@{org.mockito:mockito-core:jar}"</argLine>
                     </configuration>
                 </plugin>
             </plugins>
