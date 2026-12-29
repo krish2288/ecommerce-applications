@@ -1,5 +1,7 @@
 package com.ecommerce.order.controller;
 
+import com.auth0.jwt.JWT;
+import com.auth0.jwt.algorithms.Algorithm;
 import com.ecommerce.order.config.SecurityConfig;
 import com.ecommerce.order.dto.CartDTO;
 import com.ecommerce.order.dto.OrderDTO;
@@ -10,9 +12,6 @@ import com.ecommerce.order.security.InternalServiceAuthenticationFilter;
 import com.ecommerce.order.security.JwtAuthenticationFilter;
 import com.ecommerce.order.security.JwtUtil;
 import com.ecommerce.order.service.OrderService;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.io.Decoders;
-import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -26,6 +25,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -238,13 +238,12 @@ class OrderSecurityIntegrationTest {
 
     private String createToken(Long userId, String email, String role, long ttlMillis) {
         long now = System.currentTimeMillis();
-        return Jwts.builder()
-                .subject(String.valueOf(userId))
-                .claim("email", email)
-                .claim("role", role)
-                .issuedAt(new Date(now))
-                .expiration(new Date(now + ttlMillis))
-                .signWith(Keys.hmacShaKeyFor(Decoders.BASE64.decode(TEST_JWT_SECRET)))
-                .compact();
+        return JWT.create()
+                .withSubject(String.valueOf(userId))
+                .withClaim("email", email)
+                .withClaim("role", role)
+                .withIssuedAt(new Date(now))
+                .withExpiresAt(new Date(now + ttlMillis))
+                .sign(Algorithm.HMAC384(Base64.getDecoder().decode(TEST_JWT_SECRET)));
     }
 }

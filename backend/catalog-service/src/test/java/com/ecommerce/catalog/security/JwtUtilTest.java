@@ -1,14 +1,12 @@
 package com.ecommerce.catalog.security;
 
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.JwtException;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.io.Decoders;
-import io.jsonwebtoken.security.Keys;
+import com.auth0.jwt.JWT;
+import com.auth0.jwt.algorithms.Algorithm;
+import com.auth0.jwt.exceptions.JWTVerificationException;
+import com.auth0.jwt.exceptions.TokenExpiredException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import javax.crypto.SecretKey;
 import java.util.Base64;
 import java.util.Date;
 
@@ -24,16 +22,14 @@ class JwtUtilTest {
             "YW5vdGhlci1kaWZmZXJlbnQtc2VjcmV0LWtleS1mb3Itc2lnbmF0dXJlLW1pc21hdGNoLXRlc3RpbmctMTIzNDU2";
 
     static String signTestToken(String secret, Long userId, String email, String role, long ttlMillis) {
-        SecretKey key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(secret));
         long now = System.currentTimeMillis();
-        return Jwts.builder()
-                .subject(String.valueOf(userId))
-                .claim("email", email)
-                .claim("role", role)
-                .issuedAt(new Date(now))
-                .expiration(new Date(now + ttlMillis))
-                .signWith(key)
-                .compact();
+        return JWT.create()
+                .withSubject(String.valueOf(userId))
+                .withClaim("email", email)
+                .withClaim("role", role)
+                .withIssuedAt(new Date(now))
+                .withExpiresAt(new Date(now + ttlMillis))
+                .sign(Algorithm.HMAC512(Base64.getDecoder().decode(secret)));
     }
 
     @Test
@@ -50,20 +46,20 @@ class JwtUtilTest {
 
     @Test
     @DisplayName("Rejects token signed with wrong secret key")
-    void parseAuthenticatedUser_InvalidSignature_ThrowsJwtException() {
+    void parseAuthenticatedUser_InvalidSignature_ThrowsJWTVerificationException() {
         JwtUtil verifier = new JwtUtil(TEST_SECRET);
         String forged = signTestToken(OTHER_SECRET, 7L, "admin@example.com", "ADMIN", 60000L);
 
-        assertThrows(JwtException.class, () -> verifier.parseAuthenticatedUser(forged));
+        assertThrows(JWTVerificationException.class, () -> verifier.parseAuthenticatedUser(forged));
     }
 
     @Test
     @DisplayName("Rejects expired JWT token")
-    void parseAuthenticatedUser_ExpiredToken_ThrowsExpiredJwtException() {
+    void parseAuthenticatedUser_ExpiredToken_ThrowsTokenExpiredException() {
         JwtUtil verifier = new JwtUtil(TEST_SECRET);
         String expired = signTestToken(TEST_SECRET, 7L, "admin@example.com", "ADMIN", -5000L);
 
-        assertThrows(ExpiredJwtException.class, () -> verifier.parseAuthenticatedUser(expired));
+        assertThrows(TokenExpiredException.class, () -> verifier.parseAuthenticatedUser(expired));
     }
 
     @Test

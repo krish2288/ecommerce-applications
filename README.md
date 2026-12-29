@@ -3,7 +3,7 @@
 [![Continuous Integration](https://github.com/krish2288/ecommerce-applications/actions/workflows/ci.yml/badge.svg)](https://github.com/krish2288/ecommerce-applications/actions/workflows/ci.yml)
 [![QA & Security Checks](https://github.com/krish2288/ecommerce-applications/actions/workflows/qa-and-security.yml/badge.svg)](https://github.com/krish2288/ecommerce-applications/actions/workflows/qa-and-security.yml)
 [![Java 17](https://img.shields.io/badge/Java-17-ED8B00?logo=openjdk&logoColor=white)](https://adoptium.net/)
-[![Spring Boot 4.1.3](https://img.shields.io/badge/Spring%20Boot-4.1.3-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
+[![Spring Boot 4.1.4](https://img.shields.io/badge/Spring%20Boot-4.1.4-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
 [![Angular 22](https://img.shields.io/badge/Angular-22.3-DD0031?logo=angular&logoColor=white)](https://angular.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -167,10 +167,10 @@ sequenceDiagram
 | Layer                         | Technology & Verified Version                                                                                                                                                                                                           |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Frontend**                  | Angular `22.3.3` (`@angular/cli` `22.3.1`, `@angular/cdk` `22.3.3`, standalone, zoneless, Signals, `OnPush`), TypeScript `6.0.3`, RxJS `7.8.2`, GSAP `3.15.1` (homepage only), SCSS                                                     |
-| **Backend**                   | Java `17` (`Eclipse Temurin 17`), Spring Boot `4.1.3`, Spring Cloud `2025.1.5`, Spring Cloud Gateway Server WebFlux, Spring Data JPA / Hibernate, Spring Security, Spring Validation, Springdoc OpenAPI `3.1.1`, Maven Wrapper `3.9.16` |
+| **Backend**                   | Java `17` (`Eclipse Temurin 17`), Spring Boot `4.1.4`, Spring Cloud `2025.1.5`, Spring Cloud Gateway Server WebFlux, Spring Data JPA / Hibernate, Spring Security, Spring Validation, Springdoc OpenAPI `3.1.1`, Maven Wrapper `3.9.16` |
 | **Database**                  | MySQL `8.4` LTS (production Compose, rebuilt `gosu 1.19` on Go `1.27.5`), Flyway migrations, HikariCP                                                                                                                                   |
 | **Messaging**                 | Apache Kafka `4.3.2` (KRaft production Compose; `kafka-clients` `4.2.2` in services; `confluentinc/cp-kafka:7.5.0` + ZooKeeper `7.5.0` in local dev Compose)                                                                            |
-| **Security**                  | JJWT `0.12.5` (stateless Bearer HS256 JWT), internal token filter, RBAC, Nginx security headers & CSP, `at.yawk.lz4:lz4-java:1.11.4`, `org.xerial.snappy:snappy-java:1.1.10.9`                                                          |
+| **Security**                  | Auth0 `java-jwt 4.6.2` (stateless signed JWT), internal token filter, RBAC, Nginx security headers & CSP, `at.yawk.lz4:lz4-java:1.11.4`, `org.xerial.snappy:snappy-java:1.1.10.9`                                                          |
 | **Proxy & TLS**               | Nginx `1.30-alpine` (`nginx/nginx-unprivileged`), Caddy `2.11.9-alpine` (rebuilt with Go `1.27.5`, `x/net@v0.64.0`, `compress@v1.20.3`)                                                                                                 |
 | **Container / Ops**           | Docker multi-stage non-root builds (`Dockerfile`), Docker Compose (`prod` + optional `tls` overlay), Bash backup/restore/smoke scripts                                                                                                  |
 | **Testing**                   | Vitest `5.1.2` + `jsdom` `31.2.0`, Playwright `1.66.0`, JUnit / Spring Boot Test / `MockMvc` / `WebFluxTest`, isolated MySQL concurrency test group                                                                                     |
@@ -215,7 +215,7 @@ _(Patterns not present in this repository—such as CQRS, Event Sourcing, or Res
 
 ### Implemented Controls
 
-- **Stateless JWT Authentication:** HS256 JWT validation using JJWT `0.12.5` with no hardcoded fallback secret (startup fails if `JWT_SECRET` is unset).
+- **Stateless JWT Authentication:** All seven services compile the same [access token verifier](backend/shared-security/src/main/java/com/ecommerce/security/AccessTokenVerifier.java). The Base64-decoded `JWT_SECRET` selects HS256 (32–47 bytes), HS384 (48–63 bytes), or HS512 (64+ bytes). Startup fails for missing, invalid or shorter keys. Only signed, uncompressed tokens with an expiration and identity claims are accepted.
 - **Defense-in-Depth RBAC:** Both `gateway-service` and all six downstream services independently validate Bearer JWTs and enforce `ADMIN` vs. `CUSTOMER` access and ownership checks.
 - **Edge Header Sanitization & Internal Auth:** `CorrelationAndSanitizationFilter` strips client-supplied `X-User-Id`, `X-User-Role`, `X-User-Email`, and `X-Internal-Service-Token` headers. `/api/internal/**` is blocked at both Nginx (`404`) and Gateway (`denyAll()`) and verified by `InternalServiceAuthenticationFilter`.
 - **Network Isolation & Least-Privilege DB:** Production Compose isolates MySQL, Kafka, and all seven Java services on `internal: true`. `01-init-databases.sh` creates least-privilege application grants scoped to the six schemas.
@@ -238,9 +238,10 @@ ecommerce-applications/
 │   ├── scripts/                 # Shared image build & Trivy scan scripts
 │   └── workflows/               # ci.yml, qa-and-security.yml, prod-stack-validation.yml, cd.yml
 ├── backend/
-│   ├── pom.xml                  # Multi-module Maven parent POM (Spring Boot 4.1.3)
+│   ├── pom.xml                  # Multi-module Maven parent POM (Spring Boot 4.1.4)
 │   ├── mvnw / mvnw.cmd          # SHA-256-verified Maven Wrapper 3.9.16
 │   ├── Dockerfile               # Multi-stage non-root Java 17 image build
+│   ├── shared-security/         # Access token verifier compiled into all seven services
 │   ├── gateway-service/         # Reactive API Gateway (8080)
 │   ├── user-service/            # Auth & profiles (8081)
 │   ├── catalog-service/         # Products & categories (8082)
@@ -409,7 +410,7 @@ _(Run `./mvnw.cmd` and `npm.cmd` on Windows PowerShell where `.ps1` script execu
 | Workflow                                                                 | Trigger                        | Purpose                                                                                                                                                                                                                                                                                                                                                       |
 | ------------------------------------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [ci.yml](.github/workflows/ci.yml)                                       | Push / PR to `main`, manual    | Backend build & standard tests (Java 17), real MySQL `8.4` concurrency tests (`3307`), frontend Vitest & Angular production build (Node 24)                                                                                                                                                                                                                   |
-| [qa-and-security.yml](.github/workflows/qa-and-security.yml)             | Weekly cron + manual           | Isolated Linux stack startup, live Playwright E2E/recovery/security suites, Trivy & `npm audit` scans                                                                                                                                                                                                                                                         |
+| [qa-and-security.yml](.github/workflows/qa-and-security.yml)             | Backend dependency and auth PRs, dependency or shared verifier pushes to `main`, weekly, manual | Isolated Linux stack startup, live Playwright E2E/recovery/security suites, Trivy & `npm audit` scans                                                                                                                                                                                                                                                         |
 | [prod-stack-validation.yml](.github/workflows/prod-stack-validation.yml) | Manual (`workflow_dispatch`)   | Builds & Trivy-scans all 11 images (8 app + MySQL + Kafka + Caddy), validates base + TLS Compose, private network isolation, Flyway, MySQL atomic backup/tamper-reject/restore, restart persistence, Nginx gzip/no-gzip boundaries, bounded HTTPS benchmark, Kafka offset advancement/lag, private authenticated JVM/Hikari metrics, and cgroup v2 OOM checks |
 | [cd.yml](.github/workflows/cd.yml)                                       | Manual (`deploy` / `rollback`) | OIDC-based GHCR build/scan/push and bounded SSM rollout infrastructure                                                                                                                                                                                                                                                                                        |
 

@@ -1,5 +1,7 @@
 package com.ecommerce.catalog.controller;
 
+import com.auth0.jwt.JWT;
+import com.auth0.jwt.algorithms.Algorithm;
 import com.ecommerce.catalog.config.SecurityConfig;
 import com.ecommerce.catalog.dto.CategoryDTO;
 import com.ecommerce.catalog.dto.ProductDTO;
@@ -7,9 +9,6 @@ import com.ecommerce.catalog.exception.GlobalExceptionHandler;
 import com.ecommerce.catalog.security.JwtAuthenticationFilter;
 import com.ecommerce.catalog.security.JwtUtil;
 import com.ecommerce.catalog.service.ProductService;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.io.Decoders;
-import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,8 +22,8 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
-import javax.crypto.SecretKey;
 import java.math.BigDecimal;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 
@@ -60,16 +59,14 @@ class CatalogSecurityIntegrationTest {
     private ProductService productService;
 
     private String signToken(Long userId, String email, String role, long ttlMillis) {
-        SecretKey key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(TEST_SECRET));
         long now = System.currentTimeMillis();
-        return Jwts.builder()
-                .subject(String.valueOf(userId))
-                .claim("email", email)
-                .claim("role", role)
-                .issuedAt(new Date(now))
-                .expiration(new Date(now + ttlMillis))
-                .signWith(key)
-                .compact();
+        return JWT.create()
+                .withSubject(String.valueOf(userId))
+                .withClaim("email", email)
+                .withClaim("role", role)
+                .withIssuedAt(new Date(now))
+                .withExpiresAt(new Date(now + ttlMillis))
+                .sign(Algorithm.HMAC512(Base64.getDecoder().decode(TEST_SECRET)));
     }
 
     @Test

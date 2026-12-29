@@ -254,6 +254,7 @@ function resolveJavaExe() {
 
 const BOOT_MANAGED_KAFKA_FALLBACK = Object.freeze({
   '4.1.3': '4.2.2',
+  '4.1.4': '4.2.2',
 });
 
 export function resolveExpectedKafkaVersion(opts = {}) {

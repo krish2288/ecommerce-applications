@@ -2,6 +2,18 @@ name: QA & Security Checks
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**/pom.xml'
+      - 'backend/shared-security/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'backend/**/pom.xml'
+      - 'backend/**/security/**'
+      - 'tests/e2e/helpers/qa-env.mjs'
+      - '.github/workflows/qa-and-security.yml'
   schedule:
     - cron: '15 3 * * 1'
 

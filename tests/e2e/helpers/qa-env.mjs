@@ -717,7 +717,9 @@ export function mintSignedJwt({
 }) {
   const secretB64 = secretOverrideB64 || loadQaEnv().jwtSecret;
   const nowSec = Math.floor(Date.now() / 1000);
-  const header = toBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const key = Buffer.from(String(secretB64).trim(), 'base64');
+  const bits = key.length >= 64 ? 512 : key.length >= 48 ? 384 : 256;
+  const header = toBase64Url(JSON.stringify({ alg: `HS${bits}`, typ: 'JWT' }));
   const claims = {
     ...(subject !== undefined ? { sub: String(subject) } : {}),
     ...(email !== undefined ? { email } : {}),
@@ -728,7 +730,7 @@ export function mintSignedJwt({
   const payload = toBase64Url(JSON.stringify(claims));
   const unsigned = `${header}.${payload}`;
   const signature = crypto
-    .createHmac('sha256', Buffer.from(String(secretB64).trim(), 'base64'))
+    .createHmac(`sha${bits}`, key)
     .update(unsigned)
     .digest('base64url');
   return `${unsigned}.${signature}`;
