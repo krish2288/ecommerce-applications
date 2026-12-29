@@ -4,16 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - 'backend/**/pom.xml'
-      - 'backend/shared-security/**'
   pull_request:
     branches: [main]
-    paths:
-      - 'backend/**/pom.xml'
-      - 'backend/**/security/**'
-      - 'tests/e2e/helpers/qa-env.mjs'
-      - '.github/workflows/qa-and-security.yml'
   schedule:
     - cron: '15 3 * * 1'
 
@@ -22,7 +14,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   live-qa:
@@ -78,11 +70,15 @@ jobs:
           npm run build
           test -f dist/brevik-frontend/browser/index.html
 
-      - name: Install Playwright suite dependencies and Chromium browser
+      - name: Install Playwright suite dependencies
+        timeout-minutes: 5
         working-directory: tests/e2e
-        run: |
-          npm ci --ignore-scripts
-          ./node_modules/.bin/playwright install --with-deps chromium
+        run: npm ci --ignore-scripts
+
+      - name: Install Chromium headless shell and system dependencies
+        timeout-minutes: 5
+        working-directory: tests/e2e
+        run: ./node_modules/.bin/playwright install --with-deps --only-shell chromium
 
       - name: Run QA orchestration and security gate tests
         run: node --test tests/qa/linux-qa-stack.test.mjs

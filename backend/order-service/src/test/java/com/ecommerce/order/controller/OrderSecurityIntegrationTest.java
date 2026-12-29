@@ -33,6 +33,7 @@ import java.util.Map;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -173,6 +174,25 @@ class OrderSecurityIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.data.shippingAddress").exists());
+    }
+
+    @Test
+    void createOrder_validatesEachSubmittedItemBeforeCallingService() throws Exception {
+        String customerToken = createToken(10L, "cust@example.com", "CUSTOMER", 300_000L);
+
+        mockMvc.perform(post("/api/orders")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"shippingAddress":"221B Baker Street","items":[
+                                    {"productId":1,"quantity":1},
+                                    {"productId":2,"quantity":0}
+                                ]}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.data['items[1].quantity']").exists());
+        verifyNoInteractions(orderService);
     }
 
     @Test

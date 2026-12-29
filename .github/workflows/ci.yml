@@ -38,26 +38,29 @@ jobs:
           chmod +x backend/mvnw
 
       - name: Run standard Maven tests and package all 7 services
+        env:
+          # Tests must work without Mockito attaching an agent to a running JVM.
+          JAVA_TOOL_OPTIONS: -XX:-EnableDynamicAgentLoading
         run: ./backend/mvnw -f backend/pom.xml -B package
 
-      - name: Verify 170+ standard Surefire tests and 7 executable Spring Boot JARs
+      - name: Verify 196+ standard Surefire tests and 7 executable Spring Boot JARs
         shell: python3 {0}
         run: |
-          import glob, os, sys, zipfile
+          import glob, os, zipfile
           import xml.etree.ElementTree as ET
 
-          modules = [
-              "user-service",
-              "catalog-service",
-              "inventory-service",
-              "order-service",
-              "payment-service",
-              "notification-service",
-              "gateway-service",
-          ]
+          required_suites = {
+              "user-service": {"UserSecurityIntegrationTest", "JwtUtilTest"},
+              "catalog-service": {"CatalogSecurityIntegrationTest", "JwtUtilTest"},
+              "inventory-service": {"InventorySecurityIntegrationTest"},
+              "order-service": {"OrderSecurityIntegrationTest", "InternalServiceAuthenticationFilterTest"},
+              "payment-service": {"PaymentSecurityIntegrationTest", "InternalServiceAuthenticationFilterTest"},
+              "notification-service": {"NotificationSecurityIntegrationTest"},
+              "gateway-service": {"GatewayRoutingAndSecurityTest", "GatewayProdDocsSecurityTest", "JwtUtilTest"},
+          }
 
           total_tests = 0
-          for mod in modules:
+          for mod, required in required_suites.items():
               report_dir = os.path.join("backend", mod, "target", "surefire-reports")
               xmls = [
                   p for p in glob.glob(os.path.join(report_dir, "TEST-*.xml"))
@@ -67,15 +70,20 @@ jobs:
                   raise SystemExit(f"Missing standard Surefire reports for {mod}")
 
               mod_tests = mod_err = mod_fail = mod_skip = 0
+              executed = set()
               for xp in xmls:
                   root = ET.parse(xp).getroot()
+                  if int(root.attrib["tests"]) > 0:
+                      executed.add(root.attrib["name"].rsplit(".", 1)[-1])
                   mod_tests += int(root.attrib["tests"])
                   mod_err += int(root.attrib["errors"])
                   mod_fail += int(root.attrib["failures"])
                   mod_skip += int(root.attrib["skipped"])
 
               print(f"{mod}: tests={mod_tests} errors={mod_err} failures={mod_fail} skipped={mod_skip}")
-              if mod_tests < 1 or mod_err > 0 or mod_fail > 0 or mod_skip > 0:
+              if required - executed:
+                  raise SystemExit(f"Missing security suites for {mod}: {sorted(required - executed)}")
+              if mod_err > 0 or mod_fail > 0 or mod_skip > 0:
                   raise SystemExit(f"Surefire validation failed for {mod}")
               total_tests += mod_tests
 
@@ -84,6 +92,8 @@ jobs:
                   raise SystemExit(f"Missing packaged JAR: {jar_path}")
               with zipfile.ZipFile(jar_path) as zf:
                   names = set(zf.namelist())
+                  if any(n.startswith("BOOT-INF/lib/mockito-") for n in names):
+                      raise SystemExit(f"Mockito test dependency packaged in {jar_path}")
                   if "META-INF/MANIFEST.MF" not in names:
                       raise SystemExit(f"Missing MANIFEST.MF in {jar_path}")
                   manifest = zf.read("META-INF/MANIFEST.MF").decode("utf-8", errors="replace")
@@ -96,8 +106,8 @@ jobs:
               print(f"Verified executable Spring Boot JAR: {jar_path} ({os.path.getsize(jar_path)} bytes)")
 
           print(f"Total standard backend tests verified: {total_tests}")
-          if total_tests < 170:
-              raise SystemExit(f"Expected >= 170 standard tests, observed {total_tests}")
+          if total_tests < 196:
+              raise SystemExit(f"Expected >= 196 standard tests, observed {total_tests}")
 
   backend-mysql-concurrency:
     name: Database Concurrency Tests
@@ -184,14 +194,14 @@ jobs:
             "-Dqa.mysql.user=${QA_MYSQL_USER}" \
             "-Dqa.mysql.password=${QA_MYSQL_PASSWORD}"
 
-      - name: Verify Surefire counts for MySQL concurrency suites (5 + 12 + 12 + 12 = 41)
+      - name: Verify Surefire counts for MySQL concurrency suites (6 + 12 + 12 + 12 = 42)
         shell: python3 {0}
         run: |
           import glob, os
           import xml.etree.ElementTree as ET
 
           expected_min = {
-              "catalog-service": 5,
+              "catalog-service": 6,
               "inventory-service": 12,
               "order-service": 12,
               "payment-service": 12,
@@ -218,8 +228,8 @@ jobs:
               total += mod_tests
 
           print(f"Total MySQL concurrency tests verified: {total}")
-          if total < 41:
-              raise SystemExit(f"Expected >= 41 MySQL concurrency tests, observed {total}")
+          if total < 42:
+              raise SystemExit(f"Expected >= 42 MySQL concurrency tests, observed {total}")
 
   frontend:
     name: Frontend Build & Tests
@@ -246,7 +256,7 @@ jobs:
           rm -f "${{ github.workspace }}/frontend/vitest-results.json"
           npm test -- --reporters=default --reporters=json "--output-file=${{ github.workspace }}/frontend/vitest-results.json" --watch=false
 
-      - name: Verify 460+ Vitest tests passed cleanly
+      - name: Verify 462+ Vitest tests passed cleanly
         shell: python3 {0}
         run: |
           import json
@@ -257,7 +267,19 @@ jobs:
           pending = int(data["numPendingTests"])
           total = int(data["numTotalTests"])
           print(f"Vitest summary: total={total} passed={passed} failed={failed} skipped={pending} success={data.get('success')}")
-          if not data.get("success") or total < 460 or passed < 460 or failed > 0 or pending > 0:
+          required = {
+              "auth/auth.service.spec.ts", "auth/auth.store.spec.ts",
+              "auth/token-expiry.spec.ts", "auth/token-storage.spec.ts",
+              "interceptors/auth.interceptor.spec.ts",
+          }
+          executed = {
+              suite["name"].split("/src/app/core/")[-1]
+              for suite in data["testResults"]
+              if suite["status"] == "passed" and suite["assertionResults"]
+          }
+          if required - executed:
+              raise SystemExit(f"Missing frontend auth suites: {sorted(required - executed)}")
+          if not data.get("success") or passed < 462 or total != passed or failed > 0 or pending > 0:
               raise SystemExit("Frontend Vitest verification failed")
 
       - name: Build Angular production bundle
