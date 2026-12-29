@@ -29,8 +29,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final JwtUtil jwtUtil;
+    private final SessionRegistry sessions;
 
-    public JwtAuthenticationFilter(JwtUtil jwtUtil) {
+    public JwtAuthenticationFilter(JwtUtil jwtUtil, SessionRegistry sessions) {
+        this.sessions = sessions;
         this.jwtUtil = jwtUtil;
     }
 
@@ -55,6 +57,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         try {
             AuthenticatedUser principal = jwtUtil.parseAuthenticatedUser(token);
+            if (!sessions.isActive(principal)) {
+                throw new JWTVerificationException("Inactive session");
+            }
             SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + principal.getRole());
 
             UsernamePasswordAuthenticationToken authentication =

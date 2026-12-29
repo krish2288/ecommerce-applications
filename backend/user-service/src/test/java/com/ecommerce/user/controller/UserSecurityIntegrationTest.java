@@ -4,9 +4,13 @@ import com.ecommerce.user.config.SecurityConfig;
 import com.ecommerce.user.dto.UserDTO;
 import com.ecommerce.user.exception.GlobalExceptionHandler;
 import com.ecommerce.user.exception.InvalidRequestException;
+import com.ecommerce.user.security.AuthAttemptLimiter;
+import com.ecommerce.user.security.AuthenticatedUser;
+import com.ecommerce.user.security.SessionRegistry;
 import com.ecommerce.user.security.JwtAuthenticationFilter;
 import com.ecommerce.user.security.JwtUtil;
 import com.ecommerce.user.service.UserService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,7 +24,9 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -47,6 +53,58 @@ class UserSecurityIntegrationTest {
 
     @MockitoBean
     private UserService userService;
+
+    @MockitoBean
+    private AuthAttemptLimiter attempts;
+
+    @MockitoBean
+    private SessionRegistry sessions;
+
+    @BeforeEach
+    void activeSession() {
+        when(sessions.isActive(any())).thenReturn(true);
+    }
+
+    @Test
+    void unauthenticatedLogoutAndSessionCheckAreRejected() throws Exception {
+        mockMvc.perform(post("/api/auth/logout")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/internal/sessions/current")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void logoutRevokesOnlyTheAuthenticatedSession() throws Exception {
+        String token = jwtUtil.generateToken(1L, "user@example.com", "CUSTOMER");
+        AuthenticatedUser expected = jwtUtil.parseAuthenticatedUser(token);
+        mockMvc.perform(get("/api/internal/sessions/current").header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(post("/api/auth/logout").header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
+        verify(sessions).revoke(argThat(user -> user.getTokenId().equals(expected.getTokenId())
+                && user.getExpiresAt() == expected.getExpiresAt()));
+        when(sessions.isActive(any())).thenReturn(false);
+        mockMvc.perform(get("/api/users/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/internal/sessions/current").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(userService);
+    }
+
+    @Test
+    void throttlingStopsLoginAndRegistrationBeforePasswordWork() throws Exception {
+        when(attempts.retryAfterSeconds(AuthAttemptLimiter.Action.LOGIN, "user@example.com")).thenReturn(18);
+        when(attempts.retryAfterSeconds(AuthAttemptLimiter.Action.REGISTER, "user@example.com")).thenReturn(13);
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"email":"user@example.com","password":"testpassword123"}
+                        """))
+                .andExpect(status().isTooManyRequests()).andExpect(header().string("Retry-After", "18"))
+                .andExpect(jsonPath("$.errorCode").value("RATE_LIMITED"));
+        mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"firstName":"Alex","lastName":"Diaz","email":"user@example.com","password":"testpassword123"}
+                        """))
+                .andExpect(status().isTooManyRequests()).andExpect(header().string("Retry-After", "13"))
+                .andExpect(jsonPath("$.errorCode").value("RATE_LIMITED"));
+        verifyNoInteractions(userService);
+    }
 
     @Test
     @DisplayName("POST /api/auth/register ignores client-supplied ADMIN role and returns 201 CUSTOMER")

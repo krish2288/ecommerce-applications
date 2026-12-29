@@ -8,7 +8,6 @@ import { BrandLogo } from '../../shared/branding/brand-logo/brand-logo';
 import { Breadcrumb, BreadcrumbItem } from '../../shared/ui/breadcrumb/breadcrumb';
 import { Drawer } from '../../shared/ui/drawer/drawer';
 import { Icon } from '../../shared/ui/icon/icon';
-import { ToastService } from '../../shared/ui/toast/toast.service';
 import { AdminNav, AdminNavGroup, AdminNavItem } from './admin-nav/admin-nav';
 
 export type { AdminNavItem };
@@ -77,7 +76,6 @@ export class AdminLayout {
   protected readonly authStore = inject(AuthStore);
   private readonly authService = inject(AuthService);
   private readonly router = inject(Router);
-  private readonly toast = inject(ToastService);
 
   protected readonly drawerOpen = signal(false);
   protected readonly navGroups = computed<readonly AdminNavGroup[]>(() => {
@@ -166,7 +164,6 @@ export class AdminLayout {
   protected onSignOut(): void {
     this.drawerOpen.set(false);
     this.authService.logout();
-    this.toast.info('Signed out', 'Your administrative session has been closed.');
     void this.router.navigate(['/']);
   }
 }

@@ -43,6 +43,8 @@ class GatewayRoutingAndSecurityTest {
     private static final String TEST_JWT_SECRET =
             "dGhpcy1pcy1hLXRlc3QtMjU2LWJpdC1zZWNyZXQta2V5LWZvci1qd3QtdGVzdGluZy0xMjM0NTY=";
 
+    private static final AtomicInteger sessionStatus = new AtomicInteger(204);
+    private static final AtomicReference<String> checkedBearer = new AtomicReference<>();
     private static HttpServer mockBackend;
     private static int mockPort;
     private static int closedPort;
@@ -59,6 +61,11 @@ class GatewayRoutingAndSecurityTest {
         mockBackend = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         mockPort = mockBackend.getAddress().getPort();
         mockBackend.setExecutor(Executors.newCachedThreadPool());
+        mockBackend.createContext("/api/internal/sessions/current", exchange -> {
+            checkedBearer.set(exchange.getRequestHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+            exchange.sendResponseHeaders(sessionStatus.get(), -1);
+            exchange.close();
+        });
         mockBackend.createContext("/", exchange -> {
             String rawPath = exchange.getRequestURI().getRawPath();
             String query = exchange.getRequestURI().getRawQuery();
@@ -125,6 +132,8 @@ class GatewayRoutingAndSecurityTest {
         lastCapturedHeaders.set(null);
         lastCapturedPathAndQuery.set(null);
         lastCapturedBody.set(null);
+        sessionStatus.set(204);
+        checkedBearer.set(null);
         hitCounts.clear();
     }
 
@@ -333,6 +342,22 @@ class GatewayRoutingAndSecurityTest {
                 .expectBody().jsonPath("$.errorCode").isEqualTo("GATEWAY_TIMEOUT");
 
         assertThat(hitCounts.get("/api/payments/slow-timeout").get()).isEqualTo(1);
+    }
+
+    @Test
+    void sessionRejectionAndUnavailableChecksNeverReachBusinessRoutes() {
+        String token = createToken(1L, "customer@example.com", "CUSTOMER", 60_000L);
+        sessionStatus.set(401);
+        webTestClient.get().uri("/api/orders/my").headers(h -> h.setBearerAuth(token))
+                .exchange().expectStatus().isUnauthorized();
+        assertThat(checkedBearer.get()).isEqualTo("Bearer " + token);
+        for (int code : new int[]{200, 500}) {
+            sessionStatus.set(code);
+            webTestClient.get().uri("/api/orders/my").headers(h -> h.setBearerAuth(token))
+                    .exchange().expectStatus().isEqualTo(503);
+        }
+        assertThat(hitCounts).doesNotContainKey("/api/orders/my");
+        webTestClient.get().uri("/api/products").exchange().expectStatus().isOk();
     }
 
     private String createToken(Long userId, String email, String role, long ttlMillis) {

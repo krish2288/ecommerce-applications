@@ -171,7 +171,8 @@ describe('AccountLayout & Account Routing', () => {
     await harness.fixture.whenStable();
 
     expect(logoutSpy).toHaveBeenCalledTimes(1);
-    expect(toastSpy.info).toHaveBeenCalled();
+    // The layout cannot announce a server sign-out before AuthService receives confirmation.
+    expect(toastSpy.info).not.toHaveBeenCalled();
     expect(navSpy).toHaveBeenCalledWith(['/']);
   });
 

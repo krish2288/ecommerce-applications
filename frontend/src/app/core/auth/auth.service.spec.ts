@@ -1,9 +1,12 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideApiGatewayConfig } from '../config/api.config';
 import { AuthResponse, UserProfile } from './auth.model';
+import { authInterceptor } from '../interceptors/auth.interceptor';
+import { errorInterceptor } from '../interceptors/error.interceptor';
+import { ToastService } from '../../shared/ui/toast/toast.service';
 import { AuthService } from './auth.service';
 import { AuthStore } from './auth.store';
 
@@ -34,7 +37,7 @@ describe('AuthService', () => {
       providers: [
         provideZonelessChangeDetection(),
         provideApiGatewayConfig({ baseUrl: 'http://localhost:8080', apiPrefix: '/api' }),
-        provideHttpClient(),
+        provideHttpClient(withInterceptors([authInterceptor, errorInterceptor])),
         provideHttpClientTesting(),
       ],
     });
@@ -79,7 +82,7 @@ describe('AuthService', () => {
     expect(authStore.user()?.email).toBe('shopper@example.com');
   });
 
-  it('registers via /api/auth/register, loads & updates profile via /api/users/me, and performs local-only logout', () => {
+  it('registers via /api/auth/register, loads & updates profile via /api/users/me, and revokes the current session', () => {
     const token = makeToken(88, 'new@example.com', 'CUSTOMER');
 
     service
@@ -153,7 +156,67 @@ describe('AuthService', () => {
     expect(authStore.user()?.lastName).toBe('Sharma');
 
     service.logout();
+    expect(authStore.isAnonymous()).toBe(true);
+    const logout = httpMock.expectOne('http://localhost:8080/api/auth/logout');
+    expect(logout.request.method).toBe('POST');
+    expect(logout.request.headers.get('Authorization')).toBe('Bearer ' + token);
+    const toast = TestBed.inject(ToastService);
+    expect(toast.count()).toBe(0);
+    logout.flush(null, { status: 204, statusText: 'No Content' });
+    expect(toast.toasts()[0]?.title).toBe('Signed out');
+    service.logout();
     httpMock.expectNone(() => true);
+    expect(authStore.isAnonymous()).toBe(true);
+  });
+  function signIn(id: number) {
+    const email = 'user' + id + '@example.com';
+    const token = makeToken(id, email, 'CUSTOMER');
+    authStore.setAuthenticatedSession({
+      userId: id, token, email, type: 'Bearer', role: 'CUSTOMER', firstName: 'Alex', lastName: 'Diaz',
+    });
+    return token;
+  }
+
+  it('keeps the new session if an old logout request returns 401', () => {
+    const previous = signIn(11);
+    service.logout();
+    const logout = httpMock.expectOne('http://localhost:8080/api/auth/logout');
+    expect(logout.request.headers.get('Authorization')).toBe('Bearer ' + previous);
+    const current = signIn(12);
+    logout.flush({}, { status: 401, statusText: 'Unauthorized' });
+    expect(authStore.getValidToken()).toBe(current);
+  });
+
+  it('clears this tab and warns when server logout cannot be confirmed', () => {
+    signIn(11);
+    service.logout();
+    httpMock.expectOne('http://localhost:8080/api/auth/logout')
+      .flush({}, { status: 503, statusText: 'Unavailable' });
+    expect(authStore.isAnonymous()).toBe(true);
+    expect(TestBed.inject(ToastService).toasts()[0]?.title).toBe('Signed out locally');
+  });
+
+  it('ignores profile data from an older session of the same account', () => {
+    signIn(11);
+    service.getProfile().subscribe();
+    const profile = httpMock.expectOne('http://localhost:8080/api/users/me');
+    signIn(11);
+    profile.flush({ success: true, data: { id: 11, firstName: 'Previous', role: 'ADMIN' } });
+    expect(authStore.user()?.firstName).toBe('Alex');
+    expect(authStore.user()?.role).toBe('CUSTOMER');
+  });
+
+  it('never restores a session from a late login after logout', () => {
+    let failed = false;
+    service.login({ email: 'user@example.com', password: 'testpassword' })
+      .subscribe({ error: () => { failed = true; } });
+    const login = httpMock.expectOne('http://localhost:8080/api/auth/login');
+    service.logout();
+    login.flush({ success: true, data: {
+      userId: 11, email: 'user@example.com', role: 'CUSTOMER',
+      token: makeToken(11, 'user@example.com', 'CUSTOMER'),
+    } });
+    expect(failed).toBe(true);
     expect(authStore.isAnonymous()).toBe(true);
   });
 });
