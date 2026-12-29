@@ -1,5 +1,7 @@
 package com.ecommerce.notification.controller;
 
+import com.auth0.jwt.JWT;
+import com.auth0.jwt.algorithms.Algorithm;
 import com.ecommerce.notification.config.SecurityConfig;
 import com.ecommerce.notification.dto.NotificationDTO;
 import com.ecommerce.notification.exception.GlobalExceptionHandler;
@@ -7,9 +9,6 @@ import com.ecommerce.notification.security.AuthenticatedUser;
 import com.ecommerce.notification.security.JwtAuthenticationFilter;
 import com.ecommerce.notification.security.JwtUtil;
 import com.ecommerce.notification.service.NotificationService;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.io.Decoders;
-import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -21,6 +20,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 
@@ -193,13 +193,12 @@ class NotificationSecurityIntegrationTest {
 
     private String createToken(Long userId, String email, String role, long ttlMillis) {
         long now = System.currentTimeMillis();
-        return Jwts.builder()
-                .subject(String.valueOf(userId))
-                .claim("email", email)
-                .claim("role", role)
-                .issuedAt(new Date(now))
-                .expiration(new Date(now + ttlMillis))
-                .signWith(Keys.hmacShaKeyFor(Decoders.BASE64.decode(TEST_JWT_SECRET)))
-                .compact();
+        return JWT.create()
+                .withSubject(String.valueOf(userId))
+                .withClaim("email", email)
+                .withClaim("role", role)
+                .withIssuedAt(new Date(now))
+                .withExpiresAt(new Date(now + ttlMillis))
+                .sign(Algorithm.HMAC384(Base64.getDecoder().decode(TEST_JWT_SECRET)));
     }
 }

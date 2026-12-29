@@ -1,6 +1,6 @@
 package com.ecommerce.catalog.security;
 
-import io.jsonwebtoken.JwtException;
+import com.auth0.jwt.exceptions.JWTVerificationException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -62,7 +62,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
 
             SecurityContextHolder.getContext().setAuthentication(authentication);
-        } catch (JwtException | IllegalArgumentException ex) {
+        } catch (JWTVerificationException | IllegalArgumentException ex) {
             // Clear any partial authentication context so protected endpoints reject with 401.
             SecurityContextHolder.clearContext();
             logger.debug("Rejected invalid or expired JWT: {}", ex.getClass().getSimpleName());

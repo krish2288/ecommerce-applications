@@ -1,8 +1,7 @@
 package com.ecommerce.gateway;
 
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.io.Decoders;
-import io.jsonwebtoken.security.Keys;
+import com.auth0.jwt.JWT;
+import com.auth0.jwt.algorithms.Algorithm;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -10,6 +9,7 @@ import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTest
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
+import java.util.Base64;
 import java.util.Date;
 
 /**
@@ -41,14 +41,13 @@ class GatewayProdDocsSecurityTest {
                 .exchange()
                 .expectStatus().isUnauthorized();
 
-        String customerToken = Jwts.builder()
-                .subject("10")
-                .claim("email", "cust@example.com")
-                .claim("role", "CUSTOMER")
-                .issuedAt(new Date())
-                .expiration(new Date(System.currentTimeMillis() + 300_000L))
-                .signWith(Keys.hmacShaKeyFor(Decoders.BASE64.decode(TEST_JWT_SECRET)))
-                .compact();
+        String customerToken = JWT.create()
+                .withSubject("10")
+                .withClaim("email", "cust@example.com")
+                .withClaim("role", "CUSTOMER")
+                .withIssuedAt(new Date())
+                .withExpiresAt(new Date(System.currentTimeMillis() + 300_000L))
+                .sign(Algorithm.HMAC384(Base64.getDecoder().decode(TEST_JWT_SECRET)));
 
         webTestClient.get().uri("/v3/api-docs/user")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + customerToken)

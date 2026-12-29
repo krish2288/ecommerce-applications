@@ -1,6 +1,6 @@
 package com.ecommerce.gateway.security;
 
-import io.jsonwebtoken.JwtException;
+import com.auth0.jwt.exceptions.JWTVerificationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -37,7 +37,7 @@ public class JwtReactiveAuthenticationManager implements ReactiveAuthenticationM
             AuthenticatedUser principal = jwtUtil.parseAuthenticatedUser(token);
             SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + principal.getRole());
             return Mono.just(new UsernamePasswordAuthenticationToken(principal, token, List.of(authority)));
-        } catch (JwtException | IllegalArgumentException ex) {
+        } catch (JWTVerificationException | IllegalArgumentException ex) {
             logger.debug("Rejected invalid or expired JWT at gateway: {}", ex.getClass().getSimpleName());
             return Mono.error(new BadCredentialsException("Invalid or expired authentication token", ex));
         }

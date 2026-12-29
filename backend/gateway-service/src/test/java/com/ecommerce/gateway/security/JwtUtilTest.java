@@ -1,11 +1,11 @@
 package com.ecommerce.gateway.security;
 
-import io.jsonwebtoken.JwtException;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.io.Decoders;
-import io.jsonwebtoken.security.Keys;
+import com.auth0.jwt.JWT;
+import com.auth0.jwt.algorithms.Algorithm;
+import com.auth0.jwt.exceptions.JWTVerificationException;
 import org.junit.jupiter.api.Test;
 
+import java.util.Base64;
 import java.util.Date;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,12 +37,12 @@ class JwtUtilTest {
 
         String expired = signToken("10", "cust@example.com", "CUSTOMER", -10_000L, TEST_SECRET);
         assertThatThrownBy(() -> jwtUtil.parseAuthenticatedUser(expired))
-                .isInstanceOf(JwtException.class);
+                .isInstanceOf(JWTVerificationException.class);
 
         String differentKey = "YW5vdGhlci10ZXN0LTI1Ni1iaXQtc2VjcmV0LWtleS1mb3Itc2lnbmluZy10b2tlbnMtOTg3";
         String tampered = signToken("10", "cust@example.com", "ADMIN", 300_000L, differentKey);
         assertThatThrownBy(() -> jwtUtil.parseAuthenticatedUser(tampered))
-                .isInstanceOf(JwtException.class);
+                .isInstanceOf(JWTVerificationException.class);
 
         String unsupportedRole = signToken("10", "cust@example.com", "SUPERUSER", 300_000L, TEST_SECRET);
         assertThatThrownBy(() -> jwtUtil.parseAuthenticatedUser(unsupportedRole))
@@ -52,14 +52,13 @@ class JwtUtilTest {
 
     private String signToken(String subject, String email, String role, long ttlMillis, String secretBase64) {
         long now = System.currentTimeMillis();
-        return Jwts.builder()
-                .subject(subject)
-                .claim("email", email)
-                .claim("role", role)
-                .issuedAt(new Date(now))
-                .expiration(new Date(now + ttlMillis))
-                .signWith(Keys.hmacShaKeyFor(Decoders.BASE64.decode(secretBase64)))
-                .compact();
+        return JWT.create()
+                .withSubject(subject)
+                .withClaim("email", email)
+                .withClaim("role", role)
+                .withIssuedAt(new Date(now))
+                .withExpiresAt(new Date(now + ttlMillis))
+                .sign(Algorithm.HMAC384(Base64.getDecoder().decode(secretBase64)));
     }
 }
 
