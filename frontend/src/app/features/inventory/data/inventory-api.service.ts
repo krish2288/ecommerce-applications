@@ -1,9 +1,11 @@
 import { inject, Injectable } from '@angular/core';
 import { map, Observable, throwError } from 'rxjs';
+import { PageResponse } from '../../../core/api/page-response.model';
 import { ApiClient } from '../../../core/api/api-client';
 import {
   CreateInventoryRequest,
   InventoryDto,
+  InventoryPage,
   InventoryStockStatus,
   UpdateInventoryThresholdRequest,
 } from './inventory.model';
@@ -92,16 +94,29 @@ export class InventoryApiService {
       .pipe(map((res) => res.data === true));
   }
 
-  /** Raw inventory collection (`GET /api/inventory`, `ROLE_ADMIN` only, unpaginated). */
-  getAllInventory(): Observable<readonly InventoryDto[] | null> {
-    return this.api.get<readonly InventoryDto[]>('/inventory').pipe(map((res) => res.data ?? null));
+  getAdminPage(query: {
+    page: number; size: number; sortBy: string; sortDir: string;
+    search: string; warehouse: string; status: string;
+    catalogIds: readonly number[]; nameMatches: readonly number[];
+  }): Observable<InventoryPage | null> {
+    return this.api.post<InventoryPage>('/inventory/paged', query).pipe(map((res) => res.data ?? null));
   }
 
-  /** Raw low-stock inventory items (`GET /api/inventory/low-stock`, `ROLE_ADMIN`, excludes `OUT_OF_STOCK`). */
-  getLowStockItems(): Observable<readonly InventoryDto[] | null> {
-    return this.api
-      .get<readonly InventoryDto[]>('/inventory/low-stock')
-      .pipe(map((res) => res.data ?? null));
+  getProvisionedIds(productIds: readonly number[]): Observable<ReadonlySet<number>> {
+    return this.api.post<readonly number[]>('/inventory/provisioned', { productIds }).pipe(
+      map(({ data }) => {
+        if (!Array.isArray(data) || data.some((id) => !productIds.includes(id))) {
+          throw new Error('Unable to verify provisioned products.');
+        }
+        return new Set<number>(data);
+      }),
+    );
+  }
+
+  getLowStockPreview(): Observable<PageResponse<InventoryDto> | null> {
+    return this.api.get<PageResponse<InventoryDto>>('/inventory/paged', {
+      params: { page: 0, size: 5, lowStockOnly: true, sortBy: 'productId', sortDir: 'asc' },
+    }).pipe(map((res) => res.data ?? null));
   }
 
   /** Provisions an initial inventory record for a catalog product (`POST /api/inventory`, `ROLE_ADMIN`, zero auto-retry). */

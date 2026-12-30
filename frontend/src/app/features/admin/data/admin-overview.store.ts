@@ -207,7 +207,7 @@ export class AdminOverviewStore {
     );
     this.fetchSlot(
       'inventory',
-      this.inventoryApi.getLowStockItems(),
+      this.inventoryApi.getLowStockPreview(),
       validateLowStockSummary,
       requestEpoch,
       requestUserId,

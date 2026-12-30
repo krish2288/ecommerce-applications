@@ -98,9 +98,9 @@
       <app-icon name="info" size="sm" />
       <p>
         @if (store.catalogStatus() === 'error') {
-          <strong>Catalog Details Unavailable:</strong>&nbsp;Product names and uninitialized product totals are temporarily hidden while catalog details load. Inventory records remain manageable by SKU and Product ID.
+          <strong>Catalog preview unavailable.</strong> Some product details and the uninitialized count are hidden.
         } @else {
-          <strong>Partial Catalog Loaded:</strong>&nbsp;Showing catalog details for up to 500 active products; use search inside Initialize Inventory for items beyond page 5.
+          <strong>Partial catalog preview.</strong> The preview shows up to 500 active products. Search by name to find products outside the preview.
         }
       </p>
     </div>
@@ -259,12 +259,12 @@
     <form class="ai-filters-grid" (submit)="onApplyFilters($event)">
       <div class="ai-filters-grid__search">
         <app-input
-          label="Search Loaded Inventory"
+          label="Search Inventory"
           type="search"
           name="keyword"
           leadingIcon="search"
           placeholder="Search SKU, product name, #ID, or warehouse…"
-          hint="Filters full verified Inventory Service collection locally."
+          hint="Search stock by SKU, product ID, warehouse or active product name."
           [value]="draftKeyword()"
           (valueChange)="draftKeyword.set($event)"
         />
@@ -296,6 +296,13 @@
       </div>
     </form>
   </div>
+
+  @if (store.listStatus() === 'loaded' && store.nameSearchWarning(); as warning) {
+    <div class="ai-alert ai-alert--warn" role="status">
+      <app-icon name="info" size="sm" />
+      <p>{{ warning }}</p>
+    </div>
+  }
 
   <!-- States & Listing -->
   @if (store.listStatus() === 'loading' || store.listStatus() === 'idle') {

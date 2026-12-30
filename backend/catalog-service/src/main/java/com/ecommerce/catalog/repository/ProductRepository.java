@@ -1,5 +1,6 @@
 package com.ecommerce.catalog.repository;
 
+import com.ecommerce.catalog.dto.ProductNameSearch;
 import com.ecommerce.catalog.entity.Product;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
@@ -46,6 +47,9 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
             @Param("categoryId") Long categoryId,
             @Param("status") Product.ProductStatus status,
             Pageable pageable);
+
+    List<ProductNameSearch.Match> findByStatusAndNameContainingIgnoreCaseOrderByIdAsc(
+            Product.ProductStatus status, String keyword, Pageable pageable);
 
     Optional<Product> findBySku(String sku);
 

@@ -75,7 +75,7 @@ describe('admin-overview.utils', () => {
     ).toBeNull();
 
     expect(
-      validateLowStockSummary([
+      validateLowStockSummary({ number: 0, size: 5, totalElements: 1, totalPages: 1, first: true, last: true, empty: false, content: [
         {
           id: 1,
           productId: 12,
@@ -87,9 +87,9 @@ describe('admin-overview.utils', () => {
           stockStatus: 'LOW_STOCK',
           updatedAt: null,
         },
-      ]),
+      ] }),
     ).toEqual(expect.objectContaining({ lowStockCount: 1 }));
-    expect(validateLowStockSummary([{ productId: -1 }] as never[])).toBeNull();
+    expect(validateLowStockSummary({ number: 0, size: 5, totalElements: 1, totalPages: 1, first: true, last: true, empty: false, content: [{ productId: -1 }] as never[] })).toBeNull();
 
     expect(
       validatePaymentStats({
@@ -170,5 +170,17 @@ describe('admin-overview.utils', () => {
         refundedPayments: 1,
       }),
     ).toEqual(expect.objectContaining({ unbucketedPaymentsCount: 2 }));
+  });
+
+  it('uses the full low-stock count while rendering only the first five products', () => {
+    const content = Array.from({ length: 5 }, (_, id) => ({
+      id: id + 1, productId: id + 1, sku: 'Item-' + id, availableQuantity: 1,
+      reservedQuantity: 0, reorderLevel: 2, stockStatus: 'LOW_STOCK' as const,
+      warehouseLocation: null, updatedAt: null,
+    }));
+    const page = { content, number: 0, size: 5, totalElements: 43, totalPages: 9,
+      first: true, last: false, empty: false };
+    expect(validateLowStockSummary(page)).toEqual({ lowStockCount: 43, previewItems: content });
+    expect(validateLowStockSummary({ ...page, totalElements: 4 })).toBeNull();
   });
 });
