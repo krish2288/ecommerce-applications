@@ -1,3 +1,4 @@
+import { inventoryPageFixture } from '../../data/admin-inventory-page.fixture';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { computed, provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -58,10 +59,6 @@ describe('AdminInventoryPage', () => {
     });
 
     const getSpy = vi.fn().mockImplementation((endpoint: string) => {
-      if (endpoint === '/inventory') {
-        const list = mutableRecord1 ? [mutableRecord1, ...records.slice(1)] : [];
-        return of({ success: true, message: 'OK', data: list, timestamp: '' });
-      }
       if (endpoint === '/products') {
         return of({
           success: true,
@@ -103,6 +100,12 @@ describe('AdminInventoryPage', () => {
     });
 
     const postSpy = vi.fn().mockImplementation((endpoint: string, body: Record<string, unknown>) => {
+      if (endpoint === '/inventory/paged') {
+        const list = mutableRecord1 ? [mutableRecord1, ...records.slice(1)] : [];
+        return of({ data: inventoryPageFixture(list, {
+          provisionedIds: list.map((r) => r.productId).filter((id) => [1, 2, 4].includes(id)),
+        }) });
+      }
       if (endpoint === '/inventory') {
         return of({
           success: true,

@@ -22,10 +22,9 @@ import com.ecommerce.order.repository.CartRepository;
 import com.ecommerce.order.repository.OrderItemRepository;
 import com.ecommerce.order.repository.OrderRepository;
 import com.ecommerce.order.security.AuthenticatedUser;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
@@ -119,85 +118,11 @@ public class OrderService {
             CatalogClient catalogClient,
             InventoryClient inventoryClient,
             OrderEventProducer orderEventProducer,
-            PlatformTransactionManager transactionManager) {
-        this(orderRepository, orderItemRepository, cartRepository, catalogClient,
-                inventoryClient, orderEventProducer, null, null, transactionManager, Clock.systemDefaultZone(), "INR");
-    }
-
-    public OrderService(
-            OrderRepository orderRepository,
-            OrderItemRepository orderItemRepository,
-            CartRepository cartRepository,
-            CatalogClient catalogClient,
-            InventoryClient inventoryClient,
-            OrderEventProducer orderEventProducer,
-            OrderOutboxService orderOutboxService,
-            PlatformTransactionManager transactionManager) {
-        this(orderRepository, orderItemRepository, cartRepository, catalogClient,
-                inventoryClient, orderEventProducer, orderOutboxService, null, transactionManager, Clock.systemDefaultZone(), "INR");
-    }
-
-    public OrderService(
-            OrderRepository orderRepository,
-            OrderItemRepository orderItemRepository,
-            CartRepository cartRepository,
-            CatalogClient catalogClient,
-            InventoryClient inventoryClient,
-            OrderEventProducer orderEventProducer,
-            OrderOutboxService orderOutboxService,
-            PaymentClient paymentClient,
-            PlatformTransactionManager transactionManager) {
-        this(orderRepository, orderItemRepository, cartRepository, catalogClient,
-                inventoryClient, orderEventProducer, orderOutboxService, paymentClient, transactionManager,
-                Clock.systemDefaultZone(), "INR");
-    }
-
-    @Autowired
-    public OrderService(
-            OrderRepository orderRepository,
-            OrderItemRepository orderItemRepository,
-            CartRepository cartRepository,
-            CatalogClient catalogClient,
-            InventoryClient inventoryClient,
-            OrderEventProducer orderEventProducer,
             OrderOutboxService orderOutboxService,
             PaymentClient paymentClient,
             PlatformTransactionManager transactionManager,
-            ObjectProvider<Clock> clockProvider,
+            @Nullable Clock clock,
             @Value("${order.currency:INR}") String defaultCurrency) {
-        this(orderRepository, orderItemRepository, cartRepository, catalogClient,
-                inventoryClient, orderEventProducer, orderOutboxService, paymentClient, transactionManager,
-                clockProvider.getIfAvailable(Clock::systemDefaultZone), defaultCurrency);
-    }
-
-    public OrderService(
-            OrderRepository orderRepository,
-            OrderItemRepository orderItemRepository,
-            CartRepository cartRepository,
-            CatalogClient catalogClient,
-            InventoryClient inventoryClient,
-            OrderEventProducer orderEventProducer,
-            OrderOutboxService orderOutboxService,
-            PaymentClient paymentClient,
-            PlatformTransactionManager transactionManager,
-            Clock clock) {
-        this(orderRepository, orderItemRepository, cartRepository, catalogClient,
-                inventoryClient, orderEventProducer, orderOutboxService, paymentClient, transactionManager,
-                clock, "INR");
-    }
-
-    public OrderService(
-            OrderRepository orderRepository,
-            OrderItemRepository orderItemRepository,
-            CartRepository cartRepository,
-            CatalogClient catalogClient,
-            InventoryClient inventoryClient,
-            OrderEventProducer orderEventProducer,
-            OrderOutboxService orderOutboxService,
-            PaymentClient paymentClient,
-            PlatformTransactionManager transactionManager,
-            Clock clock,
-            String defaultCurrency) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.cartRepository = cartRepository;

@@ -51,8 +51,8 @@ describe('AdminOverviewPage', () => {
             },
             timestamp: '',
           });
-        case '/inventory/low-stock':
-          return of({ success: true, message: 'OK', data: [], timestamp: '' });
+        case '/inventory/paged':
+          return of({ success: true, message: 'OK', data: { content: [], number: 0, size: 5, totalElements: 0, totalPages: 0 }, timestamp: '' });
         case '/payments/stats':
           return throwError(
             () =>
@@ -153,7 +153,7 @@ describe('AdminOverviewPage', () => {
       return of({
         success: true,
         message: 'OK',
-        data: endpoint === '/inventory/low-stock' ? [] : endpoint === '/categories' ? [{ id: 1, name: 'Electronics', description: null, status: 'ACTIVE', createdAt: '' }] : { content: [], number: 0, size: 1, totalElements: 31, totalPages: 31, first: true, last: false, empty: false },
+        data: endpoint === '/inventory/paged' ? { content: [], number: 0, size: 5, totalElements: 0, totalPages: 0 } : endpoint === '/categories' ? [{ id: 1, name: 'Electronics', description: null, status: 'ACTIVE', createdAt: '' }] : { content: [], number: 0, size: 1, totalElements: 31, totalPages: 31, first: true, last: false, empty: false },
         timestamp: '',
       });
     });

@@ -12,6 +12,26 @@ export interface InventoryDto {
   readonly updatedAt: string | null;
 }
 
+export interface InventoryTotals {
+  readonly totalRecords: number;
+  readonly inStockCount: number;
+  readonly lowStockCount: number;
+  readonly outOfStockCount: number;
+  readonly totalAvailableUnits: number;
+  readonly totalReservedUnits: number;
+}
+
+export interface InventoryPage {
+  readonly content: readonly InventoryDto[];
+  readonly number: number;
+  readonly size: number;
+  readonly totalElements: number;
+  readonly totalPages: number;
+  readonly totals: InventoryTotals;
+  readonly warehouses: readonly string[];
+  readonly provisionedIds: readonly number[];
+}
+
 export interface CreateInventoryRequest {
   readonly productId: number;
   readonly sku: string;

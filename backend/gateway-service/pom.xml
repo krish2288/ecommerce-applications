@@ -17,6 +17,10 @@
     <name>Gateway Service</name>
     <description>Reactive Spring Cloud Gateway, JWT security enforcement, and routing service</description>
 
+    <properties>
+        <skip.shared.page>true</skip.shared.page>
+    </properties>
+
     <dependencies>
         <!-- Reactive API Gateway & WebFlux Security (never include spring-boot-starter-web or JPA) -->
         <dependency>

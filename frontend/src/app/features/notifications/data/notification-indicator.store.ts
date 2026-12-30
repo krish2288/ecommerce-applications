@@ -9,6 +9,7 @@ import {
   untracked,
 } from '@angular/core';
 import { Subject, Subscription, takeUntil } from 'rxjs';
+import { parsePositiveId } from '../../../core/utils/positive-id';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ApiError } from '../../../core/errors/api-error.model';
 import { NotificationApiService } from './notification-api.service';
@@ -21,7 +22,6 @@ import {
 import {
   hasUniqueNotifications,
   isValidCustomerNotification,
-  parseStrictPositiveNotificationId,
   parseStrictUnreadCount,
 } from './notification.utils';
 
@@ -316,7 +316,7 @@ export class NotificationIndicatorStore {
       onError?: (message: string) => void;
     } = {},
   ): void {
-    const safeId = parseStrictPositiveNotificationId(notificationId);
+    const safeId = parsePositiveId(notificationId);
     const expectedUserId = this.authStore.user()?.userId;
     const requestEpoch = this.authStore.sessionEpoch();
     if (

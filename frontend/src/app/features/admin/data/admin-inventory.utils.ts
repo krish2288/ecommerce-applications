@@ -2,6 +2,7 @@ import { Params } from '@angular/router';
 import { ProductDto } from '../../catalog/data/product.model';
 import {
   InventoryDto,
+  InventoryPage,
   InventoryStockStatus,
 } from '../../inventory/data/inventory.model';
 import { MAX_JAVA_INVENTORY_INT } from '../../inventory/data/inventory-api.service';
@@ -15,6 +16,7 @@ import {
   AdminInventorySortField,
   AdminInventoryStatusFilter,
   AdminInventorySummaryMetrics,
+  InventoryProduct,
   DEFAULT_ADMIN_INVENTORY_PAGE_SIZE,
   ParsedAdminInventoryQuery,
 } from './admin-inventory.model';
@@ -243,7 +245,7 @@ export function parseAdminInventoryList(raw: unknown): readonly InventoryDto[] |
 
 export function buildInventoryRows(
   inventory: readonly InventoryDto[],
-  catalogProductsById: ReadonlyMap<number, ProductDto>,
+  catalogProductsById: ReadonlyMap<number, InventoryProduct>,
   catalogAvailable: boolean,
 ): readonly AdminInventoryRow[] {
   return inventory.map((inv) => {
@@ -256,45 +258,53 @@ export function buildInventoryRows(
   });
 }
 
+export function parseInventoryPage(
+  page: InventoryPage | null,
+  query: AdminInventoryQuery,
+  catalogIds: ReadonlySet<number>,
+): InventoryPage | null {
+  if (!page?.totals || !Array.isArray(page.warehouses) || !Array.isArray(page.provisionedIds)) {
+    return null;
+  }
+  const { totals, totalElements, totalPages, number, size } = page;
+  const counts = [totalElements, totals.totalRecords, totals.inStockCount, totals.lowStockCount,
+    totals.outOfStockCount, totals.totalAvailableUnits, totals.totalReservedUnits];
+  if (
+    !counts.every((n) => Number.isSafeInteger(n) && n >= 0) ||
+    totals.inStockCount + totals.lowStockCount + totals.outOfStockCount !== totals.totalRecords ||
+    totalElements > totals.totalRecords || size !== query.size ||
+    number !== Math.min(query.page, Math.floor(MAX_JAVA_INVENTORY_INT / size)) ||
+    totalPages !== Math.ceil(totalElements / size) ||
+    page.warehouses.some((w) => typeof w !== 'string' || !w.trim()) ||
+    page.provisionedIds.some((id) => !catalogIds.has(id))
+  ) {
+    return null;
+  }
+  const content = parseAdminInventoryList(page.content);
+  if (!content || content.length !== Math.min(size, Math.max(0, totalElements - number * size))) {
+    return null;
+  }
+  const provisioned = new Set(page.provisionedIds);
+  if (content.some((row) => catalogIds.has(row.productId) && !provisioned.has(row.productId))) {
+    return null;
+  }
+  return { ...page, content };
+}
+
 export function computeInventorySummary(
-  inventory: readonly InventoryDto[],
+  page: InventoryPage | null,
   catalogProducts: readonly ProductDto[],
   catalogScopeComplete: boolean,
-  catalogAvailable: boolean,
 ): AdminInventorySummaryMetrics {
-  let inStockCount = 0;
-  let lowStockCount = 0;
-  let outOfStockCount = 0;
-  let totalAvailableUnits = 0;
-  let totalReservedUnits = 0;
-  const provisionedIds = new Set<number>();
-
-  for (const item of inventory) {
-    provisionedIds.add(item.productId);
-    totalAvailableUnits += item.availableQuantity;
-    totalReservedUnits += item.reservedQuantity;
-    if (item.stockStatus === 'OUT_OF_STOCK') {
-      outOfStockCount += 1;
-    } else if (item.stockStatus === 'LOW_STOCK') {
-      lowStockCount += 1;
-    } else {
-      inStockCount += 1;
-    }
-  }
-
-  const unprovisionedCount =
-    catalogAvailable && catalogScopeComplete
-      ? catalogProducts.filter((p) => !provisionedIds.has(p.id)).length
-      : null;
-
+  const provisioned = new Set(page?.provisionedIds);
   return {
-    totalRecords: inventory.length,
-    inStockCount,
-    lowStockCount,
-    outOfStockCount,
-    totalAvailableUnits,
-    totalReservedUnits,
-    unprovisionedCount,
+    ...(page?.totals ?? {
+      totalRecords: 0, inStockCount: 0, lowStockCount: 0, outOfStockCount: 0,
+      totalAvailableUnits: 0, totalReservedUnits: 0,
+    }),
+    unprovisionedCount: page && catalogScopeComplete
+      ? catalogProducts.filter((p) => !provisioned.has(p.id)).length
+      : null,
     catalogScopeComplete,
   };
 }
@@ -432,98 +442,19 @@ export function hasActiveAdminInventoryFilters(query: AdminInventoryQuery): bool
   );
 }
 
-export function extractDistinctWarehouses(inventory: readonly InventoryDto[]): readonly string[] {
-  const set = new Set<string>();
-  for (const item of inventory) {
-    const wh = item.warehouseLocation?.trim();
-    if (wh) {
-      set.add(wh);
-    }
-  }
-  return Array.from(set).sort((a, b) => a.localeCompare(b));
-}
-
-export function filterSortAndPaginateInventory(
+export function inventoryPageView(
   rows: readonly AdminInventoryRow[],
-  query: AdminInventoryQuery,
-): {
-  readonly filteredRows: readonly AdminInventoryRow[];
-  readonly pagedRows: readonly AdminInventoryRow[];
-  readonly totalFiltered: number;
-  readonly totalPages: number;
-  readonly safePage: number;
-  readonly outOfRangeTargetPage: number | null;
-} {
-  const keyword = query.q.trim().toLowerCase();
-  const whFilter = query.warehouse.trim().toLowerCase();
-
-  const filtered = rows.filter((row) => {
-    if (query.status !== 'ALL' && row.inventory.stockStatus !== query.status) {
-      return false;
-    }
-    if (whFilter) {
-      const rowWh = (row.inventory.warehouseLocation ?? '').trim().toLowerCase();
-      if (rowWh !== whFilter) {
-        return false;
-      }
-    }
-    if (keyword) {
-      const skuMatch = row.inventory.sku.toLowerCase().includes(keyword);
-      const idMatch = String(row.inventory.productId) === keyword || `#${row.inventory.productId}` === keyword;
-      const nameMatch = row.product?.name.toLowerCase().includes(keyword) ?? false;
-      const whMatch = row.inventory.warehouseLocation?.toLowerCase().includes(keyword) ?? false;
-      if (!skuMatch && !idMatch && !nameMatch && !whMatch) {
-        return false;
-      }
-    }
-    return true;
-  });
-
-  const dir = query.sortDir === 'desc' ? -1 : 1;
-  const sorted = [...filtered].sort((a, b) => {
-    let cmp = 0;
-    switch (query.sortBy) {
-      case 'sku':
-        cmp = a.inventory.sku.localeCompare(b.inventory.sku);
-        break;
-      case 'availableQuantity':
-        cmp = a.inventory.availableQuantity - b.inventory.availableQuantity;
-        break;
-      case 'reservedQuantity':
-        cmp = a.inventory.reservedQuantity - b.inventory.reservedQuantity;
-        break;
-      case 'reorderLevel':
-        cmp = a.inventory.reorderLevel - b.inventory.reorderLevel;
-        break;
-      case 'updatedAt':
-        cmp = (a.inventory.updatedAt ?? '').localeCompare(b.inventory.updatedAt ?? '');
-        break;
-      case 'productId':
-      default:
-        cmp = a.inventory.productId - b.inventory.productId;
-        break;
-    }
-    if (cmp !== 0) {
-      return cmp * dir;
-    }
-    return a.inventory.productId - b.inventory.productId;
-  });
-
-  const totalFiltered = sorted.length;
-  const totalPages = totalFiltered === 0 ? 0 : Math.ceil(totalFiltered / query.size);
-  const outOfRangeTargetPage =
-    totalPages > 0 && query.page >= totalPages ? totalPages - 1 : null;
-  const safePage = totalPages === 0 ? 0 : Math.min(query.page, totalPages - 1);
-  const start = safePage * query.size;
-  const pagedRows = sorted.slice(start, start + query.size);
-
+  page: InventoryPage | null,
+) {
+  const totalPages = page?.totalPages ?? 0;
+  const number = page?.number ?? 0;
+  const safePage = Math.min(number, Math.max(0, totalPages - 1));
   return {
-    filteredRows: sorted,
-    pagedRows,
-    totalFiltered,
+    pagedRows: rows,
+    totalFiltered: page?.totalElements ?? 0,
     totalPages,
     safePage,
-    outOfRangeTargetPage,
+    outOfRangeTargetPage: number === safePage ? null : safePage,
   };
 }
 

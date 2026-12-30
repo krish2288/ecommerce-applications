@@ -2,6 +2,7 @@ package com.ecommerce.catalog.service;
 
 import com.ecommerce.catalog.dto.CategoryDTO;
 import com.ecommerce.catalog.dto.ProductDTO;
+import com.ecommerce.catalog.dto.ProductNameSearch;
 import com.ecommerce.catalog.entity.Category;
 import com.ecommerce.catalog.entity.Product;
 import com.ecommerce.catalog.exception.DuplicateResourceException;
@@ -20,6 +21,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
@@ -79,6 +81,33 @@ class CatalogServiceMySqlConcurrencyTest {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Test
+    @Transactional
+    void inventoryNameSearchFiltersBeforeLimitingAndNeverTruncatesSilently(@Autowired JdbcTemplate jdbc) {
+        String group = "Stock-" + suffix();
+        Long categoryId = createFreshCategory(group).getId();
+        String insert = """
+                INSERT INTO products (sku, name, description, category_id, price, discount_percentage, final_price, status, created_at)
+                VALUES (?, ?, ?, ?, 1, 0, 1, ?, CURRENT_TIMESTAMP)
+                """;
+        List<Object[]> rows = new ArrayList<>();
+        String special = group + " 50%_Studio";
+        for (int i = 0; i < 500; i++) {
+            rows.add(new Object[]{group + "-" + i, group + " 500XStudio " + i, special, categoryId, "ACTIVE"});
+        }
+        jdbc.batchUpdate(insert, rows);
+        assertThat(productService.findProductNames(group).matches()).hasSize(500);
+        jdbc.update(insert, group + "-last", special, null, categoryId, "ACTIVE");
+        jdbc.update(insert, group + "-hidden", special, null, categoryId, "INACTIVE");
+
+        var exact = productService.findProductNames("  " + group + " 50%_studio  ");
+        assertThat(exact.tooMany()).isFalse();
+        assertThat(exact.matches()).extracting(ProductNameSearch.Match::name).containsExactly(special);
+        var broad = productService.findProductNames(group);
+        assertThat(broad.tooMany()).isTrue();
+        assertThat(broad.matches()).isEmpty();
+    }
 
     @Test
     void repeatableReadSnapshot_deleteCategoryObservesCommittedProductWithoutStaleSnapshot() throws Exception {

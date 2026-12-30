@@ -11,6 +11,7 @@ import {
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
+import { parsePositiveId } from '../../../../core/utils/positive-id';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { Button } from '../../../../shared/ui/button/button';
 import { Drawer } from '../../../../shared/ui/drawer/drawer';
@@ -21,7 +22,6 @@ import { Input } from '../../../../shared/ui/input/input';
 import { Pagination } from '../../../../shared/ui/pagination/pagination';
 import { Select, SelectOption } from '../../../../shared/ui/select/select';
 import { Skeleton } from '../../../../shared/ui/skeleton/skeleton';
-import { parseStrictPaymentId } from '../../../payments/data/payment-ledger.utils';
 import { KnownPaymentRecordStatus, PaymentDto } from '../../../payments/data/payment.model';
 import { AdminPaymentDetailPanel } from '../../components/admin-payment-detail-panel/admin-payment-detail-panel';
 import {
@@ -308,7 +308,7 @@ export class AdminPaymentsPage {
     }
 
     const raw = this.draftQueryText().trim();
-    const parsedId = parseStrictPaymentId(raw);
+    const parsedId = parsePositiveId(raw);
     if (parsedId === null) {
       const targetLabel =
         mode === 'payment-id'

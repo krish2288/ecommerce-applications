@@ -63,21 +63,6 @@ export function createDefaultAdminOrderQuery(): AdminOrderQuery {
   };
 }
 
-export function parseStrictPositiveOrderId(raw: string | number | null | undefined): number | null {
-  if (typeof raw === 'number') {
-    return isPositiveSafeInt(raw) ? raw : null;
-  }
-  if (typeof raw !== 'string') {
-    return null;
-  }
-  const trimmed = raw.trim();
-  if (!/^[1-9]\d*$/.test(trimmed)) {
-    return null;
-  }
-  const parsed = Number(trimmed);
-  return isPositiveSafeInt(parsed) ? parsed : null;
-}
-
 export function isValidOrderNumberQuery(value: string): boolean {
   const trimmed = value.trim();
   return trimmed.length > 0 && trimmed.length <= 50 && /^[A-Za-z0-9-]+$/.test(trimmed);

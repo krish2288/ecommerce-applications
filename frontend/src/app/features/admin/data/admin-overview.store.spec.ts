@@ -107,8 +107,8 @@ describe('AdminOverviewStore', () => {
           });
         case '/orders/stats':
           return throwError(() => makeApiError(503, 'Order Service temporarily unavailable'));
-        case '/inventory/low-stock':
-          return of({ success: true, message: 'OK', data: [], timestamp: '' });
+        case '/inventory/paged':
+          return of({ success: true, message: 'OK', data: { content: [], number: 0, size: 5, totalElements: 0, totalPages: 0 }, timestamp: '' });
         case '/payments/stats':
           return of({
             success: true,
@@ -177,8 +177,8 @@ describe('AdminOverviewStore', () => {
           timestamp: '',
         });
       }
-      if (endpoint === '/inventory/low-stock') {
-        return of({ success: true, message: 'OK', data: [], timestamp: '' });
+      if (endpoint === '/inventory/paged') {
+        return of({ success: true, message: 'OK', data: { content: [], number: 0, size: 5, totalElements: 0, totalPages: 0 }, timestamp: '' });
       }
       return of({
         success: true,
@@ -257,8 +257,8 @@ describe('AdminOverviewStore', () => {
           return of({ success: true, message: 'OK', data: [{ id: 1, name: 'Audio', description: null, status: 'ACTIVE', createdAt: '' }], timestamp: '' });
         case '/orders/stats':
           return of({ success: true, message: 'OK', data: { totalOrders: 6, pendingOrders: 1, confirmedOrders: 5, processingOrders: 0, shippedOrders: 0, deliveredOrders: 0, cancelledOrders: 0, failedOrders: 0 }, timestamp: '' });
-        case '/inventory/low-stock':
-          return of({ success: true, message: 'OK', data: [], timestamp: '' });
+        case '/inventory/paged':
+          return of({ success: true, message: 'OK', data: { content: [], number: 0, size: 5, totalElements: 0, totalPages: 0 }, timestamp: '' });
         case '/payments/stats':
           return of({ success: true, message: 'OK', data: { totalPayments: 5, successfulPayments: 5, failedPayments: 0, pendingPayments: 0, refundedPayments: 0 }, timestamp: '' });
         default:

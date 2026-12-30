@@ -1,3 +1,4 @@
+import { inventoryPageFixture } from './admin-inventory-page.fixture';
 import { ProductDto } from '../../catalog/data/product.model';
 import { MAX_JAVA_INVENTORY_INT } from '../../inventory/data/inventory-api.service';
 import { InventoryDto } from '../../inventory/data/inventory.model';
@@ -7,7 +8,9 @@ import {
   calculatePhysicalStock,
   computeInventorySummary,
   detectThresholdSnapshotChange,
-  filterSortAndPaginateInventory,
+  inventoryPageView,
+  parseInventoryPage,
+  createDefaultAdminInventoryQuery,
   parseAdminInventoryList,
   parseAdminInventoryQueryParams,
   parseStrictNonNegativeIntInput,
@@ -128,10 +131,12 @@ describe('admin-inventory.utils', () => {
       new Map(),
       false,
     );
-    const paged = filterSortAndPaginateInventory(rows, parsed.query);
+    const paged = inventoryPageView([], inventoryPageFixture([], {
+      totalElements: rows.length, totalPages: 1, number: parsed.query.page, size: parsed.query.size,
+    }));
     expect(paged.totalFiltered).toBe(1);
     expect(paged.outOfRangeTargetPage).toBe(0);
-    expect(paged.pagedRows).toHaveLength(1);
+    expect(paged.pagedRows).toHaveLength(0);
   });
 
   it('separates LOW_STOCK from OUT_OF_STOCK and only reports unprovisioned count when catalog scope is complete', () => {
@@ -147,7 +152,8 @@ describe('admin-inventory.utils', () => {
       makeProduct(4, 'D', 'Prod D Unprovisioned'),
     ];
 
-    const summaryComplete = computeInventorySummary(inv, products, true, true);
+    const page = inventoryPageFixture(inv, { content: inv.slice(0, 1) });
+    const summaryComplete = computeInventorySummary(page, products, true);
     expect(summaryComplete.totalRecords).toBe(3);
     expect(summaryComplete.inStockCount).toBe(1);
     expect(summaryComplete.lowStockCount).toBe(1);
@@ -155,8 +161,20 @@ describe('admin-inventory.utils', () => {
     expect(summaryComplete.totalReservedUnits).toBe(6);
     expect(summaryComplete.unprovisionedCount).toBe(1);
 
-    const summaryIncomplete = computeInventorySummary(inv, products, false, true);
+    const summaryIncomplete = computeInventorySummary(page, products, false);
     expect(summaryIncomplete.unprovisionedCount).toBeNull();
+  });
+
+  it('rejects inconsistent metadata, duplicate rows and unknown provisioning IDs', () => {
+    const page = inventoryPageFixture([makeInv()]);
+    const query = createDefaultAdminInventoryQuery();
+    const ids = new Set([1]);
+    expect(parseInventoryPage(page, query, ids)).toEqual(page);
+    expect(parseInventoryPage({ ...page, totalPages: 7 }, query, ids)).toBeNull();
+    expect(parseInventoryPage({ ...page, totalElements: 2 }, query, ids)).toBeNull();
+    expect(parseInventoryPage({ ...page, provisionedIds: [3] }, query, ids)).toBeNull();
+    expect(parseInventoryPage({ ...page, provisionedIds: [] }, query, ids)).toBeNull();
+    expect(parseInventoryPage(inventoryPageFixture([makeInv(), makeInv()]), query, ids)).toBeNull();
   });
 
   it('ignores timestamp precision differences on detectThresholdSnapshotChange while catching actual field drift', () => {

@@ -76,18 +76,15 @@ class PaymentServiceTest {
     private final AtomicLong txIdSeq = new AtomicLong(100L);
     private final AtomicLong refundIdSeq = new AtomicLong(200L);
 
+    private PaymentService paymentServiceWith(OrderClient client, PaymentGateway gateway, String currency) {
+        return new PaymentService(paymentRepository, transactionRepository, refundRepository, client,
+                gateway, eventProducer, null, transactionManager, currency, null);
+    }
+
     @BeforeEach
     void setUp() {
         simulatedGateway = new SimulatedPaymentGateway(true, "SUCCEEDED");
-        paymentService = new PaymentService(
-                paymentRepository,
-                transactionRepository,
-                refundRepository,
-                orderClient,
-                simulatedGateway,
-                eventProducer,
-                transactionManager,
-                "INR");
+        paymentService = paymentServiceWith(orderClient, simulatedGateway, "INR");
 
         lenient().when(orderClient.getOrderSummaryInternal(anyLong())).thenAnswer(inv -> {
             OrderSummaryResponse confirmed = eligibleOrder(inv.getArgument(0), 10L, "100.00");
@@ -236,9 +233,7 @@ class PaymentServiceTest {
         usdOrder.setCurrency("USD");
         when(orderClient.getOrderById(100L, "Bearer tok")).thenReturn(usdOrder);
 
-        PaymentService usdService = new PaymentService(
-                paymentRepository, transactionRepository, refundRepository, orderClient,
-                simulatedGateway, eventProducer, transactionManager, "USD");
+        PaymentService usdService = paymentServiceWith(orderClient, simulatedGateway, "USD");
 
         java.util.concurrent.atomic.AtomicReference<PaymentTransaction> savedTx =
                 new java.util.concurrent.atomic.AtomicReference<>();
@@ -302,9 +297,8 @@ class PaymentServiceTest {
 
     @Test
     void processPayment_deterministicFailureThenEligibleRetryPreservesFailureAndSucceeds() {
-        PaymentService failingService = new PaymentService(
-                paymentRepository, transactionRepository, refundRepository, orderClient,
-                new SimulatedPaymentGateway(true, "FAILED"), eventProducer, transactionManager, "INR");
+        PaymentService failingService = paymentServiceWith(orderClient,
+                new SimulatedPaymentGateway(true, "FAILED"), "INR");
 
         OrderSummaryResponse order = eligibleOrder(100L, 10L, "75.00");
         when(orderClient.getOrderById(100L, "Bearer tok")).thenReturn(order);
@@ -410,9 +404,8 @@ class PaymentServiceTest {
 
     @Test
     void processPayment_timeoutSetsUnknownAndBlocksAutomaticRetry() {
-        PaymentService timeoutService = new PaymentService(
-                paymentRepository, transactionRepository, refundRepository, orderClient,
-                new SimulatedPaymentGateway(true, "UNKNOWN"), eventProducer, transactionManager, "INR");
+        PaymentService timeoutService = paymentServiceWith(orderClient,
+                new SimulatedPaymentGateway(true, "UNKNOWN"), "INR");
 
         OrderSummaryResponse order = eligibleOrder(100L, 10L, "50.00");
         when(orderClient.getOrderById(100L, "Bearer tok")).thenReturn(order);
@@ -706,9 +699,8 @@ class PaymentServiceTest {
 
     @Test
     void disabledGateway_marksAttemptFailedAndPropagatesServiceUnavailable() {
-        PaymentService disabledService = new PaymentService(
-                paymentRepository, transactionRepository, refundRepository, orderClient,
-                new SimulatedPaymentGateway(false, "SUCCEEDED"), eventProducer, transactionManager, "INR");
+        PaymentService disabledService = paymentServiceWith(orderClient,
+                new SimulatedPaymentGateway(false, "SUCCEEDED"), "INR");
 
         OrderSummaryResponse order = eligibleOrder(100L, 10L, "60.00");
         when(orderClient.getOrderById(100L, "Bearer tok")).thenReturn(order);
@@ -768,9 +760,7 @@ class PaymentServiceTest {
     @Test
     void interruptedProcessingAttempt_failsClosedWithoutReExecutingGateway() {
         PaymentGateway spyGateway = org.mockito.Mockito.spy(new SimulatedPaymentGateway(true, "SUCCEEDED"));
-        PaymentService interruptedService = new PaymentService(
-                paymentRepository, transactionRepository, refundRepository, orderClient,
-                spyGateway, eventProducer, transactionManager, "USD");
+        PaymentService interruptedService = paymentServiceWith(orderClient, spyGateway, "USD");
 
         storedPayment = new Payment();
         storedPayment.setId(50L);
@@ -815,9 +805,7 @@ class PaymentServiceTest {
         doReturn(eligibleOrder(100L, 10L, "50.00"))
                 .when(misconfiguredClient).getOrderById(100L, "Bearer tok");
         PaymentGateway spyGateway = org.mockito.Mockito.spy(new SimulatedPaymentGateway(true, "SUCCEEDED"));
-        PaymentService strictService = new PaymentService(
-                paymentRepository, transactionRepository, refundRepository, misconfiguredClient,
-                spyGateway, eventProducer, transactionManager, "USD");
+        PaymentService strictService = paymentServiceWith(misconfiguredClient, spyGateway, "USD");
 
         PaymentDTO.ProcessPaymentRequest req = new PaymentDTO.ProcessPaymentRequest();
         req.setOrderId(100L);
@@ -884,9 +872,7 @@ class PaymentServiceTest {
         confirmedOrder.setPaymentStatus("COMPLETED");
         lenient().when(orderClient.getOrderById(eq(550L), anyString())).thenReturn(confirmedOrder);
 
-        PaymentService interruptedRefundService = new PaymentService(
-                paymentRepository, transactionRepository, refundRepository, orderClient,
-                failingGateway, eventProducer, transactionManager, "INR");
+        PaymentService interruptedRefundService = paymentServiceWith(orderClient, failingGateway, "INR");
 
         PaymentDTO.RefundRequest req = new PaymentDTO.RefundRequest();
         req.setAmount(new BigDecimal("40.00"));

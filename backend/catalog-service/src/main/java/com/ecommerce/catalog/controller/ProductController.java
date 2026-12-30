@@ -1,7 +1,9 @@
 package com.ecommerce.catalog.controller;
 
+import com.ecommerce.api.PageResponse;
 import com.ecommerce.catalog.dto.ApiResponse;
 import com.ecommerce.catalog.dto.ProductDTO;
+import com.ecommerce.catalog.dto.ProductNameSearch;
 import com.ecommerce.catalog.service.ProductService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
@@ -35,13 +37,13 @@ public class ProductController {
     }
 
     @GetMapping
-    public ResponseEntity<ApiResponse<Page<ProductDTO>>> getAllProducts(
+    public ResponseEntity<ApiResponse<PageResponse<ProductDTO>>> getAllProducts(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "createdAt") String sortBy,
             @RequestParam(defaultValue = "desc") String sortDir) {
         Page<ProductDTO> products = productService.getAllProducts(page, size, sortBy, sortDir);
-        return ResponseEntity.ok(ApiResponse.success("Products retrieved", products));
+        return ResponseEntity.ok(ApiResponse.success("Products retrieved", PageResponse.from(products)));
     }
 
     @GetMapping("/{id}")
@@ -51,25 +53,25 @@ public class ProductController {
     }
 
     @GetMapping("/search")
-    public ResponseEntity<ApiResponse<Page<ProductDTO>>> searchProducts(
+    public ResponseEntity<ApiResponse<PageResponse<ProductDTO>>> searchProducts(
             @RequestParam String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
         Page<ProductDTO> products = productService.searchProducts(keyword, page, size);
-        return ResponseEntity.ok(ApiResponse.success("Search results", products));
+        return ResponseEntity.ok(ApiResponse.success("Search results", PageResponse.from(products)));
     }
 
     @GetMapping("/category/{categoryId}")
-    public ResponseEntity<ApiResponse<Page<ProductDTO>>> getProductsByCategory(
+    public ResponseEntity<ApiResponse<PageResponse<ProductDTO>>> getProductsByCategory(
             @PathVariable Long categoryId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
         Page<ProductDTO> products = productService.getProductsByCategory(categoryId, page, size);
-        return ResponseEntity.ok(ApiResponse.success("Products retrieved", products));
+        return ResponseEntity.ok(ApiResponse.success("Products retrieved", PageResponse.from(products)));
     }
 
     @GetMapping("/filter")
-    public ResponseEntity<ApiResponse<Page<ProductDTO>>> getFilteredProducts(
+    public ResponseEntity<ApiResponse<PageResponse<ProductDTO>>> getFilteredProducts(
             @RequestParam(required = false) Long categoryId,
             @RequestParam(required = false) String brand,
             @RequestParam(required = false) BigDecimal minPrice,
@@ -80,7 +82,7 @@ public class ProductController {
             @RequestParam(defaultValue = "desc") String sortDir) {
         Page<ProductDTO> products = productService.getFilteredProducts(
                 categoryId, brand, minPrice, maxPrice, page, size, sortBy, sortDir);
-        return ResponseEntity.ok(ApiResponse.success("Products retrieved", products));
+        return ResponseEntity.ok(ApiResponse.success("Products retrieved", PageResponse.from(products)));
     }
 
     @GetMapping("/top-rated")
@@ -88,6 +90,14 @@ public class ProductController {
             @RequestParam(defaultValue = "10") int limit) {
         List<ProductDTO> products = productService.getTopRatedProducts(limit);
         return ResponseEntity.ok(ApiResponse.success("Top rated products", products));
+    }
+
+    @PostMapping("/name-matches")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<ProductNameSearch>> findProductNames(
+            @Valid @RequestBody ProductNameSearch.Query query) {
+        return ResponseEntity.ok(ApiResponse.success("Product name matches",
+                productService.findProductNames(query.keyword())));
     }
 
     @PostMapping

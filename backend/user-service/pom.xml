@@ -17,6 +17,10 @@
     <name>User Service</name>
     <description>User accounts, authentication, and profile management microservice</description>
 
+    <properties>
+        <skip.shared.page>true</skip.shared.page>
+    </properties>
+
     <dependencies>
         <!-- Spring Boot Starters (Boot 4 modular starters) -->
         <dependency>

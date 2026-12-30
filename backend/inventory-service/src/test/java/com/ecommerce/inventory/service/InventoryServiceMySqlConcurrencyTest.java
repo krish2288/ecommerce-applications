@@ -1,6 +1,7 @@
 package com.ecommerce.inventory.service;
 
 import com.ecommerce.inventory.dto.InventoryDTO;
+import com.ecommerce.inventory.dto.InventoryPage;
 import com.ecommerce.inventory.entity.Inventory;
 import com.ecommerce.inventory.entity.InventoryOutboxEvent;
 import com.ecommerce.inventory.entity.InventoryReservation;
@@ -712,5 +713,50 @@ class InventoryServiceMySqlConcurrencyTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void adminPaginationUsesGlobalCountsAndFiltersBeforeSlicing() {
+        var baseline = inventoryRepository.totals();
+        long base = PRODUCT_SEQ.addAndGet(20);
+        String marker = "Page-" + base;
+        List<Inventory> records = new ArrayList<>();
+        for (int i = 0; i < 13; i++) {
+            Inventory row = new Inventory(base - 12 + i, marker + "-" + i, i == 0 ? 0 : i, 3);
+            row.setWarehouseLocation(i == 12 ? marker + "-South" : marker + "-North");
+            row.setReservedQuantity(1);
+            records.add(row);
+        }
+        inventoryRepository.saveAllAndFlush(records);
+        var ids = List.of(base, base - 12, base + 1);
+        var result = inventoryService.getAdminPage(new InventoryPage.Query(
+                1, 10, "availableQuantity", "asc", marker, "", "ALL", ids, List.of()));
+        assertThat(result.totalElements()).isEqualTo(13);
+        assertThat(result.totalPages()).isEqualTo(2);
+        assertThat(result.content()).extracting(InventoryDTO::getProductId)
+                .containsExactly(base - 2, base - 1, base);
+        assertThat(result.totals().totalRecords()).isEqualTo(baseline.totalRecords() + 13);
+        assertThat(result.totals().totalAvailableUnits()).isEqualTo(baseline.totalAvailableUnits() + 78);
+        assertThat(result.totals().totalReservedUnits()).isEqualTo(baseline.totalReservedUnits() + 13);
+        assertThat(result.totals().lowStockCount()).isEqualTo(baseline.lowStockCount() + 3);
+        assertThat(result.totals().outOfStockCount()).isEqualTo(baseline.outOfStockCount() + 1);
+        assertThat(result.totals().inStockCount()).isEqualTo(baseline.inStockCount() + 9);
+        assertThat(result.warehouses()).contains(marker + "-South", marker + "-North");
+        assertThat(result.provisionedIds()).containsExactlyInAnyOrder(base, base - 12);
+        var filtered = inventoryService.getAdminPage(new InventoryPage.Query(
+                0, 2, "availableQuantity", "desc", "", " " + marker.toLowerCase() + "-north ",
+                "LOW_STOCK", ids, List.of()));
+        assertThat(filtered.totalElements()).isEqualTo(3);
+        assertThat(filtered.content()).extracting(InventoryDTO::getAvailableQuantity).containsExactly(3, 2);
+        assertThat(filtered.totals()).isEqualTo(result.totals());
+        var match = inventoryService.getAdminPage(new InventoryPage.Query(
+                0, 10, "productId", "asc", "#" + base, "", "IN_STOCK", ids, List.of(base - 1, base - 12)));
+        assertThat(match.content()).extracting(InventoryDTO::getProductId).containsExactly(base - 1, base);
+        var literal = inventoryService.getAdminPage(new InventoryPage.Query(
+                0, 10, "sku", "asc", marker + "%", "", "ALL", List.of(), List.of()));
+        assertThat(literal.content()).isEmpty();
+        assertThat(inventoryService.getInventoryPage(0, 5, "productId", "asc", marker, true)
+                .getTotalElements()).isEqualTo(3);
     }
 }

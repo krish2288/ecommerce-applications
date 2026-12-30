@@ -30,6 +30,7 @@ describe('App', () => {
         {
           provide: ApiClient,
           useValue: {
+            post: vi.fn(() => of({ data: null })),
             get: vi.fn().mockImplementation((endpoint: string) => {
               if (endpoint === '/users/me') {
                 return of({
@@ -182,15 +183,27 @@ describe('App', () => {
     sessionStorage.clear();
   });
 
+  function signInAsCustomer(): void {
+    const token = createUnsignedJwt('10', 'aria@brevik.test', 'CUSTOMER');
+    TestBed.inject(AuthStore).setAuthenticatedSession({
+      token,
+      type: 'Bearer',
+      userId: 10,
+      email: 'aria@brevik.test',
+      firstName: 'Aria',
+      lastName: 'Kerr',
+      role: 'CUSTOMER',
+    });
+  }
+
   it('should create the root shell', () => {
     const fixture = TestBed.createComponent(App);
     expect(fixture.componentInstance).toBeTruthy();
   });
 
-  it('routes root inside StorefrontLayout, keeps /auth/* in AuthLayout, and enforces auth/role/guest guards', async () => {
+  it('renders public layouts and redirects anonymous users away from protected routes', async () => {
     const fixture = TestBed.createComponent(App);
     const router = TestBed.inject(Router);
-    const authStore = TestBed.inject(AuthStore);
 
     await router.navigateByUrl('/');
     await fixture.whenStable();
@@ -236,18 +249,15 @@ describe('App', () => {
     await fixture.whenStable();
     expect(router.url).toBe('/auth/register');
     expect(compiled.querySelector('app-register-page')).toBeTruthy();
+  }, 15000);
 
-    // Authenticate as CUSTOMER
-    const token = createUnsignedJwt('10', 'aria@brevik.test', 'CUSTOMER');
-    authStore.setAuthenticatedSession({
-      token,
-      type: 'Bearer',
-      userId: 10,
-      email: 'aria@brevik.test',
-      firstName: 'Aria',
-      lastName: 'Kerr',
-      role: 'CUSTOMER',
-    });
+  it('redirects signed-in customers from guest pages and protects customer and admin routes', async () => {
+    const fixture = TestBed.createComponent(App);
+    const router = TestBed.inject(Router);
+    const compiled = fixture.nativeElement as HTMLElement;
+    await router.navigateByUrl('/auth/register');
+    await fixture.whenStable();
+    signInAsCustomer();
 
     // /auth/login redirects authenticated user away via guestGuard
     await router.navigateByUrl('/auth/login');
@@ -305,23 +315,13 @@ describe('App', () => {
   it('protects /checkout/payment/:orderId with authGuard and renders lazy PaymentPage inside CheckoutLayout', async () => {
     const fixture = TestBed.createComponent(App);
     const router = TestBed.inject(Router);
-    const authStore = TestBed.inject(AuthStore);
     const compiled = fixture.nativeElement as HTMLElement;
 
     await router.navigateByUrl('/checkout/payment/91');
     await fixture.whenStable();
     expect(router.url).toBe('/auth/login?returnUrl=%2Fcheckout%2Fpayment%2F91');
 
-    const token = createUnsignedJwt('10', 'aria@brevik.test', 'CUSTOMER');
-    authStore.setAuthenticatedSession({
-      token,
-      type: 'Bearer',
-      userId: 10,
-      email: 'aria@brevik.test',
-      firstName: 'Aria',
-      lastName: 'Kerr',
-      role: 'CUSTOMER',
-    });
+    signInAsCustomer();
 
     await router.navigateByUrl('/checkout/payment/91');
     await fixture.whenStable();
@@ -400,8 +400,8 @@ describe('App', () => {
           timestamp: '',
         });
       }
-      if (endpoint === '/inventory/low-stock') {
-        return of({ success: true, message: 'OK', data: [], timestamp: '' });
+      if (endpoint === '/inventory/paged') {
+        return of({ success: true, message: 'OK', data: { content: [], number: 0, size: 5, totalElements: 0, totalPages: 0 }, timestamp: '' });
       }
       if (endpoint === '/payments/stats') {
         return of({

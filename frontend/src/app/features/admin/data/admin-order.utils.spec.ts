@@ -2,7 +2,6 @@ import { OrderDashboardStatsDto, OrderDto } from '../../orders/data/order.model'
 import {
   evaluateAdminOrderTransitions,
   parseAdminOrderQueryParams,
-  parseStrictPositiveOrderId,
   serializeAdminOrderQueryParams,
   validateAdminOrderPage,
   validateAdminOrderStats,
@@ -42,15 +41,6 @@ function makeOrder(overrides: Partial<OrderDto> = {}): OrderDto {
 }
 
 describe('admin-order.utils', () => {
-  it('strictly parses positive order IDs and rejects invalid values', () => {
-    expect(parseStrictPositiveOrderId(42)).toBe(42);
-    expect(parseStrictPositiveOrderId(' 42 ')).toBe(42);
-    expect(parseStrictPositiveOrderId('0')).toBeNull();
-    expect(parseStrictPositiveOrderId('-5')).toBeNull();
-    expect(parseStrictPositiveOrderId('12abc')).toBeNull();
-    expect(parseStrictPositiveOrderId('9007199254740993')).toBeNull();
-  });
-
   it('normalizes and serializes URL query parameters cleanly', () => {
     const parsed = parseAdminOrderQueryParams({
       mode: 'unknown',

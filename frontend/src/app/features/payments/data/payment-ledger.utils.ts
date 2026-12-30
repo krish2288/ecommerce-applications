@@ -64,24 +64,6 @@ const SUPPORTED_TX_STATUS_SET: ReadonlySet<string> = new Set(SUPPORTED_TRANSACTI
 const SUPPORTED_REFUND_STATUS_SET: ReadonlySet<string> = new Set(SUPPORTED_REFUND_STATUSES);
 
 /**
- * Strictly parses positive safe integer route `id` parameters before dispatching any API call.
- */
-export function parseStrictPaymentId(raw: string | number | null | undefined): number | null {
-  if (typeof raw === 'number') {
-    return Number.isSafeInteger(raw) && raw >= 1 ? raw : null;
-  }
-  if (typeof raw !== 'string') {
-    return null;
-  }
-  const trimmed = raw.trim();
-  if (!/^[1-9]\d*$/.test(trimmed)) {
-    return null;
-  }
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
-}
-
-/**
  * Converts a non-negative monetary amount to integer minor units (USD cents),
  * returning `0` for `0` and `null` for negative, non-finite, or unparseable values.
  */

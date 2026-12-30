@@ -7,7 +7,6 @@ import { NotificationBellMenu } from '../../../features/notifications/components
 import { BrandLogo } from '../../../shared/branding/brand-logo/brand-logo';
 import { Dropdown, DropdownActionItem, DropdownItem } from '../../../shared/ui/dropdown/dropdown';
 import { Icon } from '../../../shared/ui/icon/icon';
-import { ToastService } from '../../../shared/ui/toast/toast.service';
 import { CategoryMenu } from '../category-menu/category-menu';
 import { SearchBar } from '../search-bar/search-bar';
 
@@ -25,7 +24,6 @@ export class StorefrontHeader {
   protected readonly authStore = inject(AuthStore);
   private readonly authService = inject(AuthService);
   protected readonly cartStore = inject(CartStore);
-  private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
 
   readonly mobileNavOpen = input<boolean>(false);
@@ -123,7 +121,6 @@ export class StorefrontHeader {
         break;
       case 'logout':
         this.authService.logout();
-        this.toast.info('Signed out', 'Your session has been closed.');
         void this.router.navigate(['/']);
         break;
     }

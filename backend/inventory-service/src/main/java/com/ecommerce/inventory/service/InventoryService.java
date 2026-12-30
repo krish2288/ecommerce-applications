@@ -1,6 +1,7 @@
 package com.ecommerce.inventory.service;
 
 import com.ecommerce.inventory.dto.InventoryDTO;
+import com.ecommerce.inventory.dto.InventoryPage;
 import com.ecommerce.inventory.entity.Inventory;
 import com.ecommerce.inventory.entity.InventoryReservation;
 import com.ecommerce.inventory.exception.DuplicateResourceException;
@@ -19,6 +20,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -70,6 +72,30 @@ public class InventoryService {
             String sortDir,
             String search,
             boolean lowStockOnly) {
+        return inventoryRepository.findPaged(trimToNull(search), List.of(), null,
+                        lowStockOnly ? "LOW_STOCK" : "ALL", pageable(page, size, sortBy, sortDir))
+                .map(this::mapToDTO);
+    }
+
+    public InventoryPage getAdminPage(InventoryPage.Query query) {
+        String search = trimToNull(query.search());
+        List<Long> matches = new ArrayList<>(query.nameMatches());
+        if (search != null && search.matches("#?[1-9][0-9]{0,17}")) {
+            matches.add(Long.parseLong(search.replace("#", "")));
+        }
+        Page<InventoryDTO> items = inventoryRepository.findPaged(search, matches,
+                trimToNull(query.warehouse()), query.status(),
+                pageable(query.page(), query.size(), query.sortBy(), query.sortDir())).map(this::mapToDTO);
+        return new InventoryPage(items.getContent(), items.getNumber(), items.getSize(), items.getTotalElements(),
+                items.getTotalPages(), inventoryRepository.totals(), inventoryRepository.warehouses(),
+                provisionedIds(query.catalogIds()));
+    }
+
+    public List<Long> provisionedIds(List<Long> candidates) {
+        return candidates.isEmpty() ? List.of() : inventoryRepository.provisionedIds(candidates);
+    }
+
+    private Pageable pageable(int page, int size, String sortBy, String sortDir) {
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
         String safeSortField = (sortBy != null && ALLOWED_SORT_FIELDS.contains(sortBy)) ? sortBy : "productId";
@@ -77,10 +103,8 @@ public class InventoryService {
         Sort sort = "productId".equals(safeSortField)
                 ? Sort.by(direction, safeSortField)
                 : Sort.by(direction, safeSortField).and(Sort.by(direction, "id"));
-        Pageable pageable = PageRequest.of(safePage, safeSize, sort);
-        String normalizedSearch = trimToNull(search);
-        return inventoryRepository.findPaged(normalizedSearch, lowStockOnly, pageable)
-                .map(this::mapToDTO);
+        // JPA offsets must fit in an int, even for a stale page in a bookmarked URL.
+        return PageRequest.of(Math.min(safePage, Integer.MAX_VALUE / safeSize), safeSize, sort);
     }
 
     public List<InventoryDTO> getLowStockItems() {

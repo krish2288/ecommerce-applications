@@ -5,7 +5,6 @@ import { AuthStore } from '../../core/auth/auth.store';
 import { BrandLogo } from '../../shared/branding/brand-logo/brand-logo';
 import { Button } from '../../shared/ui/button/button';
 import { Icon } from '../../shared/ui/icon/icon';
-import { ToastService } from '../../shared/ui/toast/toast.service';
 
 @Component({
   selector: 'app-checkout-layout',
@@ -18,7 +17,6 @@ import { ToastService } from '../../shared/ui/toast/toast.service';
 export class CheckoutLayout {
   protected readonly authStore = inject(AuthStore);
   private readonly authService = inject(AuthService);
-  private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
 
   protected readonly currentYear = new Date().getFullYear();
@@ -39,7 +37,6 @@ export class CheckoutLayout {
 
   protected signOut(): void {
     this.authService.logout();
-    this.toast.info('Signed out', 'Your session has been closed.');
     void this.router.navigateByUrl('/');
   }
 }

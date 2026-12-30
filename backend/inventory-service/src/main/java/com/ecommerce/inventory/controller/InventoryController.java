@@ -1,7 +1,9 @@
 package com.ecommerce.inventory.controller;
 
+import com.ecommerce.api.PageResponse;
 import com.ecommerce.inventory.dto.ApiResponse;
 import com.ecommerce.inventory.dto.InventoryDTO;
+import com.ecommerce.inventory.dto.InventoryPage;
 import com.ecommerce.inventory.service.InventoryService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
@@ -41,7 +43,7 @@ public class InventoryController {
 
     @GetMapping("/paged")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<Page<InventoryDTO>>> getInventoryPage(
+    public ResponseEntity<ApiResponse<PageResponse<InventoryDTO>>> getInventoryPage(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(defaultValue = "productId") String sortBy,
@@ -49,7 +51,7 @@ public class InventoryController {
             @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "false") boolean lowStockOnly) {
         Page<InventoryDTO> result = inventoryService.getInventoryPage(page, size, sortBy, sortDir, search, lowStockOnly);
-        return ResponseEntity.ok(ApiResponse.success("Inventory page retrieved", result));
+        return ResponseEntity.ok(ApiResponse.success("Inventory page retrieved", PageResponse.from(result)));
     }
 
     @GetMapping("/{productId}")
@@ -63,6 +65,20 @@ public class InventoryController {
     public ResponseEntity<ApiResponse<List<InventoryDTO>>> getLowStockItems() {
         List<InventoryDTO> inventory = inventoryService.getLowStockItems();
         return ResponseEntity.ok(ApiResponse.success("Low stock items retrieved", inventory));
+    }
+
+    // Read-only POST keeps bounded catalog ID lists out of the request URL.
+    @PostMapping("/paged")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<InventoryPage>> getAdminPage(@Valid @RequestBody InventoryPage.Query query) {
+        return ResponseEntity.ok(ApiResponse.success("Inventory page retrieved", inventoryService.getAdminPage(query)));
+    }
+
+    @PostMapping("/provisioned")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<List<Long>>> provisioned(@Valid @RequestBody InventoryPage.Candidates candidates) {
+        return ResponseEntity.ok(ApiResponse.success("Inventory matches retrieved",
+                inventoryService.provisionedIds(candidates.productIds())));
     }
 
     @PostMapping

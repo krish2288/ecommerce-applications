@@ -50,24 +50,6 @@ const CONFIRMED_OR_FULFILLING_ORDER_STATUSES = new Set([
   'DELIVERED',
 ]);
 
-/**
- * Strictly parses a positive safe integer route `orderId`.
- */
-export function parseStrictConfirmationOrderId(raw: string | number | null | undefined): number | null {
-  if (typeof raw === 'number') {
-    return Number.isSafeInteger(raw) && raw >= 1 ? raw : null;
-  }
-  if (typeof raw !== 'string') {
-    return null;
-  }
-  const trimmed = raw.trim();
-  if (!/^[1-9]\d*$/.test(trimmed)) {
-    return null;
-  }
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
-}
-
 function buildMonetarySummary(
   order: OrderDto,
   payment: PaymentDto | null,

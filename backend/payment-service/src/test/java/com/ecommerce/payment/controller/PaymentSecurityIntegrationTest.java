@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.ActiveProfiles;
@@ -162,7 +163,7 @@ class PaymentSecurityIntegrationTest {
     void adminJwt_canQueryAdminEndpointsAndExecuteRefunds() throws Exception {
         String adminToken = createToken(1L, "admin@example.com", "ADMIN", 300_000L);
 
-        when(paymentService.getAllPayments(0, 10, null)).thenReturn(new PageImpl<>(List.of()));
+        when(paymentService.getAllPayments(0, 10, null)).thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10), 0));
         when(paymentService.getPaymentStats()).thenReturn(Map.of("totalPayments", 5L));
 
         PaymentDTO.RefundDTO refundDto = new PaymentDTO.RefundDTO();
@@ -176,7 +177,13 @@ class PaymentSecurityIntegrationTest {
         mockMvc.perform(get("/api/payments")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true));
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.content").isEmpty())
+                .andExpect(jsonPath("$.data.number").value(0))
+                .andExpect(jsonPath("$.data.size").value(10))
+                .andExpect(jsonPath("$.data.totalElements").value(0))
+                .andExpect(jsonPath("$.data.totalPages").value(0))
+                .andExpect(jsonPath("$.data.page").doesNotExist());
 
         mockMvc.perform(get("/api/payments/stats")
                         .header("Authorization", "Bearer " + adminToken))

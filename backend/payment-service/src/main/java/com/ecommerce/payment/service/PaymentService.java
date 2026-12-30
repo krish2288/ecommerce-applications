@@ -17,10 +17,9 @@ import com.ecommerce.payment.repository.PaymentRefundRepository;
 import com.ecommerce.payment.repository.PaymentRepository;
 import com.ecommerce.payment.repository.PaymentTransactionRepository;
 import com.ecommerce.payment.security.AuthenticatedUser;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -85,54 +84,10 @@ public class PaymentService {
             OrderClient orderClient,
             PaymentGateway paymentGateway,
             PaymentEventProducer eventProducer,
-            PlatformTransactionManager transactionManager,
-            @Value("${payment.currency:INR}") String defaultCurrency) {
-        this(paymentRepository, transactionRepository, refundRepository, orderClient,
-                paymentGateway, eventProducer, null, transactionManager, defaultCurrency, Clock.systemDefaultZone());
-    }
-
-    public PaymentService(
-            PaymentRepository paymentRepository,
-            PaymentTransactionRepository transactionRepository,
-            PaymentRefundRepository refundRepository,
-            OrderClient orderClient,
-            PaymentGateway paymentGateway,
-            PaymentEventProducer eventProducer,
-            PaymentOutboxService outboxService,
-            PlatformTransactionManager transactionManager,
-            @Value("${payment.currency:INR}") String defaultCurrency) {
-        this(paymentRepository, transactionRepository, refundRepository, orderClient,
-                paymentGateway, eventProducer, outboxService, transactionManager, defaultCurrency, Clock.systemDefaultZone());
-    }
-
-    @Autowired
-    public PaymentService(
-            PaymentRepository paymentRepository,
-            PaymentTransactionRepository transactionRepository,
-            PaymentRefundRepository refundRepository,
-            OrderClient orderClient,
-            PaymentGateway paymentGateway,
-            PaymentEventProducer eventProducer,
             PaymentOutboxService outboxService,
             PlatformTransactionManager transactionManager,
             @Value("${payment.currency:INR}") String defaultCurrency,
-            ObjectProvider<Clock> clockProvider) {
-        this(paymentRepository, transactionRepository, refundRepository, orderClient,
-                paymentGateway, eventProducer, outboxService, transactionManager, defaultCurrency,
-                clockProvider.getIfAvailable(Clock::systemDefaultZone));
-    }
-
-    public PaymentService(
-            PaymentRepository paymentRepository,
-            PaymentTransactionRepository transactionRepository,
-            PaymentRefundRepository refundRepository,
-            OrderClient orderClient,
-            PaymentGateway paymentGateway,
-            PaymentEventProducer eventProducer,
-            PaymentOutboxService outboxService,
-            PlatformTransactionManager transactionManager,
-            @Value("${payment.currency:INR}") String defaultCurrency,
-            Clock clock) {
+            @Nullable Clock clock) {
         this.paymentRepository = paymentRepository;
         this.transactionRepository = transactionRepository;
         this.refundRepository = refundRepository;

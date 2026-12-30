@@ -17,6 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.ActiveProfiles;
@@ -138,13 +139,19 @@ class OrderSecurityIntegrationTest {
     void adminJwt_canAccessAdminEndpointsAndCustomerCartWorks() throws Exception {
         String adminToken = createToken(1L, "admin@example.com", "ADMIN", 300_000L);
 
-        when(orderService.getAllOrders(0, 20)).thenReturn(new PageImpl<>(List.of()));
+        when(orderService.getAllOrders(0, 20)).thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
         when(orderService.getDashboardStats()).thenReturn(Map.of("totalOrders", 3L));
 
         mockMvc.perform(get("/api/orders")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true));
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.content").isEmpty())
+                .andExpect(jsonPath("$.data.number").value(0))
+                .andExpect(jsonPath("$.data.size").value(20))
+                .andExpect(jsonPath("$.data.totalElements").value(0))
+                .andExpect(jsonPath("$.data.totalPages").value(0))
+                .andExpect(jsonPath("$.data.page").doesNotExist());
 
         mockMvc.perform(get("/api/orders/stats")
                         .header("Authorization", "Bearer " + adminToken))

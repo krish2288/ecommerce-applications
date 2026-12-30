@@ -41,7 +41,6 @@ import { AdminInventoryMutationRegistry } from '../../data/admin-inventory-mutat
 import { AdminInventoryStore } from '../../data/admin-inventory.store';
 import {
   createDefaultAdminInventoryQuery,
-  filterSortAndPaginateInventory,
   hasActiveAdminInventoryFilters,
   parseAdminInventoryQueryParams,
   serializeAdminInventoryQueryParams,
@@ -96,9 +95,7 @@ export class AdminInventoryPage {
     hasActiveAdminInventoryFilters(this.query()),
   );
 
-  protected readonly viewResult = computed(() =>
-    filterSortAndPaginateInventory(this.store.rows(), this.query()),
-  );
+  protected readonly viewResult = this.store.view;
 
   protected readonly warehouseOptions = computed<readonly SelectOption<string>[]>(() => [
     { value: '', label: 'All Warehouses' },
@@ -127,13 +124,13 @@ export class AdminInventoryPage {
   protected readonly isGlobalEmpty = computed(
     () =>
       this.store.listStatus() === 'loaded' &&
-      this.store.inventoryRecords().length === 0,
+      this.store.summary().totalRecords === 0,
   );
 
   protected readonly isFilteredEmpty = computed(
     () =>
       this.store.listStatus() === 'loaded' &&
-      this.store.inventoryRecords().length > 0 &&
+      this.store.summary().totalRecords > 0 &&
       this.viewResult().totalFiltered === 0,
   );
 
@@ -160,8 +157,6 @@ export class AdminInventoryPage {
   protected readonly acknowledgedCorruptedStorage = signal(false);
 
   constructor() {
-    this.store.loadInventoryAndCatalog();
-
     effect(() => {
       const parsed = this.parsedQuery();
       untracked(() => {
@@ -169,6 +164,7 @@ export class AdminInventoryPage {
           this.navigateWithQuery(parsed.query, true);
           return;
         }
+        this.store.loadInventoryAndCatalog(false, parsed.query);
         this.draftKeyword.set(parsed.query.q);
         this.draftWarehouse.set(parsed.query.warehouse);
         this.draftSort.set(`${parsed.query.sortBy}:${parsed.query.sortDir}`);
@@ -251,14 +247,11 @@ export class AdminInventoryPage {
   }
 
   protected onAdjustRequested(row: AdminInventoryRow): void {
-    this.store.openAdjustDrawer(row);
+    this.store.openAdjustDrawer(row.inventory.productId);
   }
 
   protected onInspectUnresolvedRow(productId: number): void {
-    const row = this.store.rows().find((item) => item.inventory.productId === productId);
-    if (row) {
-      this.store.openAdjustDrawer(row);
-    }
+    this.store.openAdjustDrawer(productId);
   }
 
   protected isPageWarningAcknowledged(productId: number): boolean {

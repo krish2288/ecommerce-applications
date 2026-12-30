@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.UUID;
 
 @Component
 public class JwtUtil {
@@ -28,6 +29,7 @@ public class JwtUtil {
     public String generateToken(Long userId, String email, String role) {
         Instant now = Instant.now();
         return JWT.create()
+                .withJWTId(UUID.randomUUID().toString())
                 .withSubject(String.valueOf(userId))
                 .withClaim("email", email)
                 .withClaim("role", role)
@@ -65,6 +67,11 @@ public class JwtUtil {
         DecodedJWT jwt = verifier.verify(token);
         String email = jwt.getClaim("email").asString();
         String role = jwt.getClaim("role").asString();
-        return new AuthenticatedUser(Long.parseLong(jwt.getSubject()), email, role);
+        String id = jwt.getId();
+        if (id == null || !UUID.fromString(id).toString().equals(id)) {
+            throw new JWTVerificationException("Missing or invalid session identifier");
+        }
+        return new AuthenticatedUser(Long.parseLong(jwt.getSubject()), email, role,
+                id, jwt.getExpiresAtAsInstant().getEpochSecond());
     }
 }

@@ -9,6 +9,8 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { catchError, forkJoin, map, of, Subject, switchMap } from 'rxjs';
+import { isStaleRequest } from '../../../core/auth/is-stale-request';
+import { parsePositiveId } from '../../../core/utils/positive-id';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ApiError } from '../../../core/errors/api-error.model';
 import {
@@ -33,7 +35,6 @@ import {
 import {
   evaluateCancellationEligibility,
   evaluateOrderDetailPayment,
-  parseStrictOrderDetailId,
 } from './order-detail.utils';
 import { evaluateOrderLifecycle } from './order-tracking.utils';
 import { OrderDto } from './order.model';
@@ -176,7 +177,7 @@ export class OrderDetailStore {
         switchMap((req) =>
           this.orderApi.getOrderById(req.orderId).pipe(
             switchMap((order) => {
-              if (this.isStaleRequest(req)) {
+              if (isStaleRequest(req, this.revision, this.authStore)) {
                 return of<OrderDetailLoadResponse>({
                   request: req,
                   ok: false,
@@ -242,7 +243,7 @@ export class OrderDetailStore {
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((res) => {
-        if (this.isStaleRequest(res.request)) {
+        if (isStaleRequest(res.request, this.revision, this.authStore)) {
           return;
         }
         this._refreshing.set(false);
@@ -324,7 +325,7 @@ export class OrderDetailStore {
   }
 
   loadOrder(rawOrderId: string | number | null | undefined): void {
-    const parsed = parseStrictOrderDetailId(rawOrderId);
+    const parsed = parsePositiveId(rawOrderId);
     this.revision += 1;
     this.stopReleasePolling();
     this._refreshing.set(false);
@@ -607,15 +608,6 @@ export class OrderDetailStore {
     this.monitor.stop();
     this._releasePollingActive.set(false);
     this._releasePollingTimedOut.set(false);
-  }
-
-  private isStaleRequest(req: OrderDetailLoadRequest): boolean {
-    return (
-      req.revision !== this.revision ||
-      !this.authStore.isAuthenticated() ||
-      this.authStore.sessionEpoch() !== req.epoch ||
-      this.authStore.user()?.userId !== req.userId
-    );
   }
 
   private resetForSessionBoundary(clearStorageMarkers: boolean): void {

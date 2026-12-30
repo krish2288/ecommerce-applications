@@ -65,6 +65,48 @@ class InventorySecurityIntegrationTest {
     }
 
     @Test
+    void pageAndProvisioningLookupsAreAdminOnlyAndBounded() throws Exception {
+        String admin = "Bearer " + signToken(1L, "admin@example.com", "ADMIN", 60000);
+        String customer = "Bearer " + signToken(2L, "customer@example.com", "CUSTOMER", 60000);
+        for (String path : List.of("/api/inventory/paged", "/api/inventory/provisioned")) {
+            mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isUnauthorized());
+            mockMvc.perform(post(path).header("Authorization", customer)
+                            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isForbidden());
+        }
+        mockMvc.perform(post("/api/inventory/paged").header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"page":0,"size":101,"status":"ALL","catalogIds":[],"nameMatches":[]}
+                                """))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/inventory/provisioned").header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"productIds":[0]}
+                                """))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(inventoryService);
+    }
+
+    @Test
+    void adminCanReadFilteredPageAndGlobalTotals() throws Exception {
+        var totals = new com.ecommerce.inventory.dto.InventoryTotals(12, 8, 3, 1, 44, 6);
+        var page = new com.ecommerce.inventory.dto.InventoryPage(List.of(), 1, 10, 4, 1,
+                totals, List.of("North"), List.of(9L));
+        when(inventoryService.getAdminPage(any())).thenReturn(page);
+        String admin = "Bearer " + signToken(1L, "admin@example.com", "ADMIN", 60000);
+        mockMvc.perform(post("/api/inventory/paged").header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"page":1,"size":10,"status":"ALL","search":"a","catalogIds":[9],"nameMatches":[]}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(4))
+                .andExpect(jsonPath("$.data.totals.totalRecords").value(12))
+                .andExpect(jsonPath("$.data.warehouses[0]").value("North"))
+                .andExpect(jsonPath("$.data.provisionedIds[0]").value(9));
+    }
+
+    @Test
     @DisplayName("Public GET /api/inventory/{productId} and /api/inventory/check/{productId} succeed without auth")
     void publicAvailabilityEndpoints_PermittedWithoutAuth() throws Exception {
         InventoryDTO dto = new InventoryDTO();
@@ -233,6 +275,12 @@ class InventorySecurityIntegrationTest {
                         .param("search", "ELEC"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].sku").value("ELEC-001"))
-                .andExpect(jsonPath("$.data.totalElements").value(1));
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.numberOfElements").value(1))
+                .andExpect(jsonPath("$.data.first").value(true))
+                .andExpect(jsonPath("$.data.last").value(true))
+                .andExpect(jsonPath("$.data.empty").value(false))
+                .andExpect(jsonPath("$.data.pageable.pageSize").value(10))
+                .andExpect(jsonPath("$.data.sort.unsorted").value(true));
     }
 }
