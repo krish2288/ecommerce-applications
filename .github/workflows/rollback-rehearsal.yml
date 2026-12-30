@@ -1,0 +1,156 @@
+name: Isolated rollback rehearsal
+
+on:
+  push:
+    branches: [validation/combined-pr-3-7]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isolated-rollback-validation
+  cancel-in-progress: false
+
+jobs:
+  validate-prod-stack:
+    name: Rehearse recovery across two image sets
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install pinned Trivy v0.77.0
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.77.0
+          cache: true
+
+      - name: Prepare ephemeral isolated environment and loopback override
+        run: |
+          mkdir -p reports/prod-stack
+          umask 077
+          ENV_FILE="${RUNNER_TEMP}/brevik-val.env"
+          JWT_B64="$(openssl rand -base64 32)"
+          INT_SEC="$(openssl rand -hex 24)"
+          DB_ROOT="$(openssl rand -hex 16)"
+          DB_APP="$(openssl rand -hex 16)"
+
+          cat > "${ENV_FILE}" <<EOF
+          BREVIK_IMAGE_REGISTRY=local
+          IMAGE_TAG=val-${GITHUB_RUN_ID}
+          FRONTEND_HTTP_PORT=18080
+          CORS_ALLOWED_ORIGINS=http://127.0.0.1:18080
+          SPRING_PROFILES_ACTIVE=prod
+          JWT_SECRET=${JWT_B64}
+          JWT_EXPIRATION_MS=86400000
+          INTERNAL_SERVICE_SECRET=${INT_SEC}
+          MYSQL_ROOT_PASSWORD=${DB_ROOT}
+          MYSQL_APP_USER=brevik_val_app
+          MYSQL_APP_PASSWORD=${DB_APP}
+          MYSQL_JDBC_PARAMS=useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+          MYSQL_USER_DB=ecommerce_user
+          MYSQL_CATALOG_DB=ecommerce_catalog
+          MYSQL_INVENTORY_DB=ecommerce_inventory
+          MYSQL_ORDER_DB=ecommerce_order
+          MYSQL_PAYMENT_DB=ecommerce_payment
+          MYSQL_NOTIFICATION_DB=ecommerce_notification
+          KAFKA_CLUSTER_ID=Mk3OEYBSD34fcwNTJENDM2Qk
+          GATEWAY_DOCS_PUBLIC=false
+          PAYMENT_SIMULATED_GATEWAY_ENABLED=true
+          PAYMENT_SIMULATED_DEFAULT_OUTCOME=SUCCEEDED
+          NOTIFICATION_SIMULATED_ENABLED=true
+          NOTIFICATION_SIMULATED_DEFAULT_OUTCOME=SENT
+          EOF
+          chmod 600 "${ENV_FILE}"
+
+          cat > "${RUNNER_TEMP}/docker-compose.loopback.yml" <<'EOF'
+          services:
+            frontend:
+              ports: !override
+                - "127.0.0.1:18080:8080"
+          EOF
+
+          # Validate both base prod Compose and optional TLS overlay syntax
+          docker compose -f infrastructure/docker/docker-compose.prod.yml --env-file "${ENV_FILE}" config --quiet
+          BREVIK_DOMAIN=shop.example.com docker compose \
+            -f infrastructure/docker/docker-compose.prod.yml \
+            -f infrastructure/docker/docker-compose.tls.yml \
+            --env-file "${ENV_FILE}" config --quiet
+
+      - name: Determine current ISO week for bounded Trivy DB cache key
+        id: week
+        run: echo "key=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached Trivy database
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: trivy-db-linux-${{ steps.week.outputs.key }}
+          restore-keys: trivy-db-linux-
+
+      - name: Refresh Trivy vulnerability DB and build/scan all 11 required images (8 app + mysql + kafka + HTTPS caddy)
+        env:
+          IMAGE_PREFIX: local
+          IMAGE_TAG: val-${{ github.run_id }}
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+          REPORT_DIR: reports/prod-stack/image-security
+        run: |
+          mkdir -p "${TRIVY_CACHE_DIR}" "${REPORT_DIR}"
+          trivy image --download-db-only --cache-dir "${TRIVY_CACHE_DIR}"
+          chmod +x .github/scripts/build-and-scan-images.sh
+          bash .github/scripts/build-and-scan-images.sh
+          docker run --rm --entrypoint caddy "local/brevik-caddy:val-${GITHUB_RUN_ID}" version | tee reports/prod-stack/caddy-version.txt
+          docker run --rm --entrypoint caddy "local/brevik-caddy:val-${GITHUB_RUN_ID}" reverse-proxy --help >/dev/null
+
+      - name: Build and scan previous release from pinned main
+        env:
+          IMAGE_PREFIX: local
+          IMAGE_TAG: prev-${{ github.run_id }}
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+          REPORT_DIR: ${{ runner.temp }}/previous-scans
+        run: |
+          set -euo pipefail
+          previous=9a0742b4e07462bdcb0e391b3b4158c693e1667b
+          git diff --exit-code --quiet "$previous" HEAD -- infrastructure .github/scripts/build-and-scan-images.sh
+          mkdir -p "$RUNNER_TEMP/previous"
+          git archive "$previous" | tar -x -C "$RUNNER_TEMP/previous"
+          cd "$RUNNER_TEMP/previous"
+          bash .github/scripts/build-and-scan-images.sh
+
+      - name: Start previous release and save a synthetic cart
+        run: |
+          set -euo pipefail
+          umask 077
+          cp -R infrastructure "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP/infrastructure/docker"
+          cp "$RUNNER_TEMP/docker-compose.loopback.yml" .
+          sed "s/^IMAGE_TAG=.*/IMAGE_TAG=prev-$GITHUB_RUN_ID/" "$RUNNER_TEMP/brevik-val.env" > .env.prod
+          docker compose -f docker-compose.prod.yml -f docker-compose.loopback.yml --env-file .env.prod up -d --no-build --pull never --wait --wait-timeout 300
+          BASE_URL=http://127.0.0.1:18080 bash ../ops/smoke-check.sh
+          python3 "$GITHUB_WORKSPACE/.github/scripts/rehearse.py" previous
+
+      - name: Apply candidate, inject failed check and verify automatic recovery
+        run: |
+          cd "$RUNNER_TEMP/infrastructure/docker"
+          python3 -u "$GITHUB_WORKSPACE/.github/scripts/rehearse.py" rollout
+
+      - name: Remove isolated stack and confirm cleanup
+        if: always()
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          if [[ -f infrastructure/docker/.env.prod ]]; then
+            cd infrastructure/docker
+            docker compose -f docker-compose.prod.yml -f docker-compose.loopback.yml --env-file .env.prod down -v --remove-orphans
+            rm -f .env.prod .env.prod.tmp
+          fi
+          rm -f "$RUNNER_TEMP/brevik-val.env" "$RUNNER_TEMP/accounts.json"
+          filter=label=com.docker.compose.project=brevik-prod
+          test -z "$(docker ps -aq --filter "$filter")"
+          test -z "$(docker volume ls -q --filter "$filter")"
+          test -z "$(docker network ls -q --filter "$filter")"
+          echo "PASS cleanup, no project containers, networks or volumes remain"
