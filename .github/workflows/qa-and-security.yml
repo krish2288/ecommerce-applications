@@ -3,7 +3,7 @@ name: QA & Security Checks
 on:
   workflow_dispatch:
   push:
-    branches: [main, validation/combined-pr-3-7]
+    branches: [main]
   pull_request:
     branches: [main]
   schedule:
