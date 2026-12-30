@@ -125,7 +125,22 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          cp -R infrastructure "$RUNNER_TEMP/"
+          # Keep the checkout mode of the read-only MySQL bootstrap mount.
+          cp -a infrastructure "$RUNNER_TEMP/"
+          probe_init() {
+            docker run --rm --network none --user mysql --entrypoint sh \
+              -v "$1:/docker-entrypoint-initdb.d:ro" "local/brevik-mysql:prev-$GITHUB_RUN_ID" \
+              -c 'test -r /docker-entrypoint-initdb.d/01-init-databases.sh || exit 42'
+          }
+          cp -R infrastructure/docker/mysql-init "$RUNNER_TEMP/restricted-init"
+          if probe_init "$RUNNER_TEMP/restricted-init"; then
+            echo 'Restricted mount is readable on this runner'
+          else
+            test "$?" = 42
+            echo 'REPRODUCED mysql cannot read bootstrap copied with restricted modes'
+          fi
+          probe_init "$RUNNER_TEMP/infrastructure/docker/mysql-init"
+          echo 'PASS mysql can read the preserved bootstrap mount'
           cd "$RUNNER_TEMP/infrastructure/docker"
           cp "$RUNNER_TEMP/docker-compose.loopback.yml" .
           sed "s/^IMAGE_TAG=.*/IMAGE_TAG=prev-$GITHUB_RUN_ID/" "$RUNNER_TEMP/brevik-val.env" > .env.prod
@@ -145,6 +160,7 @@ jobs:
           cd "$RUNNER_TEMP"
           if [[ -f infrastructure/docker/.env.prod ]]; then
             cd infrastructure/docker
+            docker ps -a --filter label=com.docker.compose.project=brevik-prod --format '{{.Names}} {{.Status}}'
             docker compose -f docker-compose.prod.yml -f docker-compose.loopback.yml --env-file .env.prod down -v --remove-orphans
             rm -f .env.prod .env.prod.tmp
           fi
