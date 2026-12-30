@@ -233,6 +233,12 @@ class InventorySecurityIntegrationTest {
                         .param("search", "ELEC"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].sku").value("ELEC-001"))
-                .andExpect(jsonPath("$.data.totalElements").value(1));
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.numberOfElements").value(1))
+                .andExpect(jsonPath("$.data.first").value(true))
+                .andExpect(jsonPath("$.data.last").value(true))
+                .andExpect(jsonPath("$.data.empty").value(false))
+                .andExpect(jsonPath("$.data.pageable.pageSize").value(10))
+                .andExpect(jsonPath("$.data.sort.unsorted").value(true));
     }
 }

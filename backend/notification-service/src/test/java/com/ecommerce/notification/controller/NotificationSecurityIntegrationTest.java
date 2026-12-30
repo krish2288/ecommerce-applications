@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
@@ -85,7 +86,7 @@ class NotificationSecurityIntegrationTest {
         String customerToken = createToken(10L, "cust@example.com", "CUSTOMER", 300_000L);
 
         when(notificationService.getCustomerNotifications(10L, 0, 20, null, null))
-                .thenReturn(new PageImpl<>(List.of()));
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
         when(notificationService.getUnreadCount(10L)).thenReturn(2L);
 
         // Even with spoofed X-User-Id header, JWT subject 10L is used
@@ -93,7 +94,13 @@ class NotificationSecurityIntegrationTest {
                         .header("Authorization", "Bearer " + customerToken)
                         .header("X-User-Id", "999"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true));
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.content").isEmpty())
+                .andExpect(jsonPath("$.data.number").value(0))
+                .andExpect(jsonPath("$.data.size").value(20))
+                .andExpect(jsonPath("$.data.totalElements").value(0))
+                .andExpect(jsonPath("$.data.totalPages").value(0))
+                .andExpect(jsonPath("$.data.page").doesNotExist());
         verify(notificationService).getCustomerNotifications(10L, 0, 20, null, null);
 
         mockMvc.perform(get("/api/notifications/unread-count")
@@ -141,7 +148,7 @@ class NotificationSecurityIntegrationTest {
         String adminToken = createToken(1L, "admin@example.com", "ADMIN", 300_000L);
 
         when(notificationService.getAdminNotifications(0, 20, null, "FAILED"))
-                .thenReturn(new PageImpl<>(List.of()));
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
 
         NotificationDTO retried = new NotificationDTO();
         retried.setId(50L);

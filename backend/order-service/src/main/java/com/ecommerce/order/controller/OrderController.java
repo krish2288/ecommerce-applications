@@ -1,5 +1,6 @@
 package com.ecommerce.order.controller;
 
+import com.ecommerce.api.PageResponse;
 import com.ecommerce.order.dto.ApiResponse;
 import com.ecommerce.order.dto.OrderDTO;
 import com.ecommerce.order.security.AuthenticatedUser;
@@ -48,12 +49,12 @@ public class OrderController {
     }
 
     @GetMapping("/my")
-    public ResponseEntity<ApiResponse<Page<OrderDTO>>> getMyOrders(
+    public ResponseEntity<ApiResponse<PageResponse<OrderDTO>>> getMyOrders(
             @AuthenticationPrincipal AuthenticatedUser currentUser,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
         Page<OrderDTO> orders = orderService.getCustomerOrders(currentUser.getUserId(), page, size, currentUser);
-        return ResponseEntity.ok(ApiResponse.success("Orders retrieved", orders));
+        return ResponseEntity.ok(ApiResponse.success("Orders retrieved", PageResponse.from(orders)));
     }
 
     @GetMapping("/{id}")
@@ -71,21 +72,22 @@ public class OrderController {
     }
 
     @GetMapping("/customer/{customerId}")
-    public ResponseEntity<ApiResponse<Page<OrderDTO>>> getCustomerOrders(
+    public ResponseEntity<ApiResponse<PageResponse<OrderDTO>>> getCustomerOrders(
             @PathVariable Long customerId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @AuthenticationPrincipal AuthenticatedUser currentUser) {
         Page<OrderDTO> orders = orderService.getCustomerOrders(customerId, page, size, currentUser);
-        return ResponseEntity.ok(ApiResponse.success("Customer orders retrieved", orders));
+        return ResponseEntity.ok(ApiResponse.success("Customer orders retrieved", PageResponse.from(orders)));
     }
 
     @GetMapping
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<Page<OrderDTO>>> getAllOrders(
+    public ResponseEntity<ApiResponse<PageResponse<OrderDTO>>> getAllOrders(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ResponseEntity.ok(ApiResponse.success("All orders retrieved", orderService.getAllOrders(page, size)));
+        return ResponseEntity.ok(ApiResponse.success("All orders retrieved",
+                PageResponse.from(orderService.getAllOrders(page, size))));
     }
 
     @GetMapping("/{id}/items")
