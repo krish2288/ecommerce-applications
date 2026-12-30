@@ -58,15 +58,8 @@ class InventoryAndPaymentEventConsumerTest {
 
     @BeforeEach
     void setUp() {
-        orderService = new OrderService(
-                orderRepository,
-                orderItemRepository,
-                cartRepository,
-                catalogClient,
-                inventoryClient,
-                orderEventProducer,
-                transactionManager
-        );
+        orderService = new OrderService(orderRepository, orderItemRepository, cartRepository, catalogClient,
+                inventoryClient, orderEventProducer, null, null, transactionManager, null, "INR");
         ObjectMapper objectMapper = new ObjectMapper();
         inventoryEventConsumer = new InventoryEventConsumer(orderService, objectMapper);
         paymentEventConsumer = new PaymentEventConsumer(orderService, objectMapper);

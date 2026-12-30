@@ -83,17 +83,14 @@ class OrderServiceTest {
     private final AuthenticatedUser otherUser = new AuthenticatedUser(20L, "other@example.com", "CUSTOMER");
     private final AuthenticatedUser adminUser = new AuthenticatedUser(1L, "admin@example.com", "ADMIN");
 
+    private OrderService orderServiceWith(PaymentClient paymentClient, Clock clock) {
+        return new OrderService(orderRepository, orderItemRepository, cartRepository, catalogClient,
+                inventoryClient, orderEventProducer, null, paymentClient, transactionManager, clock, "INR");
+    }
+
     @BeforeEach
     void setUp() {
-        orderService = new OrderService(
-                orderRepository,
-                orderItemRepository,
-                cartRepository,
-                catalogClient,
-                inventoryClient,
-                orderEventProducer,
-                transactionManager
-        );
+        orderService = orderServiceWith(null, null);
         lenient().when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(inv -> {
             Order o = inv.getArgument(0);
             if (o.getId() == null) {
@@ -678,10 +675,7 @@ class OrderServiceTest {
     @Test
     void updateOrderStatus_withPaymentClient_blocksRefundedAndPendingRefundWhileAllowingPartialRefund() {
         PaymentClient mockPaymentClient = org.mockito.Mockito.mock(PaymentClient.class);
-        OrderService guardedOrderService = new OrderService(
-                orderRepository, orderItemRepository, cartRepository,
-                catalogClient, inventoryClient, orderEventProducer,
-                null, mockPaymentClient, transactionManager);
+        OrderService guardedOrderService = orderServiceWith(mockPaymentClient, null);
 
         Order paidOrder = sampleOrder(110L, 10L, Order.OrderStatus.CONFIRMED, Order.InventoryStatus.CONFIRMED);
         paidOrder.setPaymentStatus(Order.PaymentStatus.COMPLETED);
@@ -873,9 +867,7 @@ class OrderServiceTest {
                 new OrderStateException("Cannot advance fulfillment while a payment refund is pending",
                         "PAYMENT_REFUND_BLOCKS_FULFILLMENT"));
 
-        OrderService coordinatedService = new OrderService(
-                orderRepository, orderItemRepository, cartRepository, catalogClient,
-                inventoryClient, orderEventProducer, null, mockPaymentClient, transactionManager);
+        OrderService coordinatedService = orderServiceWith(mockPaymentClient, null);
 
         assertThatThrownBy(() -> coordinatedService.updateOrderStatus(410L, Order.OrderStatus.PROCESSING))
                 .isInstanceOf(OrderStateException.class)
@@ -912,9 +904,7 @@ class OrderServiceTest {
             return ok;
         });
 
-        OrderService timedService = new OrderService(
-                orderRepository, orderItemRepository, cartRepository, catalogClient,
-                inventoryClient, orderEventProducer, null, mockPaymentClient, transactionManager, testClock);
+        OrderService timedService = orderServiceWith(mockPaymentClient, testClock);
 
         assertThatThrownBy(() -> timedService.updateOrderStatus(420L, Order.OrderStatus.PROCESSING))
                 .isInstanceOf(ServiceUnavailableException.class)
@@ -975,9 +965,7 @@ class OrderServiceTest {
         ok.setRefunds(List.of());
         when(mockPaymentClient.authorizeFulfillment(eq(421L), org.mockito.ArgumentMatchers.anyString())).thenReturn(ok);
 
-        OrderService svc = new OrderService(
-                orderRepository, orderItemRepository, cartRepository, catalogClient,
-                inventoryClient, orderEventProducer, null, mockPaymentClient, transactionManager);
+        OrderService svc = orderServiceWith(mockPaymentClient, null);
 
         assertThatThrownBy(() -> svc.updateOrderStatus(421L, Order.OrderStatus.PROCESSING))
                 .isInstanceOf(RuntimeException.class)
