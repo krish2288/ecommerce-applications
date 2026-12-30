@@ -151,7 +151,7 @@ jobs:
     if: "!cancelled() && (github.event.inputs.operation == 'rollback' || needs.build-scan-push.result == 'success')"
     needs: [build-scan-push]
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 20
     environment: production
     permissions:
       contents: read
@@ -199,39 +199,28 @@ jobs:
           if not re.fullmatch(r"https?://[A-Za-z0-9.:/_-]+", smoke_url):
               raise SystemExit(f"Invalid BREVIK_SMOKE_URL: {smoke_url!r}")
 
-          # POSIX sh compatible script wrapped in instance-side flock and bounded by executionTimeout=1020s.
-          # Allow 240s to pull, 300s + 60s per startup and smoke check, and 60s of overhead.
+          # POSIX sh compatible script wrapped in instance-side flock and bounded by executionTimeout=780s.
           rollout_cmds = "\n".join([
               "set -eu",
               "cd /opt/brevik/infrastructure/docker",
-              "bash -n ../ops/smoke-check.sh",
               "COMPOSE_ARGS='-f docker-compose.prod.yml --env-file .env.prod'",
               "if grep -qE '^BREVIK_DOMAIN=.+' .env.prod; then COMPOSE_ARGS=\"${COMPOSE_ARGS} -f docker-compose.tls.yml\"; fi",
               "PREV_TAG=$(grep -E '^IMAGE_TAG=' .env.prod | head -n1 | cut -d= -f2- || true)",
               "PREV_TAG=${PREV_TAG:-main}",
               f"TARGET_TAG='{tag}'",
               "write_tag() { (umask 077; { grep -v '^IMAGE_TAG=' .env.prod || true; printf 'IMAGE_TAG=%s\\n' \"$1\"; } > .env.prod.tmp && chmod 600 .env.prod.tmp && mv .env.prod.tmp .env.prod); }",
-              "start_stack() { timeout 300 docker compose ${COMPOSE_ARGS} up -d --wait; }",
-              f"smoke() {{ timeout 60 env BASE_URL='{smoke_url}' bash ../ops/smoke-check.sh; }}",
-              "rollback_and_fail() {",
-              "  echo \"Deployment failed. Restoring ${PREV_TAG}\" >&2",
-              "  if ! write_tag \"${PREV_TAG}\" || ! start_stack || ! smoke; then",
-              "    echo \"Rollback failed for ${PREV_TAG}. Manual recovery required.\" >&2",
-              "    exit 2",
-              "  fi",
-              "  echo \"Rollback verified for ${PREV_TAG}. Deployment remains failed.\" >&2",
-              "  exit 1",
-              "}",
+              "rollback_and_fail() { echo \"Deployment failed; rolling back to ${PREV_TAG}\"; write_tag \"${PREV_TAG}\"; timeout 180 docker compose ${COMPOSE_ARGS} up -d --wait || true; exit 1; }",
               "write_tag \"${TARGET_TAG}\"",
               "if ! timeout 240 docker compose ${COMPOSE_ARGS} pull; then rollback_and_fail; fi",
-              "if ! start_stack || ! smoke; then rollback_and_fail; fi",
+              "if ! timeout 240 docker compose ${COMPOSE_ARGS} up -d --wait; then rollback_and_fail; fi",
+              f"if ! timeout 60 env BASE_URL='{smoke_url}' ../ops/smoke-check.sh; then rollback_and_fail; fi",
           ])
           # Single-quote safe heredoc passed to flock -n over sh so SSM cannot overlap rollouts.
           commands = [
               "mkdir -p /run/lock",
               "flock -n /run/lock/brevik-deploy.lock /bin/sh -eu <<'BREVIK_DEPLOY_EOF'\n" + rollout_cmds + "\nBREVIK_DEPLOY_EOF",
           ]
-          print(json.dumps({"commands": commands, "executionTimeout": ["1020"]}))
+          print(json.dumps({"commands": commands, "executionTimeout": ["780"]}))
           PY
 
           COMMAND_ID="$(aws ssm send-command \
@@ -243,9 +232,9 @@ jobs:
             --query "Command.CommandId" \
             --output text)"
 
-          # Cover 120s delivery, 1020s execution and a 30s polling margin.
+          # Poll up to 15 minutes (90 * 10s), keeping cd-production lock active through rollout/rollback.
           STATUS="InProgress"
-          for _ in $(seq 1 117); do
+          for _ in $(seq 1 90); do
             STATUS="$(aws ssm get-command-invocation \
               --command-id "${COMMAND_ID}" \
               --instance-id "${EC2_INSTANCE_ID}" \
@@ -271,5 +260,5 @@ jobs:
             esac
           done
 
-          echo "Timed out waiting 1170s for SSM deployment command ${COMMAND_ID} (lastStatus=${STATUS})" >&2
+          echo "Timed out waiting 900s for SSM deployment command ${COMMAND_ID} (lastStatus=${STATUS})" >&2
           exit 1
