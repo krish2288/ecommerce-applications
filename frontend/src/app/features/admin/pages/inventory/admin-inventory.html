@@ -259,12 +259,12 @@
     <form class="ai-filters-grid" (submit)="onApplyFilters($event)">
       <div class="ai-filters-grid__search">
         <app-input
-          label="Search Loaded Inventory"
+          label="Search Inventory"
           type="search"
           name="keyword"
           leadingIcon="search"
           placeholder="Search SKU, product name, #ID, or warehouse…"
-          hint="Filters full verified Inventory Service collection locally."
+          hint="Search all stock by SKU, ID or warehouse. Product names use the loaded catalog."
           [value]="draftKeyword()"
           (valueChange)="draftKeyword.set($event)"
         />

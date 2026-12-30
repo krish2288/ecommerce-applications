@@ -26,6 +26,7 @@ import { InventoryApiService } from '../../inventory/data/inventory-api.service'
 import {
   CreateInventoryRequest,
   InventoryDto,
+  InventoryPage,
   UpdateInventoryThresholdRequest,
 } from '../../inventory/data/inventory.model';
 import {
@@ -33,6 +34,7 @@ import {
   AdminInventoryDrawerMode,
   AdminInventoryMutationKind,
   AdminInventoryRow,
+  AdminInventoryQuery,
   AdminInventoryThresholdConflictState,
   ProvisionEligibilityState,
 } from './admin-inventory.model';
@@ -52,8 +54,9 @@ import {
   calculateExpectedAvailableStock,
   computeInventorySummary,
   detectThresholdSnapshotChange,
-  extractDistinctWarehouses,
-  parseAdminInventoryList,
+  createDefaultAdminInventoryQuery,
+  inventoryPageView,
+  parseInventoryPage,
   validateInventoryDto,
 } from './admin-inventory.utils';
 
@@ -91,7 +94,8 @@ export class AdminInventoryStore {
 
   private readonly _listStatus = signal<AdminInventoryListStatus>('idle');
   private readonly _listError = signal<string | null>(null);
-  private readonly _inventoryRecords = signal<readonly InventoryDto[]>([]);
+  private readonly page = signal<InventoryPage | null>(null);
+  private currentQuery = createDefaultAdminInventoryQuery();
   private readonly _isStale = signal(false);
   private readonly _lastSyncAt = signal<string | null>(null);
 
@@ -131,7 +135,7 @@ export class AdminInventoryStore {
 
   readonly listStatus = this._listStatus.asReadonly();
   readonly listError = this._listError.asReadonly();
-  readonly inventoryRecords = this._inventoryRecords.asReadonly();
+  readonly inventoryRecords = computed(() => this.page()?.content ?? []);
   readonly isStale = this._isStale.asReadonly();
   readonly lastSyncAt = this._lastSyncAt.asReadonly();
   readonly isLoading = computed(() => this._listStatus() === 'loading');
@@ -177,27 +181,29 @@ export class AdminInventoryStore {
 
   readonly rows = computed<readonly AdminInventoryRow[]>(() =>
     buildInventoryRows(
-      this._inventoryRecords(),
+      this.inventoryRecords(),
       this.catalogProductsById(),
       this.catalogAvailable(),
     ),
   );
 
+  readonly view = computed(() => inventoryPageView(this.rows(), this.page()));
+
   readonly distinctWarehouses = computed(() =>
-    extractDistinctWarehouses(this._inventoryRecords()),
+    [...(this.page()?.warehouses ?? [])].sort((a, b) => a.localeCompare(b)),
   );
 
   readonly summary = computed(() =>
     computeInventorySummary(
-      this._inventoryRecords(),
-      this._catalogProducts(),
-      this._catalogScopeComplete(),
-      this.catalogAvailable(),
+      this.page(), this._catalogProducts(),
+      this._catalogScopeComplete() && this.catalogAvailable() && !this._isStale(),
     ),
   );
 
   readonly unprovisionedCatalogProducts = computed<readonly ProductDto[]>(() => {
-    const provisioned = new Set(this._inventoryRecords().map((item) => item.productId));
+    const page = this.page();
+    if (!page || this._listStatus() !== 'loaded' || this._isStale() || !this.catalogAvailable()) return [];
+    const provisioned = new Set(page.provisionedIds);
     return this._catalogProducts().filter(
       (product) =>
         (!product.status || product.status.toUpperCase() === 'ACTIVE') &&
@@ -272,7 +278,7 @@ export class AdminInventoryStore {
     this._ambiguousOutcome.set(null);
   }
 
-  loadInventoryAndCatalog(preserveExistingOnFailure = false): void {
+  loadInventoryAndCatalog(preserveExistingOnFailure = false, query?: AdminInventoryQuery): void {
     this.syncSessionBoundary();
     this.registry.syncForCurrentSession();
     const session = this.captureAuthorizedSession();
@@ -285,23 +291,36 @@ export class AdminInventoryStore {
     const rev = this.readRevision;
     this.cancelReads$.next();
 
-    const hadLoaded = preserveExistingOnFailure && this._inventoryRecords().length > 0;
+    if (query) this.currentQuery = query;
+    const active = this.currentQuery;
+    const hadLoaded = preserveExistingOnFailure && this._listStatus() === 'loaded';
     if (!hadLoaded) {
       this._listStatus.set('loading');
+      this._isStale.set(false);
     }
     this._listError.set(null);
-    this._catalogStatus.set('loading');
-    this._catalogError.set(null);
-
-    this.inventoryApi
-      .getAllInventory()
-      .pipe(takeUntil(this.cancelReads$))
+    const reuseCatalog = query && this.catalogAvailable();
+    const products$ = reuseCatalog ? of(this._catalogProducts()) : this.fetchBoundedCatalogProducts();
+    products$
+      .pipe(
+        switchMap((products) => {
+          const keyword = active.q.toLowerCase();
+          const catalogIds = products.map((product) => product.id);
+          const nameMatches = keyword
+            ? products.filter((p) => p.name.toLowerCase().includes(keyword)).map((p) => p.id)
+            : [];
+          const { q, ...filters } = active;
+          return this.inventoryApi.getAdminPage({ ...filters, search: q, catalogIds, nameMatches }).pipe(
+            map((page) => parseInventoryPage(page, active, new Set(catalogIds))),
+          );
+        }),
+        takeUntil(this.cancelReads$),
+      )
       .subscribe({
-        next: (rawList) => {
+        next: (parsed) => {
           if (this.isStaleRead(session, rev)) {
             return;
           }
-          const parsed = parseAdminInventoryList(rawList);
           if (!parsed) {
             this._isStale.set(hadLoaded);
             this._listStatus.set('malformed');
@@ -310,11 +329,11 @@ export class AdminInventoryStore {
             );
             return;
           }
-          this._inventoryRecords.set(parsed);
+          this.page.set(parsed);
           this._listStatus.set('loaded');
           this._isStale.set(false);
           this._lastSyncAt.set(new Date().toISOString());
-          this.registry.enrichDisplayMetadata(parsed);
+          this.registry.enrichDisplayMetadata(parsed.content);
         },
         error: (err: unknown) => {
           if (this.isStaleRead(session, rev)) {
@@ -330,7 +349,6 @@ export class AdminInventoryStore {
         },
       });
 
-    this.fetchBoundedCatalogProducts(session, rev);
     this.verifyPersistedUnresolvedRecords(session, rev);
   }
 
@@ -352,30 +370,32 @@ export class AdminInventoryStore {
     this.clearMutationFeedback();
   }
 
-  openAdjustDrawer(row: AdminInventoryRow): void {
+  openAdjustDrawer(productId: number): void {
     this.syncSessionBoundary();
     const session = this.captureAuthorizedSession();
     if (!session) {
       this.wipeUnauthorizedSession('Administrator authorization is required.');
       return;
     }
-    if (!Number.isSafeInteger(row.inventory.productId) || row.inventory.productId < 1) {
+    if (!Number.isSafeInteger(productId) || productId < 1) {
       this._mutationError.set('Invalid product identifier.');
       return;
     }
 
+    this.cancelEligibility$.next();
+    const cached = this.inventoryRecords().find((item) => item.productId === productId) ?? null;
     this.clearMutationFeedback();
     this._drawerMode.set('adjust');
     this._loadingTarget.set(true);
-    this._adjustTargetInventory.set(row.inventory);
-    this._adjustTargetProduct.set(row.product);
+    this._adjustTargetInventory.set(cached);
+    this._adjustTargetProduct.set(this.catalogProductsById().get(productId) ?? null);
 
-    const existingUnresolved = this.registry.getUnresolvedAddStock(row.inventory.productId);
+    const existingUnresolved = this.registry.getUnresolvedAddStock(productId);
     if (existingUnresolved) {
       this._ambiguousOutcome.set({
         operation: 'add-stock',
         productId: existingUnresolved.productId,
-        sku: existingUnresolved.sku ?? row.inventory.sku,
+        sku: existingUnresolved.sku ?? cached?.sku ?? `Product #${productId}`,
         requestedQuantity: existingUnresolved.requestedQuantity,
         message: existingUnresolved.message,
         reconciled: true,
@@ -383,21 +403,20 @@ export class AdminInventoryStore {
           existingUnresolved.state === 'uncertain-refreshed' ? 'uncertain-refreshed' : 'unresolved',
         resolutionNote: existingUnresolved.resolutionNote,
         allowRetry: false,
-        latestInventory: row.inventory,
+        latestInventory: cached,
       });
     }
 
-    const reqRev = ++this.readRevision;
     this.inventoryApi
-      .getInventoryByProductId(row.inventory.productId)
-      .pipe(takeUntil(this.cancelReads$))
+      .getInventoryByProductId(productId)
+      .pipe(takeUntil(this.cancelEligibility$))
       .subscribe({
         next: (fresh) => {
           if (this.isStaleSession(session) || this.sessionTracker.isDestroyed) {
             return;
           }
           const validated = validateInventoryDto(fresh);
-          if (!validated) {
+          if (!validated || validated.productId !== productId) {
             this._loadingTarget.set(false);
             this._drawerMode.set('closed');
             this._mutationError.set('Inventory Service returned invalid stock details.');
@@ -425,7 +444,6 @@ export class AdminInventoryStore {
               });
             }
           }
-          void reqRev;
         },
         error: (err: unknown) => {
           if (this.isStaleSession(session) || this.sessionTracker.isDestroyed) {
@@ -436,8 +454,8 @@ export class AdminInventoryStore {
             this.wipeUnauthorizedSession(this.extractErrorMessage(err));
             return;
           }
-          if (this.registry.getUnresolvedAddStock(row.inventory.productId)) {
-            this.registry.markVerificationFailed(session.userId, row.inventory.productId);
+          if (this.registry.getUnresolvedAddStock(productId)) {
+            this.registry.markVerificationFailed(session.userId, productId);
           }
           this._drawerMode.set('closed');
           this._adjustTargetInventory.set(null);
@@ -561,23 +579,28 @@ export class AdminInventoryStore {
 
     this.searchRevision += 1;
     const rev = this.searchRevision;
+    this._catalogSearchResults.set([]);
     this._catalogSearchLoading.set(true);
     this._catalogSearchError.set(null);
 
     this.catalogApi
       .searchProducts(trimmed, 0, 50)
-      .pipe(takeUntil(this.cancelSearch$))
+      .pipe(
+        switchMap((page) => {
+          const active = page.content.filter((p) => !p.status || p.status.toUpperCase() === 'ACTIVE');
+          if (!active.length) return of([]);
+          return this.inventoryApi.getProvisionedIds(active.map((p) => p.id)).pipe(
+            map((ids) => active.filter((p) => !ids.has(p.id))),
+          );
+        }),
+        takeUntil(this.cancelSearch$),
+      )
       .subscribe({
-        next: (page) => {
+        next: (activeMatches) => {
           if (this.isStaleSession(session) || rev !== this.searchRevision) {
             return;
           }
           this._catalogSearchLoading.set(false);
-          const provisionedIds = new Set(this._inventoryRecords().map((r) => r.productId));
-          const activeMatches = (page.content ?? []).filter(
-            (p) =>
-              (!p.status || p.status.toUpperCase() === 'ACTIVE') && !provisionedIds.has(p.id),
-          );
           this._catalogSearchResults.set(activeMatches);
         },
         error: (err: unknown) => {
@@ -1141,12 +1164,14 @@ export class AdminInventoryStore {
     }
   }
 
-  private fetchBoundedCatalogProducts(session: CapturedAdminSession, rev: number): void {
-    this.catalogApi
-      .getProductSummaryPage(CATALOG_ENRICHMENT_PAGE_SIZE)
+  private fetchBoundedCatalogProducts(): Observable<readonly ProductDto[]> {
+    this._catalogStatus.set('loading');
+    this._catalogError.set(null);
+    return this.catalogApi
+      .getProducts({ page: 0, size: CATALOG_ENRICHMENT_PAGE_SIZE, sortBy: 'id', sortDir: 'asc' })
       .pipe(
         switchMap((firstPage) => {
-          if (!firstPage || !Array.isArray(firstPage.content)) {
+          if (firstPage.size !== CATALOG_ENRICHMENT_PAGE_SIZE || firstPage.number !== 0) {
             throw new Error('Catalog returned malformed product page.');
           }
           const totalPages = Math.max(0, Math.trunc(firstPage.totalPages ?? 0));
@@ -1157,7 +1182,7 @@ export class AdminInventoryStore {
               complete: totalPages <= 1,
             });
           }
-          const extraRequests: Observable<PageResponse<ProductDto> | null>[] = [];
+          const extraRequests: Observable<PageResponse<ProductDto>>[] = [];
           for (let pageIndex = 1; pageIndex < pagesToFetch; pageIndex += 1) {
             extraRequests.push(
               this.catalogApi.getProducts({
@@ -1170,55 +1195,51 @@ export class AdminInventoryStore {
           }
           return forkJoin(extraRequests).pipe(
             map((rest) => ({
-              pages: [firstPage, ...rest.filter((p): p is PageResponse<ProductDto> => p !== null)],
+              pages: [firstPage, ...rest],
               complete: totalPages <= MAX_CATALOG_ENRICHMENT_PAGES,
             })),
           );
         }),
-        takeUntil(this.cancelReads$),
-      )
-      .subscribe({
-        next: ({ pages, complete }) => {
-          if (this.isStaleRead(session, rev)) {
-            return;
-          }
+        map(({ pages, complete }) => {
           const merged = new Map<number, ProductDto>();
           for (const page of pages) {
             for (const item of page.content) {
-              if (item && typeof item.id === 'number') {
-                merged.set(item.id, item);
+              if (!Number.isSafeInteger(item?.id) || item.id < 1 || typeof item.name !== 'string') {
+                throw new Error('Invalid catalog product.');
               }
+              merged.set(item.id, item);
             }
           }
-          this._catalogProducts.set(Array.from(merged.values()));
-          this._catalogScopeComplete.set(complete);
-          this._catalogStatus.set(complete ? 'loaded' : 'partial');
-        },
-        error: (err: unknown) => {
-          if (this.isStaleRead(session, rev)) {
-            return;
+          if (merged.size > CATALOG_ENRICHMENT_PAGE_SIZE * MAX_CATALOG_ENRICHMENT_PAGES) {
+            throw new Error('Catalog exceeded the inventory preview limit.');
           }
-          if (this.isAuthFailure(err)) {
-            this.wipeUnauthorizedSession(this.extractErrorMessage(err));
-            return;
-          }
+          const products = Array.from(merged.values());
+          const full = complete && products.length === pages[0].totalElements;
+          this._catalogProducts.set(products);
+          this._catalogScopeComplete.set(full);
+          this._catalogStatus.set(full ? 'loaded' : 'partial');
+          return products;
+        }),
+        catchError((err: unknown) => {
+          if (this.isAuthFailure(err)) throw err;
+          this._catalogProducts.set([]);
           this._catalogStatus.set('error');
           this._catalogScopeComplete.set(false);
           this._catalogError.set(this.extractErrorMessage(err));
-        },
-      });
+          return of([]);
+        }),
+      );
   }
 
   private mergeRecordIntoList(updated: InventoryDto): void {
-    const existing = this._inventoryRecords();
-    const index = existing.findIndex((item) => item.productId === updated.productId);
-    if (index >= 0) {
-      const copy = [...existing];
-      copy[index] = updated;
-      this._inventoryRecords.set(copy);
-    } else {
-      this._inventoryRecords.set([...existing, updated]);
-    }
+    // A drawer lookup can refer to an item outside the current filter or page.
+    this.page.update((page) => {
+      if (!page) return null;
+      const content = page.content.map((row) => row.productId === updated.productId ? updated : row);
+      const provisionedIds = page.provisionedIds.includes(updated.productId)
+        ? page.provisionedIds : [...page.provisionedIds, updated.productId];
+      return { ...page, content, provisionedIds };
+    });
   }
 
   private clearMutationFeedback(): void {
@@ -1299,7 +1320,8 @@ export class AdminInventoryStore {
   private clearAllState(targetStatus: AdminInventoryListStatus): void {
     this._listStatus.set(targetStatus);
     this._listError.set(null);
-    this._inventoryRecords.set([]);
+    this.page.set(null);
+    this.currentQuery = createDefaultAdminInventoryQuery();
     this._isStale.set(false);
     this._lastSyncAt.set(null);
     this._catalogStatus.set('idle');

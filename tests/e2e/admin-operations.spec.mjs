@@ -76,9 +76,19 @@ test.describe('Administrator Operations & Storefront Propagation', () => {
     await expect(initSubmitBtn).toBeEnabled();
     await initSubmitBtn.click();
 
-    // Filter inventory locally so the newly initialized product appears on page 1 regardless of catalog size
-    await page.getByLabel(/^Search Loaded Inventory/i).fill(prodName);
+    // The server must filter by catalog matches before taking the first inventory page.
+    await page.getByLabel(/^Search Inventory/i).fill(prodName);
+    const filteredPage = page.waitForResponse((response) =>
+      response.url().endsWith('/api/inventory/paged') && response.request().method() === 'POST' &&
+      response.request().postDataJSON().search === prodName,
+    );
     await page.getByRole('button', { name: 'Apply Filters' }).click();
+    const response = await filteredPage;
+    expect(response.status()).toBe(200);
+    const { data } = await response.json();
+    expect(data.number).toBe(0);
+    expect(data.content.length).toBeLessThanOrEqual(data.size);
+    expect(data.content.some((row) => row.sku === prodSku)).toBe(true);
     const invRow = page.locator('tr', { hasText: prodName }).first();
     await expect(invRow).toBeVisible();
     await invRow.getByRole('button', { name: 'Manage Stock' }).click();

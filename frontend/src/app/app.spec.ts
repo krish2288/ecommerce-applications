@@ -30,6 +30,7 @@ describe('App', () => {
         {
           provide: ApiClient,
           useValue: {
+            post: vi.fn(() => of({ data: null })),
             get: vi.fn().mockImplementation((endpoint: string) => {
               if (endpoint === '/users/me') {
                 return of({
@@ -400,8 +401,8 @@ describe('App', () => {
           timestamp: '',
         });
       }
-      if (endpoint === '/inventory/low-stock') {
-        return of({ success: true, message: 'OK', data: [], timestamp: '' });
+      if (endpoint === '/inventory/paged') {
+        return of({ success: true, message: 'OK', data: { content: [], number: 0, size: 5, totalElements: 0, totalPages: 0 }, timestamp: '' });
       }
       if (endpoint === '/payments/stats') {
         return of({

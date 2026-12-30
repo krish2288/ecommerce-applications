@@ -366,7 +366,7 @@ class InventoryServiceTest {
     @DisplayName("Get Inventory Page - Clamps page/size, allowlists sortBy, trims search, and maps DTOs")
     void getInventoryPage_ClampsBoundsAndAllowlistsSort() {
         ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
-        when(inventoryRepository.findPaged(eq("ELEC"), eq(true), pageableCaptor.capture()))
+        when(inventoryRepository.findPaged(eq("ELEC"), eq(List.of()), isNull(), eq("LOW_STOCK"), pageableCaptor.capture()))
                 .thenReturn(new PageImpl<>(List.of(testInventory)));
 
         Page<InventoryDTO> page = inventoryService.getInventoryPage(-3, 500, "maliciousField", "desc", "  ELEC  ", true);
@@ -378,7 +378,7 @@ class InventoryServiceTest {
         assertEquals(100, captured.getPageSize());
         assertEquals(Sort.Direction.DESC, captured.getSort().getOrderFor("productId").getDirection());
 
-        when(inventoryRepository.findPaged(isNull(), eq(false), pageableCaptor.capture()))
+        when(inventoryRepository.findPaged(isNull(), eq(List.of()), isNull(), eq("ALL"), pageableCaptor.capture()))
                 .thenReturn(new PageImpl<>(List.of(testInventory)));
         inventoryService.getInventoryPage(1, 0, "availableQuantity", "asc", "   ", false);
         Pageable captured2 = pageableCaptor.getValue();

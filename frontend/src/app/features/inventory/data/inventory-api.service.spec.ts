@@ -20,6 +20,17 @@ describe('InventoryApiService', () => {
     updatedAt: '2026-04-12T10:00:00Z',
   };
 
+  it('requests only five low-stock records from the paged inventory route', () => {
+    const get = vi.fn(() => of({ data: null }));
+    TestBed.configureTestingModule({
+      providers: [provideZonelessChangeDetection(), { provide: ApiClient, useValue: { get } }],
+    });
+    TestBed.inject(InventoryApiService).getLowStockPreview().subscribe();
+    expect(get).toHaveBeenCalledExactlyOnceWith('/inventory/paged', {
+      params: { page: 0, size: 5, lowStockOnly: true, sortBy: 'productId', sortDir: 'asc' },
+    });
+  });
+
   it('calls GET /inventory/{productId} and GET /inventory/check/{productId} via ApiClient', () => {
     const getSpy = vi.fn().mockImplementation((endpoint: string) => {
       if (endpoint === '/inventory/1') {

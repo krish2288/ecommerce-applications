@@ -132,9 +132,13 @@ function normalizeLowStockStatus(raw: unknown): InventoryStockStatus | null {
 }
 
 export function validateLowStockSummary(
-  raw: readonly InventoryDto[] | null | undefined,
+  page: PageResponse<InventoryDto> | null | undefined,
 ): LowStockSummary | null {
-  if (!Array.isArray(raw)) {
+  const raw = page?.content;
+  if (!page || page.number !== 0 || page.size !== 5 || !Array.isArray(raw) ||
+      parseNonNegativeSafeInt(page.totalElements) === null ||
+      raw.length !== Math.min(5, page.totalElements) ||
+      page.totalPages !== Math.ceil(page.totalElements / 5)) {
     return null;
   }
   const seenProducts = new Set<number>();
@@ -163,7 +167,7 @@ export function validateLowStockSummary(
       availableQuantity === null ||
       reservedQuantity === null ||
       reorderLevel === null ||
-      stockStatus === null
+      stockStatus !== 'LOW_STOCK' || availableQuantity === 0 || availableQuantity > reorderLevel
     ) {
       return null;
     }
@@ -183,8 +187,8 @@ export function validateLowStockSummary(
   }
 
   return {
-    lowStockCount: sanitized.length,
-    previewItems: sanitized.slice(0, 5),
+    lowStockCount: page.totalElements,
+    previewItems: sanitized,
   };
 }
 

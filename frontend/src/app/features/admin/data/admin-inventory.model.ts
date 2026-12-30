@@ -1,5 +1,5 @@
 import { ProductDto } from '../../catalog/data/product.model';
-import { InventoryDto, InventoryStockStatus } from '../../inventory/data/inventory.model';
+import { InventoryDto, InventoryStockStatus, InventoryTotals } from '../../inventory/data/inventory.model';
 
 export type AdminInventoryStatusFilter = 'ALL' | InventoryStockStatus;
 
@@ -41,13 +41,7 @@ export interface AdminInventoryRow {
   readonly enrichmentStatus: CatalogEnrichmentStatus;
 }
 
-export interface AdminInventorySummaryMetrics {
-  readonly totalRecords: number;
-  readonly inStockCount: number;
-  readonly lowStockCount: number;
-  readonly outOfStockCount: number;
-  readonly totalAvailableUnits: number;
-  readonly totalReservedUnits: number;
+export interface AdminInventorySummaryMetrics extends InventoryTotals {
   readonly unprovisionedCount: number | null;
   readonly catalogScopeComplete: boolean;
 }
