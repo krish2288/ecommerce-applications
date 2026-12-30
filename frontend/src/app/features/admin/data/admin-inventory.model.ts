@@ -35,9 +35,11 @@ export interface ParsedAdminInventoryQuery {
 
 export type CatalogEnrichmentStatus = 'matched' | 'unavailable' | 'catalog-error';
 
+export type InventoryProduct = Pick<ProductDto, 'id' | 'name' | 'sku' | 'categoryName' | 'imageUrl'>;
+
 export interface AdminInventoryRow {
   readonly inventory: InventoryDto;
-  readonly product: ProductDto | null;
+  readonly product: InventoryProduct | null;
   readonly enrichmentStatus: CatalogEnrichmentStatus;
 }
 

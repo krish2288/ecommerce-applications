@@ -25,7 +25,6 @@ import { Drawer } from '../../../../shared/ui/drawer/drawer';
 import { Icon } from '../../../../shared/ui/icon/icon';
 import { Input } from '../../../../shared/ui/input/input';
 import { Skeleton } from '../../../../shared/ui/skeleton/skeleton';
-import { ProductDto } from '../../../catalog/data/product.model';
 import {
   InventoryDto,
   InventoryStockStatus,
@@ -36,6 +35,7 @@ import {
   AdminInventoryAmbiguousState,
   AdminInventoryMutationKind,
   AdminInventoryThresholdConflictState,
+  InventoryProduct,
 } from '../../data/admin-inventory.model';
 import { UnresolvedAddStockRecord } from '../../data/admin-inventory-mutation-registry.service';
 import {
@@ -89,7 +89,7 @@ export class AdminInventoryAdjustDrawer {
   readonly open = input<boolean>(false);
   readonly loadingTarget = input<boolean>(false);
   readonly inventory = input<InventoryDto | null>(null);
-  readonly product = input<ProductDto | null>(null);
+  readonly product = input<InventoryProduct | null>(null);
   readonly mutatingAction = input<AdminInventoryMutationKind | null>(null);
   readonly reconciling = input<boolean>(false);
   readonly serverError = input<string | null>(null);

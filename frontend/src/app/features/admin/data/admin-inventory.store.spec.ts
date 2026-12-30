@@ -97,6 +97,7 @@ describe('AdminInventoryStore', () => {
     const pageSpy = vi.fn().mockImplementation((body: { catalogIds: number[] }) =>
       of({ data: inventoryPageFixture([makeInv()], { provisionedIds: body.catalogIds.filter((id) => id === 1) }) }),
     );
+    const namesSpy = vi.fn().mockReturnValue(of({ data: { matches: [], tooMany: false } }));
     const postSpy = vi.fn();
     const putSpy = vi.fn();
 
@@ -129,7 +130,8 @@ describe('AdminInventoryStore', () => {
           useValue: {
             get: getSpy,
             post: (endpoint: string, body: unknown) =>
-              endpoint === '/inventory/paged' ? pageSpy(body) : postSpy(endpoint, body),
+              endpoint === '/inventory/paged' ? pageSpy(body) :
+              endpoint === '/products/name-matches' ? namesSpy(body) : postSpy(endpoint, body),
             put: putSpy,
             delete: vi.fn(),
           },
@@ -152,6 +154,7 @@ describe('AdminInventoryStore', () => {
       registry: TestBed.inject(AdminInventoryMutationRegistry),
       getSpy,
       pageSpy,
+      namesSpy,
       postSpy,
       putSpy,
       isAuthSig,
@@ -161,8 +164,10 @@ describe('AdminInventoryStore', () => {
   }
 
   it('keeps global totals and off-page provisioning while filtering a second page on the server', () => {
-    const { store, pageSpy, getSpy } = setup();
+    const { store, pageSpy, getSpy, namesSpy } = setup();
     store.loadInventoryAndCatalog();
+    expect(namesSpy).not.toHaveBeenCalled();
+    namesSpy.mockReturnValueOnce(of({ data: { matches: [{ id: 2, name: 'New Desk Lamp' }], tooMany: false } }));
     const query = { ...createDefaultAdminInventoryQuery(), page: 1, q: 'lamp', warehouse: 'North',
       status: 'LOW_STOCK' as const, sortBy: 'reservedQuantity' as const, sortDir: 'desc' as const };
     const last = makeInv({ productId: 2, sku: 'LAMP', stockStatus: 'LOW_STOCK', availableQuantity: 2 });
@@ -182,6 +187,64 @@ describe('AdminInventoryStore', () => {
     expect(store.distinctWarehouses()).toEqual(['North', 'South']);
     expect(getSpy.mock.calls.filter(([url]) => url === '/products')).toHaveLength(1);
     expect(getSpy.mock.calls.some(([url]) => url === '/inventory')).toBe(false);
+  });
+
+  it('finds a name after the preview and keeps its stock separate from provisioning candidates', () => {
+    const { store, getSpy, pageSpy, namesSpy } = setup();
+    getSpy.mockImplementation((_url: string, { params }: { params: { page: number } }) => {
+      const content = Array.from({ length: 100 }, (_, i) => ({
+        id: params.page * 100 + i + 1, name: 'Preview product', status: 'ACTIVE',
+      }));
+      return of({ data: { content, totalElements: 10000, totalPages: 100, size: 100, number: params.page } });
+    });
+    const target = makeInv({ productId: 9012, sku: 'BEYOND-9012' });
+    namesSpy.mockReturnValueOnce(of({ data: { matches: [{ id: 9012, name: 'Travel Lamp' }], tooMany: false } }));
+    pageSpy.mockReturnValueOnce(of({ data: inventoryPageFixture([target], { provisionedIds: [] }) }));
+    store.loadInventoryAndCatalog(false, { ...createDefaultAdminInventoryQuery(), q: 'lamp' });
+
+    expect(getSpy).toHaveBeenCalledTimes(5);
+    expect(namesSpy).toHaveBeenCalledWith({ keyword: 'lamp' });
+    expect(pageSpy.mock.calls[0][0].catalogIds).toHaveLength(500);
+    expect(pageSpy.mock.calls[0][0].nameMatches).toEqual([9012]);
+    expect(store.rows()[0].product?.name).toBe('Travel Lamp');
+    expect(store.nameSearchWarning()).toBeNull();
+    expect(store.summary().unprovisionedCount).toBeNull();
+    expect(store.unprovisionedCatalogProducts().some((p) => p.id === 9012)).toBe(false);
+    getSpy.mockReturnValueOnce(of({ data: target }));
+    store.openAdjustDrawer(9012);
+    expect(store.adjustTargetProduct()?.name).toBe('Travel Lamp');
+  });
+
+  it('warns about broad, failed or malformed lookups without losing direct stock matches', () => {
+    const { store, namesSpy, pageSpy } = setup();
+    const query = { ...createDefaultAdminInventoryQuery(), q: 'ELEC' };
+    namesSpy.mockReturnValueOnce(of({ data: { matches: [], tooMany: true } }))
+      .mockReturnValueOnce(throwError(() => makeApiError(503)))
+      .mockReturnValueOnce(of({ data: { matches: [{ id: -1, name: 'bad' }], tooMany: false } }));
+    for (const warning of ['More than 500', 'unavailable', 'unavailable']) {
+      store.loadInventoryAndCatalog(false, query);
+      expect(store.nameSearchWarning()).toContain(warning);
+      expect(store.rows()[0].inventory.sku).toBe('ELEC-001');
+      expect(pageSpy).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'ELEC', nameMatches: [] }));
+    }
+    store.loadInventoryAndCatalog(false, createDefaultAdminInventoryQuery());
+    expect(store.nameSearchWarning()).toBeNull();
+  });
+
+  it('cancels outdated name queries and stops all stock reads on authorization failure', () => {
+    const { store, namesSpy, pageSpy } = setup();
+    const slow = new Subject<unknown>();
+    const query = { ...createDefaultAdminInventoryQuery(), q: 'lamp' };
+    namesSpy.mockReturnValueOnce(slow);
+    store.loadInventoryAndCatalog(false, query);
+    store.loadInventoryAndCatalog(false, createDefaultAdminInventoryQuery());
+    expect(slow.observed).toBe(false);
+    expect(pageSpy).toHaveBeenCalledTimes(1);
+    namesSpy.mockReturnValueOnce(throwError(() => makeApiError(403)));
+    store.loadInventoryAndCatalog(false, query);
+    expect(store.listStatus()).toBe('unauthorized');
+    expect(store.rows()).toEqual([]);
+    expect(pageSpy).toHaveBeenCalledTimes(1);
   });
 
   it('cancels stale page reads and does not append products from another page on eligibility checks', () => {

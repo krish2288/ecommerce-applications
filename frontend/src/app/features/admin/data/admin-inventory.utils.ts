@@ -16,6 +16,7 @@ import {
   AdminInventorySortField,
   AdminInventoryStatusFilter,
   AdminInventorySummaryMetrics,
+  InventoryProduct,
   DEFAULT_ADMIN_INVENTORY_PAGE_SIZE,
   ParsedAdminInventoryQuery,
 } from './admin-inventory.model';
@@ -244,7 +245,7 @@ export function parseAdminInventoryList(raw: unknown): readonly InventoryDto[] |
 
 export function buildInventoryRows(
   inventory: readonly InventoryDto[],
-  catalogProductsById: ReadonlyMap<number, ProductDto>,
+  catalogProductsById: ReadonlyMap<number, InventoryProduct>,
   catalogAvailable: boolean,
 ): readonly AdminInventoryRow[] {
   return inventory.map((inv) => {

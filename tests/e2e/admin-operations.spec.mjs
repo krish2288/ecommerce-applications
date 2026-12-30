@@ -78,12 +78,22 @@ test.describe('Administrator Operations & Storefront Propagation', () => {
 
     // The server must filter by catalog matches before taking the first inventory page.
     await page.getByLabel(/^Search Inventory/i).fill(prodName);
+    const nameLookup = page.waitForResponse((response) =>
+      response.url().endsWith('/api/products/name-matches') && response.request().method() === 'POST' &&
+      response.request().postDataJSON().keyword === prodName,
+    );
     const filteredPage = page.waitForResponse((response) =>
       response.url().endsWith('/api/inventory/paged') && response.request().method() === 'POST' &&
       response.request().postDataJSON().search === prodName,
     );
     await page.getByRole('button', { name: 'Apply Filters' }).click();
-    const response = await filteredPage;
+    const [names, response] = await Promise.all([nameLookup, filteredPage]);
+    expect(names.status()).toBe(200);
+    const lookup = (await names.json()).data;
+    expect(lookup.tooMany).toBe(false);
+    const match = lookup.matches.find((item) => item.name === prodName);
+    expect(match).toBeDefined();
+    expect(response.request().postDataJSON().nameMatches).toContain(match.id);
     expect(response.status()).toBe(200);
     const { data } = await response.json();
     expect(data.number).toBe(0);

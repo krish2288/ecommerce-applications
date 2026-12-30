@@ -5,6 +5,7 @@ import com.auth0.jwt.algorithms.Algorithm;
 import com.ecommerce.catalog.config.SecurityConfig;
 import com.ecommerce.catalog.dto.CategoryDTO;
 import com.ecommerce.catalog.dto.ProductDTO;
+import com.ecommerce.catalog.dto.ProductNameSearch;
 import com.ecommerce.catalog.exception.GlobalExceptionHandler;
 import com.ecommerce.catalog.security.JwtAuthenticationFilter;
 import com.ecommerce.catalog.security.JwtUtil;
@@ -83,6 +84,34 @@ class CatalogSecurityIntegrationTest {
         mockMvc.perform(get("/api/categories"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
+    }
+
+    @Test
+    void productNameLookupRequiresAdminAndValidatesInput() throws Exception {
+        String path = "/api/products/name-matches";
+        String body = "{\"keyword\":\"studio\"}";
+        String admin = "Bearer " + signToken(5L, "admin@example.com", "ADMIN", 60000L);
+        String customer = "Bearer " + signToken(6L, "customer@example.com", "CUSTOMER", 60000L);
+        mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post(path).header("Authorization", customer)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        for (String invalid : List.of(" ", "a".repeat(101))) {
+            mockMvc.perform(post(path).header("Authorization", admin).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"keyword\":\"" + invalid + "\"}"))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(productService);
+
+        when(productService.findProductNames("studio")).thenReturn(
+                new ProductNameSearch(List.of(new ProductNameSearch.Match(801L, "Studio Lamp")), false));
+        mockMvc.perform(post(path).header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.matches[0].id").value(801))
+                .andExpect(jsonPath("$.data.matches[0].name").value("Studio Lamp"))
+                .andExpect(jsonPath("$.data.tooMany").value(false));
     }
 
     @Test

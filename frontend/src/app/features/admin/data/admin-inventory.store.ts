@@ -20,7 +20,7 @@ import {
 import { PageResponse } from '../../../core/api/page-response.model';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ApiError } from '../../../core/errors/api-error.model';
-import { CatalogApiService } from '../../catalog/data/catalog-api.service';
+import { CatalogApiService, ProductNameSearch } from '../../catalog/data/catalog-api.service';
 import { ProductDto } from '../../catalog/data/product.model';
 import { InventoryApiService } from '../../inventory/data/inventory-api.service';
 import {
@@ -36,6 +36,7 @@ import {
   AdminInventoryRow,
   AdminInventoryQuery,
   AdminInventoryThresholdConflictState,
+  InventoryProduct,
   ProvisionEligibilityState,
 } from './admin-inventory.model';
 import {
@@ -70,6 +71,7 @@ export type AdminInventoryListStatus =
 
 export type AdminCatalogEnrichmentStatus = 'idle' | 'loading' | 'loaded' | 'partial' | 'error';
 
+const NO_NAME_FILTER: ProductNameSearch = { matches: [], tooMany: false };
 const CATALOG_ENRICHMENT_PAGE_SIZE = 100;
 const MAX_CATALOG_ENRICHMENT_PAGES = 5;
 const DEFINITE_REJECTION_STATUSES = new Set([400, 404, 409, 422]);
@@ -103,11 +105,12 @@ export class AdminInventoryStore {
   private readonly _catalogProducts = signal<readonly ProductDto[]>([]);
   private readonly _catalogError = signal<string | null>(null);
   private readonly _catalogScopeComplete = signal(false);
+  private readonly nameSearch = signal<ProductNameSearch | null>(NO_NAME_FILTER);
 
   private readonly _drawerMode = signal<AdminInventoryDrawerMode>('closed');
   private readonly _loadingTarget = signal(false);
   private readonly _adjustTargetInventory = signal<InventoryDto | null>(null);
-  private readonly _adjustTargetProduct = signal<ProductDto | null>(null);
+  private readonly _adjustTargetProduct = signal<InventoryProduct | null>(null);
 
   private readonly _provisionEligibility = signal<ProvisionEligibilityState | null>(null);
   private readonly _catalogSearchResults = signal<readonly ProductDto[]>([]);
@@ -167,12 +170,28 @@ export class AdminInventoryStore {
   readonly unresolvedAddStockList = this.registry.unresolvedAddStockList;
   readonly storageCorrupted = this.registry.storageCorrupted;
 
-  readonly catalogProductsById = computed<ReadonlyMap<number, ProductDto>>(() => {
-    const mapById = new Map<number, ProductDto>();
-    for (const product of this._catalogProducts()) {
-      mapById.set(product.id, product);
+  readonly nameSearchWarning = computed(() => {
+    const result = this.nameSearch();
+    if (!result) return 'Product name search is unavailable. Results cover SKU, product ID and warehouse only.';
+    return result.tooMany
+      ? 'More than 500 active product names match. Enter a more specific name. Current results cover SKU, product ID and warehouse only.'
+      : null;
+  });
+
+  readonly catalogProductsById = computed<ReadonlyMap<number, InventoryProduct>>(() => {
+    const products = new Map<number, InventoryProduct>(this._catalogProducts().map((p) => [p.id, p]));
+    // A matching product may be outside the preview used for provisioning.
+    const names = new Map(this.nameSearch()?.matches.map((p) => [p.id, p.name]));
+    for (const { productId, sku } of this.inventoryRecords()) {
+      const name = names.get(productId);
+      if (!name) continue;
+      const preview = products.get(productId);
+      products.set(productId, {
+        id: productId, name, sku,
+        imageUrl: preview?.imageUrl ?? null, categoryName: preview?.categoryName ?? null,
+      });
     }
-    return mapById;
+    return products;
   });
 
   readonly catalogAvailable = computed(
@@ -301,23 +320,28 @@ export class AdminInventoryStore {
     this._listError.set(null);
     const reuseCatalog = query && this.catalogAvailable();
     const products$ = reuseCatalog ? of(this._catalogProducts()) : this.fetchBoundedCatalogProducts();
-    products$
+    const names$ = active.q
+      ? this.catalogApi.findProductNames(active.q).pipe(
+          catchError((err: unknown) => {
+            if (this.isAuthFailure(err)) throw err;
+            return of(null);
+          }),
+        )
+      : of(NO_NAME_FILTER);
+    forkJoin({ products: products$, names: names$ })
       .pipe(
-        switchMap((products) => {
-          const keyword = active.q.toLowerCase();
+        switchMap(({ products, names }) => {
           const catalogIds = products.map((product) => product.id);
-          const nameMatches = keyword
-            ? products.filter((p) => p.name.toLowerCase().includes(keyword)).map((p) => p.id)
-            : [];
+          const nameMatches = names?.matches.map((p) => p.id) ?? [];
           const { q, ...filters } = active;
           return this.inventoryApi.getAdminPage({ ...filters, search: q, catalogIds, nameMatches }).pipe(
-            map((page) => parseInventoryPage(page, active, new Set(catalogIds))),
+            map((page) => ({ parsed: parseInventoryPage(page, active, new Set(catalogIds)), names })),
           );
         }),
         takeUntil(this.cancelReads$),
       )
       .subscribe({
-        next: (parsed) => {
+        next: ({ parsed, names }) => {
           if (this.isStaleRead(session, rev)) {
             return;
           }
@@ -329,6 +353,7 @@ export class AdminInventoryStore {
             );
             return;
           }
+          this.nameSearch.set(names);
           this.page.set(parsed);
           this._listStatus.set('loaded');
           this._isStale.set(false);
@@ -1321,6 +1346,7 @@ export class AdminInventoryStore {
     this._listStatus.set(targetStatus);
     this._listError.set(null);
     this.page.set(null);
+    this.nameSearch.set(NO_NAME_FILTER);
     this.currentQuery = createDefaultAdminInventoryQuery();
     this._isStale.set(false);
     this._lastSyncAt.set(null);

@@ -2,6 +2,7 @@ package com.ecommerce.catalog.controller;
 
 import com.ecommerce.catalog.dto.ApiResponse;
 import com.ecommerce.catalog.dto.ProductDTO;
+import com.ecommerce.catalog.dto.ProductNameSearch;
 import com.ecommerce.catalog.service.ProductService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
@@ -88,6 +89,14 @@ public class ProductController {
             @RequestParam(defaultValue = "10") int limit) {
         List<ProductDTO> products = productService.getTopRatedProducts(limit);
         return ResponseEntity.ok(ApiResponse.success("Top rated products", products));
+    }
+
+    @PostMapping("/name-matches")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<ProductNameSearch>> findProductNames(
+            @Valid @RequestBody ProductNameSearch.Query query) {
+        return ResponseEntity.ok(ApiResponse.success("Product name matches",
+                productService.findProductNames(query.keyword())));
     }
 
     @PostMapping

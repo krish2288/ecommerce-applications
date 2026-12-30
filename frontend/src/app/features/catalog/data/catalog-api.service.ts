@@ -10,6 +10,11 @@ import {
 import { CategoryDto } from './category.model';
 import { ProductDto } from './product.model';
 
+export interface ProductNameSearch {
+  readonly matches: readonly Pick<ProductDto, 'id' | 'name'>[];
+  readonly tooMany: boolean;
+}
+
 export interface ProductListQuery {
   readonly page?: number;
   readonly size?: number;
@@ -111,6 +116,22 @@ export class CatalogApiService {
     return this.api
       .get<PageResponse<ProductDto>>('/products/filter', { params })
       .pipe(map((res) => this.normalizePage(res.data)));
+  }
+
+  findProductNames(keyword: string): Observable<ProductNameSearch> {
+    return this.api.post<ProductNameSearch>('/products/name-matches', { keyword }).pipe(
+      map(({ data }) => {
+        if (
+          !data || typeof data.tooMany !== 'boolean' || !Array.isArray(data.matches) ||
+          data.matches.length > 500 || (data.tooMany && data.matches.length > 0) ||
+          data.matches.some((p) => !Number.isSafeInteger(p?.id) || p.id < 1 ||
+            typeof p.name !== 'string' || !p.name.trim())
+        ) {
+          throw new Error('Invalid product name search response.');
+        }
+        return data;
+      }),
+    );
   }
 
   searchProducts(

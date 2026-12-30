@@ -2,6 +2,7 @@ package com.ecommerce.catalog.service;
 
 import com.ecommerce.catalog.dto.CategoryDTO;
 import com.ecommerce.catalog.dto.ProductDTO;
+import com.ecommerce.catalog.dto.ProductNameSearch;
 import com.ecommerce.catalog.entity.Category;
 import com.ecommerce.catalog.entity.Product;
 import com.ecommerce.catalog.exception.DuplicateResourceException;
@@ -75,6 +76,16 @@ public class ProductService {
                 .map(Category::getName)
                 .orElse(null);
         return mapToDTO(product, categoryName);
+    }
+
+    public ProductNameSearch findProductNames(String keyword) {
+        // One extra row detects overflow without counting or returning an incomplete set of IDs.
+        int limit = 500;
+        List<ProductNameSearch.Match> matches = productRepository.findByStatusAndNameContainingIgnoreCaseOrderByIdAsc(
+                Product.ProductStatus.ACTIVE, keyword.trim(), PageRequest.of(0, limit + 1));
+        return matches.size() > limit
+                ? new ProductNameSearch(List.of(), true)
+                : new ProductNameSearch(matches, false);
     }
 
     public Page<ProductDTO> searchProducts(String keyword, int page, int size) {
