@@ -16,6 +16,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
@@ -73,12 +74,18 @@ class CatalogSecurityIntegrationTest {
     @DisplayName("Public GET /api/products and /api/categories succeed without authentication")
     void publicReadEndpoints_PermittedWithoutAuth() throws Exception {
         when(productService.getAllProducts(anyInt(), anyInt(), anyString(), anyString()))
-                .thenReturn(new PageImpl<>(List.of()));
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10), 0));
         when(productService.getAllCategories()).thenReturn(List.of());
 
         mockMvc.perform(get("/api/products"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true));
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.content").isEmpty())
+                .andExpect(jsonPath("$.data.number").value(0))
+                .andExpect(jsonPath("$.data.size").value(10))
+                .andExpect(jsonPath("$.data.totalElements").value(0))
+                .andExpect(jsonPath("$.data.totalPages").value(0))
+                .andExpect(jsonPath("$.data.page").doesNotExist());
 
         mockMvc.perform(get("/api/categories"))
                 .andExpect(status().isOk())

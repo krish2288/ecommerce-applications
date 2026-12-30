@@ -1,5 +1,6 @@
 package com.ecommerce.inventory.controller;
 
+import com.ecommerce.api.PageResponse;
 import com.ecommerce.inventory.dto.ApiResponse;
 import com.ecommerce.inventory.dto.InventoryDTO;
 import com.ecommerce.inventory.service.InventoryService;
@@ -41,7 +42,7 @@ public class InventoryController {
 
     @GetMapping("/paged")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<Page<InventoryDTO>>> getInventoryPage(
+    public ResponseEntity<ApiResponse<PageResponse<InventoryDTO>>> getInventoryPage(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(defaultValue = "productId") String sortBy,
@@ -49,7 +50,7 @@ public class InventoryController {
             @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "false") boolean lowStockOnly) {
         Page<InventoryDTO> result = inventoryService.getInventoryPage(page, size, sortBy, sortDir, search, lowStockOnly);
-        return ResponseEntity.ok(ApiResponse.success("Inventory page retrieved", result));
+        return ResponseEntity.ok(ApiResponse.success("Inventory page retrieved", PageResponse.from(result)));
     }
 
     @GetMapping("/{productId}")

@@ -1,5 +1,6 @@
 package com.ecommerce.notification.controller;
 
+import com.ecommerce.api.PageResponse;
 import com.ecommerce.notification.dto.ApiResponse;
 import com.ecommerce.notification.dto.NotificationDTO;
 import com.ecommerce.notification.security.AuthenticatedUser;
@@ -34,7 +35,7 @@ public class NotificationController {
     }
 
     @GetMapping
-    public ResponseEntity<ApiResponse<Page<NotificationDTO>>> getNotifications(
+    public ResponseEntity<ApiResponse<PageResponse<NotificationDTO>>> getNotifications(
             @AuthenticationPrincipal AuthenticatedUser currentUser,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
@@ -42,7 +43,7 @@ public class NotificationController {
             @RequestParam(required = false) Boolean unreadOnly) {
         Page<NotificationDTO> notifications = notificationService.getCustomerNotifications(
                 currentUser.getUserId(), page, size, type, unreadOnly);
-        return ResponseEntity.ok(ApiResponse.success("Notifications retrieved", notifications));
+        return ResponseEntity.ok(ApiResponse.success("Notifications retrieved", PageResponse.from(notifications)));
     }
 
     @GetMapping("/{id}")
@@ -78,13 +79,13 @@ public class NotificationController {
 
     @GetMapping("/admin")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<Page<NotificationDTO>>> getAdminNotifications(
+    public ResponseEntity<ApiResponse<PageResponse<NotificationDTO>>> getAdminNotifications(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String type,
             @RequestParam(required = false) String deliveryStatus) {
         Page<NotificationDTO> notifications = notificationService.getAdminNotifications(page, size, type, deliveryStatus);
-        return ResponseEntity.ok(ApiResponse.success("Admin notifications retrieved", notifications));
+        return ResponseEntity.ok(ApiResponse.success("Admin notifications retrieved", PageResponse.from(notifications)));
     }
 
     @PostMapping("/{id}/retry")

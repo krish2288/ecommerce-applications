@@ -31,6 +31,7 @@ RUN --mount=type=cache,target=/root/.m2/repository \
     && ./mvnw -B -pl "${SERVICE_NAME}" dependency:go-offline
 
 COPY shared-security/src shared-security/src
+COPY shared-api/src shared-api/src
 COPY ${SERVICE_NAME}/src ${SERVICE_NAME}/src
 RUN --mount=type=cache,target=/root/.m2/repository \
     ./mvnw -B -pl "${SERVICE_NAME}" -DskipTests package \

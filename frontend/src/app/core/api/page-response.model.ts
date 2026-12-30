@@ -1,5 +1,5 @@
 /**
- * Verified Spring Data `Page<T>` structure serialized inside `ApiResponse<PageResponse<T>>`.
+ * Flat pagination fields returned by the shared backend PageResponse DTO.
  */
 export interface PageResponse<T> {
   readonly content: readonly T[];

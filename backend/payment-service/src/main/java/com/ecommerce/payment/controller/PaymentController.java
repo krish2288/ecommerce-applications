@@ -1,5 +1,6 @@
 package com.ecommerce.payment.controller;
 
+import com.ecommerce.api.PageResponse;
 import com.ecommerce.payment.dto.ApiResponse;
 import com.ecommerce.payment.dto.PaymentDTO;
 import com.ecommerce.payment.security.AuthenticatedUser;
@@ -79,12 +80,12 @@ public class PaymentController {
     }
 
     @GetMapping("/my")
-    public ResponseEntity<ApiResponse<Page<PaymentDTO>>> getMyPayments(
+    public ResponseEntity<ApiResponse<PageResponse<PaymentDTO>>> getMyPayments(
             @AuthenticationPrincipal AuthenticatedUser currentUser,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
         Page<PaymentDTO> payments = paymentService.getCustomerPayments(currentUser.getUserId(), page, size, currentUser);
-        return ResponseEntity.ok(ApiResponse.success("Payments retrieved", payments));
+        return ResponseEntity.ok(ApiResponse.success("Payments retrieved", PageResponse.from(payments)));
     }
 
     @GetMapping("/{id}")
@@ -122,22 +123,23 @@ public class PaymentController {
     }
 
     @GetMapping("/customer/{customerId}")
-    public ResponseEntity<ApiResponse<Page<PaymentDTO>>> getPaymentsByCustomerId(
+    public ResponseEntity<ApiResponse<PageResponse<PaymentDTO>>> getPaymentsByCustomerId(
             @PathVariable Long customerId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @AuthenticationPrincipal AuthenticatedUser currentUser) {
         Page<PaymentDTO> payments = paymentService.getCustomerPayments(customerId, page, size, currentUser);
-        return ResponseEntity.ok(ApiResponse.success("Payments retrieved", payments));
+        return ResponseEntity.ok(ApiResponse.success("Payments retrieved", PageResponse.from(payments)));
     }
 
     @GetMapping
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<Page<PaymentDTO>>> getAllPayments(
+    public ResponseEntity<ApiResponse<PageResponse<PaymentDTO>>> getAllPayments(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(required = false) String status) {
-        return ResponseEntity.ok(ApiResponse.success("Payments retrieved", paymentService.getAllPayments(page, size, status)));
+        return ResponseEntity.ok(ApiResponse.success("Payments retrieved",
+                PageResponse.from(paymentService.getAllPayments(page, size, status))));
     }
 
     @GetMapping("/stats")

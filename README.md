@@ -167,7 +167,7 @@ sequenceDiagram
 | Layer                         | Technology & Verified Version                                                                                                                                                                                                           |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Frontend**                  | Angular `22.3.3` (`@angular/cli` `22.3.1`, `@angular/cdk` `22.3.3`, standalone, zoneless, Signals, `OnPush`), TypeScript `6.0.3`, RxJS `7.8.2`, GSAP `3.15.1` (homepage only), SCSS                                                     |
-| **Backend**                   | Java `17` (`Eclipse Temurin 17`), Spring Boot `4.1.4`, Spring Cloud `2025.1.5`, Spring Cloud Gateway Server WebFlux, Spring Data JPA / Hibernate, Spring Security, Spring Validation, Springdoc OpenAPI `3.1.1`, Maven Wrapper `3.9.16` |
+| **Backend**                   | Java `17` (`Eclipse Temurin 17`), Spring Boot `4.1.4`, Spring Cloud `2025.1.6`, Spring Cloud Gateway Server WebFlux `5.0.6`, Spring Data JPA / Hibernate, Spring Security, Spring Validation, Springdoc OpenAPI `3.1.1`, Maven Wrapper `3.9.16` |
 | **Database**                  | MySQL `8.4` LTS (production Compose, rebuilt `gosu 1.19` on Go `1.27.5`), Flyway migrations, HikariCP                                                                                                                                   |
 | **Messaging**                 | Apache Kafka `4.3.2` (KRaft production Compose; `kafka-clients` `4.2.2` in services; `confluentinc/cp-kafka:7.5.0` + ZooKeeper `7.5.0` in local dev Compose)                                                                            |
 | **Security**                  | Auth0 `java-jwt 4.6.2` (stateless signed JWT), internal token filter, RBAC, Nginx security headers & CSP, `at.yawk.lz4:lz4-java:1.11.4`, `org.xerial.snappy:snappy-java:1.1.10.9`                                                          |
@@ -241,6 +241,7 @@ ecommerce-applications/
 │   ├── pom.xml                  # Multi-module Maven parent POM (Spring Boot 4.1.4)
 │   ├── mvnw / mvnw.cmd          # SHA-256-verified Maven Wrapper 3.9.16
 │   ├── Dockerfile               # Multi-stage non-root Java 17 image build
+│   ├── shared-api/              # Flat pagination response for the five paginated services
 │   ├── shared-security/         # Access token verifier compiled into all seven services
 │   ├── gateway-service/         # Reactive API Gateway (8080)
 │   ├── user-service/            # Auth & profiles (8081)
