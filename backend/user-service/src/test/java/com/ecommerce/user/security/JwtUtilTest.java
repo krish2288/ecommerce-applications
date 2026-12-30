@@ -25,6 +25,18 @@ class JwtUtilTest {
             "YW5vdGhlci1kaWZmZXJlbnQtc2VjcmV0LWtleS1mb3Itc2lnbmF0dXJlLW1pc21hdGNoLXRlc3RpbmctMTIzNDU2";
 
     @Test
+    void sessionsForTheSameAccountHaveUniqueIdsAndRequireReauthenticationForLegacyTokens() {
+        JwtUtil util = new JwtUtil(TEST_SECRET, 60_000);
+        String first = util.generateToken(1L, "alice@example.com", "CUSTOMER");
+        String second = util.generateToken(1L, "alice@example.com", "CUSTOMER");
+        assertNotEquals(util.parseToken(first).getId(), util.parseToken(second).getId());
+        String legacy = JWT.create().withSubject("1").withClaim("role", "CUSTOMER")
+                .withClaim("email", "alice@example.com").withExpiresAt(Instant.now().plusSeconds(60))
+                .sign(Algorithm.HMAC512(Base64.getDecoder().decode(TEST_SECRET)));
+        assertFalse(util.validateToken(legacy));
+    }
+
+    @Test
     @DisplayName("Generate and parse token extracts verified identity claims")
     void generateAndParseToken_Success() {
         JwtUtil jwtUtil = new JwtUtil(TEST_SECRET, 60000L);

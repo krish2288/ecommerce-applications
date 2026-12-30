@@ -6,7 +6,6 @@ import { AuthService } from '../../core/auth/auth.service';
 import { AuthStore } from '../../core/auth/auth.store';
 import { AccountHeader } from '../../features/account/components/account-header/account-header';
 import { AccountNavigation } from '../../features/account/components/account-navigation/account-navigation';
-import { ToastService } from '../../shared/ui/toast/toast.service';
 import { IN_ACCOUNT_SHELL } from '../../features/account/data/profile-unsaved.guard';
 
 @Component({
@@ -22,7 +21,6 @@ export class AccountLayout {
   protected readonly authStore = inject(AuthStore);
   private readonly authService = inject(AuthService);
   private readonly router = inject(Router);
-  private readonly toast = inject(ToastService);
 
   private readonly currentUrl = toSignal(
     this.router.events.pipe(
@@ -58,7 +56,6 @@ export class AccountLayout {
 
   protected onSignOut(): void {
     this.authService.logout();
-    this.toast.info('Signed out', 'Your session has been closed.');
     void this.router.navigate(['/']);
   }
 }

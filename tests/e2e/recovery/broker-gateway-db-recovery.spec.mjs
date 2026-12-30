@@ -206,7 +206,7 @@ test.describe.serial('Kafka Broker, Gateway Downstream & Isolated MySQL Failure 
     expect(pageErrors).toEqual([]);
   });
 
-  test('Isolated MySQL 3307 shutdown rejects transactions safely with 500 and preserves all data upon restart', async ({
+  test('Isolated MySQL 3307 shutdown stops requests at the session check with 503 and preserves all data upon restart', async ({
     page,
     request,
   }) => {
@@ -255,7 +255,7 @@ test.describe.serial('Kafka Broker, Gateway Downstream & Isolated MySQL Failure 
       expect(stopOut).toContain('target=mysql');
       expect(stopOut).toContain('status=STOPPED_GRACEFUL');
 
-      // Order write & read fail safely with 500 INTERNAL_ERROR without leaking JDBC details.
+      // Unavailable session state stops the request before the order service. Keep the UI session for retry.
       const orderDuringOutage = await request.post(`${BASE_URL}/api/orders`, {
         headers: {
           authorization: `Bearer ${customer.token}`,
@@ -266,10 +266,10 @@ test.describe.serial('Kafka Broker, Gateway Downstream & Isolated MySQL Failure 
           items: [{ productId: prod.id, quantity: 1 }],
         },
       });
-      expect(orderDuringOutage.status()).toBe(500);
+      expect(orderDuringOutage.status()).toBe(503);
       const errJson = await orderDuringOutage.json();
       expect(errJson.success).toBe(false);
-      expect(errJson.errorCode).toBe('INTERNAL_ERROR');
+      expect(errJson.errorCode).toBe('SERVICE_UNAVAILABLE');
       expect(JSON.stringify(errJson)).not.toMatch(/3307|jdbc|mysql|password/i);
 
       await page.reload();

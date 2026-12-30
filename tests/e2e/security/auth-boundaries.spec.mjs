@@ -136,6 +136,56 @@ test.describe.serial('Authentication, Token Tampering & Trust Boundaries', () =>
       headers: { authorization: `Bearer ${regData.token}` },
     });
     expect(adminAttempt.status()).toBe(403);
+
+    // A second login stays active after logout of the original token, including on non-user routes.
+    const login = await request.post(`${BASE_URL}/api/auth/login`, {
+      data: { email: customer.email, password: customer.password },
+    });
+    expect(login.status()).toBe(200);
+    const second = (await login.json()).data.token;
+    expect(Boolean(second) && second !== customer.token).toBe(true);
+    const originalSession = { headers: { authorization: `Bearer ${customer.token}` } };
+    const newSession = { headers: { authorization: `Bearer ${second}` } };
+    expect((await request.post(`${BASE_URL}/api/auth/logout`, originalSession)).status()).toBe(204);
+    for (const path of ['/api/users/me', '/api/orders/my']) {
+      expect((await request.get(BASE_URL + path, originalSession)).status()).toBe(401);
+      expect((await request.get(BASE_URL + path, newSession)).status()).toBe(200);
+    }
+
+    // QA-only account state changes must take effect without waiting for token expiry.
+    const id = Number(customer.userId);
+    queryQaMysqlRows(`UPDATE ecommerce_user_qa.users SET status = 'SUSPENDED' WHERE id = ${id}`);
+    expect((await request.get(`${BASE_URL}/api/orders/my`, newSession)).status()).toBe(401);
+    queryQaMysqlRows(`UPDATE ecommerce_user_qa.users SET status = 'ACTIVE', role = 'ADMIN' WHERE id = ${id}`);
+    expect((await request.get(`${BASE_URL}/api/users/me`, newSession)).status()).toBe(401);
+    const adminLogin = await request.post(`${BASE_URL}/api/auth/login`, {
+      data: { email: customer.email, password: customer.password },
+    });
+    expect(adminLogin.status()).toBe(200);
+    const adminSession = { headers: { authorization: `Bearer ${(await adminLogin.json()).data.token}` } };
+    expect((await request.get(`${BASE_URL}/api/orders`, adminSession)).status()).toBe(200);
+    queryQaMysqlRows(`UPDATE ecommerce_user_qa.users SET role = 'CUSTOMER' WHERE id = ${id}`);
+    expect((await request.get(`${BASE_URL}/api/orders`, adminSession)).status()).toBe(401);
+
+    // Seed the two possible minute buckets on this isolated QA account to avoid a clock-boundary race.
+    for (const [action, limit] of [['login', 10], ['register', 4]]) {
+      for (const offset of [0, 60]) {
+        queryQaMysqlRows(`
+          INSERT INTO ecommerce_user_qa.auth_attempts (window_start, bucket, attempts)
+          SELECT FLOOR(UNIX_TIMESTAMP() / 60) * 60 + ${offset},
+                 UNHEX(SHA2(CONCAT('${action.toUpperCase()}:', LOWER(email)), 256)), ${limit}
+          FROM ecommerce_user_qa.users WHERE id = ${id}
+          ON DUPLICATE KEY UPDATE attempts = ${limit}`);
+      }
+      const limited = await request.post(`${BASE_URL}/api/auth/${action}`, {
+        data: { email: customer.email.toUpperCase(), password: customer.password,
+          ...(action === 'register' ? { firstName: 'Demo', lastName: 'User' } : {}) },
+      });
+      expect(limited.status()).toBe(429);
+      expect((await limited.json()).errorCode).toBe('RATE_LIMITED');
+      expect(Number(limited.headers()['retry-after'])).toBeGreaterThan(0);
+      expect(Number(limited.headers()['retry-after'])).toBeLessThanOrEqual(60);
+    }
   });
 
   test('Gateway & downstream services isolate internal endpoints, reject header spoofing, and restrict CORS/actuator/docs', async ({

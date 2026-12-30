@@ -43,7 +43,7 @@ jobs:
           JAVA_TOOL_OPTIONS: -XX:-EnableDynamicAgentLoading
         run: ./backend/mvnw -f backend/pom.xml -B package
 
-      - name: Verify 196+ standard Surefire tests and 7 executable Spring Boot JARs
+      - name: Verify 201+ standard Surefire tests and 7 executable Spring Boot JARs
         shell: python3 {0}
         run: |
           import glob, os, zipfile
@@ -106,8 +106,8 @@ jobs:
               print(f"Verified executable Spring Boot JAR: {jar_path} ({os.path.getsize(jar_path)} bytes)")
 
           print(f"Total standard backend tests verified: {total_tests}")
-          if total_tests < 196:
-              raise SystemExit(f"Expected >= 196 standard tests, observed {total_tests}")
+          if total_tests < 201:
+              raise SystemExit(f"Expected >= 201 standard tests, observed {total_tests}")
 
   backend-mysql-concurrency:
     name: Database Concurrency Tests
@@ -256,7 +256,7 @@ jobs:
           rm -f "${{ github.workspace }}/frontend/vitest-results.json"
           npm test -- --reporters=default --reporters=json "--output-file=${{ github.workspace }}/frontend/vitest-results.json" --watch=false
 
-      - name: Verify 462+ Vitest tests passed cleanly
+      - name: Verify 466+ Vitest tests passed cleanly
         shell: python3 {0}
         run: |
           import json
@@ -279,7 +279,7 @@ jobs:
           }
           if required - executed:
               raise SystemExit(f"Missing frontend auth suites: {sorted(required - executed)}")
-          if not data.get("success") or passed < 462 or total != passed or failed > 0 or pending > 0:
+          if not data.get("success") or passed < 466 or total != passed or failed > 0 or pending > 0:
               raise SystemExit("Frontend Vitest verification failed")
 
       - name: Build Angular production bundle

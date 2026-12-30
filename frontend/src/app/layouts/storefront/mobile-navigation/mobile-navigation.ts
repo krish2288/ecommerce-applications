@@ -10,7 +10,6 @@ import { Button } from '../../../shared/ui/button/button';
 import { Drawer } from '../../../shared/ui/drawer/drawer';
 import { Icon } from '../../../shared/ui/icon/icon';
 import { Skeleton } from '../../../shared/ui/skeleton/skeleton';
-import { ToastService } from '../../../shared/ui/toast/toast.service';
 import { SearchBar } from '../search-bar/search-bar';
 
 @Component({
@@ -26,7 +25,6 @@ export class MobileNavigation {
   private readonly authService = inject(AuthService);
   protected readonly categoryStore = inject(CategoryStore);
   protected readonly notificationStore = inject(NotificationIndicatorStore);
-  private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
 
   readonly open = input<boolean>(false);
@@ -45,7 +43,6 @@ export class MobileNavigation {
   protected signOut(): void {
     this.authService.logout();
     this.closeDrawer();
-    this.toast.info('Signed out', 'Your session has been closed.');
     void this.router.navigate(['/']);
   }
 }

@@ -724,6 +724,7 @@ export function mintSignedJwt({
     ...(subject !== undefined ? { sub: String(subject) } : {}),
     ...(email !== undefined ? { email } : {}),
     ...(role !== undefined ? { role } : {}),
+    jti: crypto.randomUUID(),
     iat: nowSec,
     exp: nowSec + expiresInSeconds,
   };
