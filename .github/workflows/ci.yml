@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - validation/combined-pr-3-7
   pull_request:
     branches:
       - main

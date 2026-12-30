@@ -2,6 +2,8 @@ name: Production Stack Validation
 
 on:
   workflow_dispatch:
+  push:
+    branches: [validation/combined-pr-3-7]
 
 permissions:
   contents: read
