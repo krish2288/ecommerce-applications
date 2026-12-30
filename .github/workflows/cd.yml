@@ -203,6 +203,7 @@ jobs:
           rollout_cmds = "\n".join([
               "set -eu",
               "cd /opt/brevik/infrastructure/docker",
+              "bash -n ../ops/smoke-check.sh",
               "COMPOSE_ARGS='-f docker-compose.prod.yml --env-file .env.prod'",
               "if grep -qE '^BREVIK_DOMAIN=.+' .env.prod; then COMPOSE_ARGS=\"${COMPOSE_ARGS} -f docker-compose.tls.yml\"; fi",
               "PREV_TAG=$(grep -E '^IMAGE_TAG=' .env.prod | head -n1 | cut -d= -f2- || true)",
@@ -213,7 +214,7 @@ jobs:
               "write_tag \"${TARGET_TAG}\"",
               "if ! timeout 240 docker compose ${COMPOSE_ARGS} pull; then rollback_and_fail; fi",
               "if ! timeout 240 docker compose ${COMPOSE_ARGS} up -d --wait; then rollback_and_fail; fi",
-              f"if ! timeout 60 env BASE_URL='{smoke_url}' ../ops/smoke-check.sh; then rollback_and_fail; fi",
+              f"if ! timeout 60 env BASE_URL='{smoke_url}' bash ../ops/smoke-check.sh; then rollback_and_fail; fi",
           ])
           # Single-quote safe heredoc passed to flock -n over sh so SSM cannot overlap rollouts.
           commands = [
