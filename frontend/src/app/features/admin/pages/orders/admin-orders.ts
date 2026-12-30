@@ -12,6 +12,7 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { take } from 'rxjs';
+import { parsePositiveId } from '../../../../core/utils/positive-id';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { Button } from '../../../../shared/ui/button/button';
 import { Checkbox } from '../../../../shared/ui/checkbox/checkbox';
@@ -40,7 +41,6 @@ import {
   createDefaultAdminOrderQuery,
   isValidOrderNumberQuery,
   parseAdminOrderQueryParams,
-  parseStrictPositiveOrderId,
   serializeAdminOrderQueryParams,
 } from '../../data/admin-order.utils';
 
@@ -257,7 +257,7 @@ export class AdminOrdersPage {
       return;
     }
 
-    if ((mode === 'order-id' || mode === 'customer-id') && parseStrictPositiveOrderId(raw) === null) {
+    if ((mode === 'order-id' || mode === 'customer-id') && parsePositiveId(raw) === null) {
       this.lookupError.set(
         mode === 'order-id'
           ? 'Enter a valid positive integer Order ID.'

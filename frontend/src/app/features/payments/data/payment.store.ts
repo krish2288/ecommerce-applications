@@ -9,6 +9,8 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { catchError, from, map, of, Subject, switchMap } from 'rxjs';
+import { isStaleRequest } from '../../../core/auth/is-stale-request';
+import { parsePositiveId } from '../../../core/utils/positive-id';
 import { AuthStore } from '../../../core/auth/auth.store';
 import {
   AuthoritativeOrderView,
@@ -212,7 +214,7 @@ export class PaymentStore {
             }),
           ).pipe(
             switchMap((handoff) => {
-              if (this.isStaleRequest(req)) {
+              if (isStaleRequest(req, this.revision, this.authStore)) {
                 return of<PaymentLoadResult>({ request: req, handoff: null, lookup: null });
               }
               if (!handoff.view) {
@@ -243,7 +245,7 @@ export class PaymentStore {
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((res) => {
-        if (this.isStaleRequest(res.request)) {
+        if (isStaleRequest(res.request, this.revision, this.authStore)) {
           return;
         }
         const handoff = res.handoff;
@@ -302,7 +304,7 @@ export class PaymentStore {
   }
 
   loadOrderForPayment(rawOrderId: string | number | null | undefined): void {
-    const parsed = this.parseStrictOrderId(rawOrderId);
+    const parsed = parsePositiveId(rawOrderId);
     this.revision += 1;
 
     this._handoffCheck.set(null);
@@ -386,30 +388,6 @@ export class PaymentStore {
       return Promise.resolve();
     }
     return this.paymentCoordinator.resumeExactFrozenAttempt(id);
-  }
-
-  private parseStrictOrderId(raw: string | number | null | undefined): number | null {
-    if (typeof raw === 'number') {
-      return Number.isSafeInteger(raw) && raw >= 1 ? raw : null;
-    }
-    if (typeof raw !== 'string') {
-      return null;
-    }
-    const trimmed = raw.trim();
-    if (!/^[1-9]\d*$/.test(trimmed)) {
-      return null;
-    }
-    const parsed = Number(trimmed);
-    return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
-  }
-
-  private isStaleRequest(req: PaymentLoadRequest): boolean {
-    return (
-      req.revision !== this.revision ||
-      !this.authStore.isAuthenticated() ||
-      this.authStore.sessionEpoch() !== req.epoch ||
-      this.authStore.user()?.userId !== req.userId
-    );
   }
 
   private resetForSessionBoundary(): void {

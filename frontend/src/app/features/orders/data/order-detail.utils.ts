@@ -32,24 +32,6 @@ import {
 const CANCELLABLE_PAYMENT_RECORD_STATUSES = new Set<PaymentRecordStatus>(['FAILED']);
 
 /**
- * Strictly parses positive safe integer route `id` parameters before dispatching any API call.
- */
-export function parseStrictOrderDetailId(raw: string | number | null | undefined): number | null {
-  if (typeof raw === 'number') {
-    return Number.isSafeInteger(raw) && raw >= 1 ? raw : null;
-  }
-  if (typeof raw !== 'string') {
-    return null;
-  }
-  const trimmed = raw.trim();
-  if (!/^[1-9]\d*$/.test(trimmed)) {
-    return null;
-  }
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
-}
-
-/**
  * Evaluates authoritative customer self-cancellation eligibility.
  * Fails closed whenever ownership, status enums, live payment lookup, local payment recovery markers,
  * or unresolved cancellation markers indicate ambiguity or settlement risk.

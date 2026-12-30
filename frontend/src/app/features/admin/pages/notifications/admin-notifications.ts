@@ -11,6 +11,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
+import { parsePositiveId } from '../../../../core/utils/positive-id';
 import { ConfirmDialogService } from '../../../../shared/ui/confirm-dialog/confirm-dialog.service';
 import { Badge } from '../../../../shared/ui/badge/badge';
 import { Button } from '../../../../shared/ui/button/button';
@@ -30,7 +31,6 @@ import {
   isKnownNotificationDeliveryStatus,
   isKnownNotificationType,
   NOTIFICATION_TYPE_FILTER_OPTIONS,
-  parseStrictPositiveNotificationId,
 } from '../../../notifications/data/notification.utils';
 import { AdminNotificationDetailPanel } from '../../components/admin-notification-detail-panel/admin-notification-detail-panel';
 import { AdminNotificationTable } from '../../components/admin-notification-table/admin-notification-table';
@@ -258,7 +258,7 @@ export class AdminNotificationsPage {
 
   protected onCloseMobileDrawer(): void {
     this.mobileDrawerOpen.set(false);
-    if (parseStrictPositiveNotificationId(this.routeParams()['notificationId']) !== null) {
+    if (parsePositiveId(this.routeParams()['notificationId']) !== null) {
       void this.router.navigate(['/admin/notifications'], {
         queryParams: serializeAdminNotificationQueryParams(this.query()),
       });
@@ -291,7 +291,7 @@ export class AdminNotificationsPage {
 
   private navigateWithQuery(query: AdminNotificationQuery, replaceUrl = false): void {
     const baseCommands =
-      parseStrictPositiveNotificationId(this.routeParams()['notificationId']) !== null
+      parsePositiveId(this.routeParams()['notificationId']) !== null
         ? ['/admin/notifications', Number(this.routeParams()['notificationId'])]
         : ['/admin/notifications'];
     void this.router.navigate(baseCommands, {

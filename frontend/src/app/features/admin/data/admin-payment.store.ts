@@ -18,6 +18,7 @@ import {
   switchMap,
   takeUntil,
 } from 'rxjs';
+import { parsePositiveId } from '../../../core/utils/positive-id';
 import { PageResponse } from '../../../core/api/page-response.model';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ApiError } from '../../../core/errors/api-error.model';
@@ -33,7 +34,6 @@ import {
   buildPaymentMonetarySummary,
   describePaymentLedgerStatus,
   describePaymentSyncStatus,
-  parseStrictPaymentId,
   resolvePaymentTimestampInfo,
 } from '../../payments/data/payment-ledger.utils';
 import {
@@ -487,7 +487,7 @@ export class AdminPaymentStore {
     this.cancelDetail$.next();
     this._detailError.set(null);
 
-    const parsedId = parseStrictPaymentId(rawPaymentId);
+    const parsedId = parsePositiveId(rawPaymentId);
     if (parsedId === null) {
       this._selectedPaymentId.set(null);
       this._detailPayment.set(null);
@@ -879,7 +879,7 @@ export class AdminPaymentStore {
       this.handleUnauthorizedSession();
       return;
     }
-    const parsedId = parseStrictPaymentId(paymentId);
+    const parsedId = parsePositiveId(paymentId);
     if (parsedId === null) {
       return;
     }
@@ -1133,7 +1133,7 @@ export class AdminPaymentStore {
     | { readonly kind: 'single'; readonly payment: PaymentDto | null; readonly errorMessage?: string }
   > {
     if (query.mode === 'payment-id') {
-      const id = parseStrictPaymentId(query.q);
+      const id = parsePositiveId(query.q);
       if (id === null) {
         return of({ kind: 'single', payment: null });
       }
@@ -1149,7 +1149,7 @@ export class AdminPaymentStore {
     }
 
     if (query.mode === 'order-id') {
-      const orderId = parseStrictPaymentId(query.q);
+      const orderId = parsePositiveId(query.q);
       if (orderId === null) {
         return of({ kind: 'single', payment: null });
       }
@@ -1190,7 +1190,7 @@ export class AdminPaymentStore {
     }
 
     if (query.mode === 'customer-id') {
-      const customerId = parseStrictPaymentId(query.q);
+      const customerId = parsePositiveId(query.q);
       if (customerId === null) {
         return of({ kind: 'single', payment: null });
       }

@@ -1,12 +1,12 @@
 import { computed, DestroyRef, effect, inject, Injectable, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { catchError, forkJoin, map, Observable, of, Subject, takeUntil } from 'rxjs';
+import { parsePositiveId } from '../../../core/utils/positive-id';
 import { PageResponse } from '../../../core/api/page-response.model';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ApiError } from '../../../core/errors/api-error.model';
 import { NotificationApiService } from '../../notifications/data/notification-api.service';
 import { NotificationDto } from '../../notifications/data/notification.model';
-import { parseStrictPositiveNotificationId } from '../../notifications/data/notification.utils';
 import {
   AdminNotificationQuery,
   AdminNotificationRetryEligibility,
@@ -336,7 +336,7 @@ export class AdminNotificationStore {
   }
 
   inspectNotification(rawId: unknown): void {
-    const safeId = parseStrictPositiveNotificationId(rawId);
+    const safeId = parsePositiveId(rawId);
     if (safeId === null) {
       this.selectedNotificationId.set(null);
       this.detailNotification.set(null);
@@ -436,7 +436,7 @@ export class AdminNotificationStore {
       this.clearAllState();
       return;
     }
-    const safeId = parseStrictPositiveNotificationId(notificationId);
+    const safeId = parsePositiveId(notificationId);
     if (safeId === null || this.retryingIds().has(safeId)) {
       return;
     }

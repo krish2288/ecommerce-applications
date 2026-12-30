@@ -1,7 +1,6 @@
 import { PaymentDto } from '../../payments/data/payment.model';
 import {
   evaluateOrderConfirmation,
-  parseStrictConfirmationOrderId,
 } from './order-confirmation.utils';
 import { OrderDto } from './order.model';
 
@@ -65,15 +64,6 @@ function makePayment(overrides: Partial<PaymentDto> = {}): PaymentDto {
 }
 
 describe('order-confirmation.utils', () => {
-  it('strictly validates route orderId parameters', () => {
-    expect(parseStrictConfirmationOrderId('91')).toBe(91);
-    expect(parseStrictConfirmationOrderId('0')).toBeNull();
-    expect(parseStrictConfirmationOrderId('-3')).toBeNull();
-    expect(parseStrictConfirmationOrderId('1.5')).toBeNull();
-    expect(parseStrictConfirmationOrderId('abc')).toBeNull();
-    expect(parseStrictConfirmationOrderId('9007199254740993')).toBeNull();
-  });
-
   it('classifies fully synchronized V3 payment and order as confirmed', () => {
     const res = evaluateOrderConfirmation(
       makeOrder(),
